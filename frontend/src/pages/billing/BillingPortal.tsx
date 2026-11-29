@@ -4,11 +4,9 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { RoutePath, useRouter, type RoutePathValue } from '../../router/router';
 import { getBillingAccounts } from '../../services/billingApi';
 import { getCities } from '../../services/catalogApi';
 import type { BillingView } from '../../types/nexus';
@@ -19,18 +17,11 @@ import { DepositsSection } from '../shared/DepositsSection';
 import { AdvancesSection } from '../shared/AdvancesSection';
 import { BILLING_SECTION_META, type BillingSection } from './billingTypes';
 
-const SECTION_ROUTE_MAP: Record<BillingSection, RoutePathValue> = {
-  lookup: RoutePath.BILLING_ACCOUNTS,
-  payments: RoutePath.BILLING_PAYMENTS,
-  registry: RoutePath.BILLING_REGISTRY,
-};
-
 export function BillingPortal({
   section = 'lookup',
 }: {
   section?: BillingSection;
 }): JSX.Element {
-  const { navigate } = useRouter();
 
   const [prevSection, setPrevSection] = useState<BillingSection>(section);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -176,21 +167,7 @@ export function BillingPortal({
             <Text type="supporting">{meta.subtitle}</Text>
           </VStack>
 
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <SegmentedControl
-              label="Billing portal sections"
-              value={section}
-              onChange={(val) => {
-                const target = val as BillingSection;
-                if (target !== section) {
-                  navigate(SECTION_ROUTE_MAP[target]);
-                }
-              }}
-            >
-              <SegmentedControlItem value="lookup" label="Account Lookup" />
-              <SegmentedControlItem value="payments" label="Payments" />
-              <SegmentedControlItem value="registry" label="Registry" />
-            </SegmentedControl>
+          <HStack gap={3} vAlign="center">
             <Badge
               variant="neutral"
               label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}

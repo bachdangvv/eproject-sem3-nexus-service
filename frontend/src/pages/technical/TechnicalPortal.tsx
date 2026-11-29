@@ -12,7 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { RoutePath, useRouter, type RoutePathValue } from '../../router/router';
+import { RoutePath, useRouter } from '../../router/router';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 import { TechnicalAssessmentsSection } from './TechnicalAssessmentsSection';
 import { TechnicalConnectionsSection } from './TechnicalConnectionsSection';
@@ -20,15 +20,6 @@ import { TechnicalEquipmentSection } from './TechnicalEquipmentSection';
 import { TechnicalLifecycleSection } from './TechnicalLifecycleSection';
 import { TechnicalOrdersSection } from './TechnicalOrdersSection';
 import { TECHNICAL_SECTION_META, type TechnicalSection } from './technicalTypes';
-
-const SECTION_ROUTE_MAP: Record<TechnicalSection, RoutePathValue> = {
-  assessments: RoutePath.TECHNICAL_ASSESSMENTS,
-  connections: RoutePath.TECHNICAL_CONNECTIONS,
-  lifecycle: RoutePath.TECHNICAL_LIFECYCLE,
-  equipment: RoutePath.TECHNICAL_EQUIPMENT,
-  'plan-changes': RoutePath.TECHNICAL_PLAN_CHANGES,
-  orders: RoutePath.TECHNICAL_ORDERS,
-};
 
 export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX.Element {
   const { navigate } = useRouter();
@@ -116,26 +107,7 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
             <Text type="supporting">{meta.subtitle}</Text>
           </VStack>
 
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <SegmentedControl
-              label="Technical portal sections"
-              value={
-                section === 'lifecycle' || section === 'plan-changes'
-                  ? 'connections'
-                  : section
-              }
-              onChange={(val) => {
-                const target = val as TechnicalSection;
-                if (target !== section) {
-                  navigate(SECTION_ROUTE_MAP[target]);
-                }
-              }}
-            >
-              <SegmentedControlItem value="assessments" label="Assessments" />
-              <SegmentedControlItem value="connections" label="Connections" />
-              <SegmentedControlItem value="equipment" label="Equipment" />
-              <SegmentedControlItem value="orders" label="All Orders" />
-            </SegmentedControl>
+          <HStack gap={3} vAlign="center">
             <Badge
               variant="neutral"
               label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}

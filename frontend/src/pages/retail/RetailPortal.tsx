@@ -12,7 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { RoutePath, useRouter, type RoutePathValue } from '../../router/router';
+import { RoutePath, useRouter } from '../../router/router';
 import { DepositsSection } from '../shared/DepositsSection';
 import { AdvancesSection } from '../shared/AdvancesSection';
 import { RetailBillingSection } from './RetailBillingSection';
@@ -23,17 +23,6 @@ import { RetailRequestsSection } from './RetailRequestsSection';
 import { CustomerQueriesSection } from '../shared/CustomerQueriesSection';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 import { RETAIL_SECTION_META, type RetailSection } from './retailTypes';
-
-const SECTION_ROUTE_MAP: Record<RetailSection, RoutePathValue> = {
-  customers: RoutePath.RETAIL_CUSTOMERS,
-  requests: RoutePath.RETAIL_REQUESTS,
-  orders: RoutePath.RETAIL_ORDERS,
-  billing: RoutePath.RETAIL_BILLING,
-  lifecycle: RoutePath.RETAIL_LIFECYCLE,
-  documents: RoutePath.RETAIL_DOCUMENTS,
-  'plan-changes': RoutePath.RETAIL_PLAN_CHANGES,
-  queries: RoutePath.RETAIL_QUERIES,
-};
 
 export function RetailPortal({ section }: { section: RetailSection }): JSX.Element {
   const { navigate } = useRouter();
@@ -125,30 +114,7 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
             <Text type="supporting">{meta.subtitle}</Text>
           </VStack>
 
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <SegmentedControl
-              label="Retail portal sections"
-              value={
-                section === 'documents'
-                  ? 'customers'
-                  : section === 'plan-changes'
-                    ? 'lifecycle'
-                    : section
-              }
-              onChange={(val) => {
-                const target = val as RetailSection;
-                if (target !== section) {
-                  navigate(SECTION_ROUTE_MAP[target]);
-                }
-              }}
-            >
-              <SegmentedControlItem value="customers" label="Customers" />
-              <SegmentedControlItem value="requests" label="Requests" />
-              <SegmentedControlItem value="orders" label="Orders" />
-              <SegmentedControlItem value="lifecycle" label="Connections" />
-              <SegmentedControlItem value="billing" label="Billing & Payments" />
-              <SegmentedControlItem value="queries" label="Queries & FAQ" />
-            </SegmentedControl>
+          <HStack gap={3} vAlign="center">
             <Badge
               variant="neutral"
               label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}
