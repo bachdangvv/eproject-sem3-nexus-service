@@ -176,6 +176,10 @@ public sealed class CustomerPortalService(
             CreatedById = employee.Id,
             RetailShopId = null,
             SnapshotPrice = plan.Price,
+            SnapshotValidityMonths = plan.ValidityMonths,
+            SnapshotLocalCallRate = plan.LocalCallRate,
+            SnapshotStdCallRate = plan.StdCallRate,
+            SnapshotMobileMsgRate = plan.MobileMsgRate,
             ConnectionCount = count
         };
 

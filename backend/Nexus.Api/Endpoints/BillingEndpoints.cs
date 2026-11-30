@@ -13,8 +13,11 @@ public static class BillingEndpoints
         var billing = api.MapGroup("/billing/accounts")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Billing));
 
-        billing.MapGet("", (string? q, string? status, string? cityCode, BillingService service) =>
-            service.ListAsync(q, status, cityCode));
+        billing.MapGet("", async (string? q, string? status, string? cityCode, int? page, int? pageSize, HttpResponse response, BillingService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.ListPagedAsync(q, status, cityCode, p, s));
+        });
         billing.MapGet("/{accountId}", (string accountId, BillingService service) =>
             service.FindAsync(accountId));
         billing.MapPost("/{accountId}", async (string accountId, HttpContext http, BillingService service, ClaimsPrincipal user, CancellationToken cancellationToken) =>
@@ -36,11 +39,19 @@ public static class BillingEndpoints
             return Results.Problem("Refund through /api/deposits/{orderId}/refunds with amount, operationId, method, reference and note.", statusCode: 409);
         });
 
+        // Payment Reversal (Admin or Billing)
+        api.MapPost("/billing/payments/{paymentId:long}/reverse", async (long paymentId, ReversePaymentInput input, BillingService service, ClaimsPrincipal user) =>
+            Results.Ok(await service.ReversePaymentAsync(paymentId, input, EndpointHelpers.ActorId(user))))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Billing));
+
         var retailBilling = api.MapGroup("/retail/billing/accounts")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Retail));
 
-        retailBilling.MapGet("", (string? q, string? status, string? cityCode, BillingService service) =>
-            service.ListAsync(q, status, cityCode));
+        retailBilling.MapGet("", async (string? q, string? status, string? cityCode, int? page, int? pageSize, HttpResponse response, BillingService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.ListPagedAsync(q, status, cityCode, p, s));
+        });
         retailBilling.MapGet("/{accountId}", (string accountId, BillingService service) =>
             service.FindAsync(accountId));
         retailBilling.MapPost("/{accountId}/payment", async (string accountId, HttpContext http, BillingService service, ClaimsPrincipal user, CancellationToken cancellationToken) =>

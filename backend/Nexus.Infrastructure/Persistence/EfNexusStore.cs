@@ -39,7 +39,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
 
     public Task<Product?> FindProductAsync(int id) => db.Products.FindAsync(id).AsTask();
 
-    public async Task<IReadOnlyList<Customer>> SearchCustomersAsync(int? id, string term)
+    public async Task<IReadOnlyList<Customer>> SearchCustomersAsync(int? id, string term) =>
+        (await SearchCustomersPagedAsync(id, term, 1, 100)).Items;
+
+    public async Task<PagedResult<Customer>> SearchCustomersPagedAsync(int? id, string term, int page, int pageSize)
     {
         var customers = db.Customers.AsNoTracking();
         if (id is not null)
@@ -49,7 +52,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             var search = term.ToUpperInvariant();
             customers = customers.Where(customer => customer.SearchName.Contains(search) || customer.Phone.Contains(term));
         }
-        return await customers.OrderByDescending(customer => customer.Id).Take(100).ToListAsync();
+        var total = await customers.CountAsync();
+        var items = await customers.OrderByDescending(customer => customer.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        return new PagedResult<Customer>(items, total, page, pageSize);
     }
 
     public Task<Customer?> FindCustomerAsync(int id) => db.Customers.FindAsync(id).AsTask();
@@ -66,14 +72,20 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         db.Requests.Include(request => request.Customer).Include(request => request.Plan).Include(request => request.Order)
             .ThenInclude(order => order!.Connection).SingleOrDefaultAsync(request => request.Id == id);
 
-    public async Task<IReadOnlyList<ServiceOrder>> ListOrdersAsync(OrderNumber? number, OrderStatus? status)
+    public async Task<IReadOnlyList<ServiceOrder>> ListOrdersAsync(OrderNumber? number, OrderStatus? status) =>
+        (await ListOrdersPagedAsync(number, status, 1, 100)).Items;
+
+    public async Task<PagedResult<ServiceOrder>> ListOrdersPagedAsync(OrderNumber? number, OrderStatus? status, int page, int pageSize)
     {
         var orders = Orders().AsNoTracking();
         if (number is { } match)
             orders = orders.Where(order => order.Id == match.Serial && order.Request.Type == match.Type);
         if (status is { } filter)
             orders = orders.Where(order => order.Status == filter);
-        return await orders.OrderByDescending(order => order.Id).Take(100).ToListAsync();
+        var total = await orders.CountAsync();
+        var items = await orders.OrderByDescending(order => order.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        return new PagedResult<ServiceOrder>(items, total, page, pageSize);
     }
 
     public Task<ServiceOrder?> FindOrderAsync(OrderNumber number) =>
@@ -347,6 +359,59 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         return await query.OrderByDescending(o => o.Id).Take(100).ToListAsync();
     }
 
+    public async Task<PagedResult<ServiceOrder>> SearchOrdersPagedAsync(
+        string? code,
+        string? customerName,
+        string? serviceType,
+        string? phone,
+        DateTime? fromDate,
+        DateTime? toDateExclusive,
+        string? status,
+        int page,
+        int pageSize)
+    {
+        var query = Orders().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(code))
+        {
+            var codeTrim = code.Trim();
+            var parsedNumber = OrderNumber.Parse(codeTrim);
+            if (parsedNumber is not null)
+                query = query.Where(o => o.Id == parsedNumber.Value.Serial && o.Request.Type == parsedNumber.Value.Type);
+            else if (TryParseAccountId(codeTrim, out var type, out var city, out var connId))
+                query = query.Where(o => o.Connection != null && o.Connection.Id == connId && o.Connection.Type == type && o.Connection.CityCode == city);
+            else
+                query = query.Where(o => false);
+        }
+        if (!string.IsNullOrWhiteSpace(customerName))
+        {
+            var searchName = customerName.Trim().ToUpperInvariant();
+            query = query.Where(o => o.Request.Customer.SearchName.Contains(searchName) || o.Request.Customer.Name.ToUpper().Contains(searchName));
+        }
+        if (!string.IsNullOrWhiteSpace(serviceType) && !serviceType.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var stUpper = serviceType.Trim().ToUpperInvariant();
+            query = query.Where(o => o.Request.Type == stUpper);
+        }
+        if (!string.IsNullOrWhiteSpace(phone))
+        {
+            var phoneTrim = phone.Trim();
+            query = query.Where(o => o.Request.Customer.Phone.Contains(phoneTrim));
+        }
+        if (fromDate.HasValue) query = query.Where(o => o.CreatedAt >= fromDate.Value);
+        if (toDateExclusive.HasValue) query = query.Where(o => o.CreatedAt < toDateExclusive.Value);
+        if (!string.IsNullOrWhiteSpace(status) && !status.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Enum.TryParse<OrderStatus>(status.Trim(), true, out var parsedStatus) && Enum.IsDefined(parsedStatus))
+                query = query.Where(o => o.Status == parsedStatus);
+            else
+                query = query.Where(o => false);
+        }
+        var total = await query.CountAsync();
+        var items = await query.OrderByDescending(o => o.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        return new PagedResult<ServiceOrder>(items, total, page, pageSize);
+    }
+
     // Group 4.1: Customer Documents
     public async Task<IReadOnlyList<CustomerDocument>> ListDocumentsAsync(int? year, string? cityCode, int? customerId, string? documentType)
     {
@@ -509,6 +574,13 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     public Task<PaymentTransaction?> FindPaymentByOperationIdAsync(string operationId) =>
         db.Payments.AsNoTracking().SingleOrDefaultAsync(p => p.OperationId == operationId);
 
+    public Task<PaymentTransaction?> FindPaymentWithInvoiceAsync(long paymentId) =>
+        db.Payments
+            .Include(p => p.Invoice).ThenInclude(i => i.Connection)
+            .Include(p => p.PaidBy)
+            .Include(p => p.ReversedBy)
+            .SingleOrDefaultAsync(p => p.Id == paymentId);
+
     public Task<Invoice?> FindLatestInvoiceAsync(long connectionId) =>
         db.Invoices.Include(i => i.Payments).ThenInclude(p => p.PaidBy)
             .Include(i => i.PaidBy).Where(i => i.ConnectionId == connectionId)
@@ -523,6 +595,7 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         await db.Invoices.AsNoTracking().AsSplitQuery()
             .Include(i => i.Payments).ThenInclude(p => p.PaidBy)
             .Include(i => i.Payments).ThenInclude(p => p.RetailShop)
+            .Include(i => i.Payments).ThenInclude(p => p.ReversedBy)
             .Include(i => i.PaidBy).Where(i => i.ConnectionId == connectionId)
             .OrderByDescending(i => i.Id).ToListAsync();
 
@@ -535,7 +608,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     public async Task<IReadOnlyList<EquipmentIncident>> ListUnsettledIncidentsForConnectionAsync(long connectionId) =>
         await db.EquipmentIncidents.Where(i => i.ConnectionId == connectionId && !i.Settled).ToListAsync();
 
-    public async Task<IReadOnlyList<ServiceOrder>> ListConnectedOrdersAsync(string? q, string? status, string? cityCode)
+    public async Task<IReadOnlyList<ServiceOrder>> ListConnectedOrdersAsync(string? q, string? status, string? cityCode) =>
+        (await ListConnectedOrdersPagedAsync(q, status, cityCode, 1, 100)).Items;
+
+    public async Task<PagedResult<ServiceOrder>> ListConnectedOrdersPagedAsync(string? q, string? status, string? cityCode, int page, int pageSize)
     {
         var query = db.Orders.AsNoTracking().AsSplitQuery()
             .Include(o => o.Request).ThenInclude(r => r.Customer)
@@ -546,6 +622,8 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
                 .ThenInclude(i => i.Payments).ThenInclude(p => p.PaidBy)
             .Include(o => o.Connection).ThenInclude(c => c!.Invoices)
                 .ThenInclude(i => i.Payments).ThenInclude(p => p.RetailShop)
+            .Include(o => o.Connection).ThenInclude(c => c!.Invoices)
+                .ThenInclude(i => i.Payments).ThenInclude(p => p.ReversedBy)
             .Include(o => o.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor)
             .Where(o => o.Status == OrderStatus.Connected && o.Connection != null);
 
@@ -604,7 +682,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             }
         }
 
-        return await query.OrderByDescending(o => o.Connection!.Id).Take(100).ToListAsync();
+        var total = await query.CountAsync();
+        var items = await query.OrderByDescending(o => o.Connection!.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        return new PagedResult<ServiceOrder>(items, total, page, pageSize);
     }
 
     public async Task<IReadOnlyList<RetailShop>> ListRetailShopsAsync(string? cityCode, bool includeInactive)
@@ -724,6 +805,76 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
 
     public void Add(EquipmentIncident incident) => db.EquipmentIncidents.Add(incident);
 
+    public async Task<IReadOnlyList<StockMovement>> ListStockMovementsAsync(int? productId, string? movementType, int page, int pageSize)
+    {
+        var query = db.StockMovements.AsNoTracking()
+            .Include(m => m.Product)
+            .Include(m => m.Actor)
+            .AsQueryable();
+        if (productId.HasValue)
+            query = query.Where(m => m.ProductId == productId.Value);
+        if (!string.IsNullOrWhiteSpace(movementType) && !movementType.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var t = movementType.Trim();
+            query = query.Where(m => m.MovementType == t);
+        }
+        return await query.OrderByDescending(m => m.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+    }
+
+    public Task<int> CountStockMovementsAsync(int? productId, string? movementType)
+    {
+        var query = db.StockMovements.AsNoTracking().AsQueryable();
+        if (productId.HasValue)
+            query = query.Where(m => m.ProductId == productId.Value);
+        if (!string.IsNullOrWhiteSpace(movementType) && !movementType.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var t = movementType.Trim();
+            query = query.Where(m => m.MovementType == t);
+        }
+        return query.CountAsync();
+    }
+
+    public void Add(StockMovement movement) => db.StockMovements.Add(movement);
+
+    public async Task<IReadOnlyList<EquipmentAssignment>> ListEquipmentAssignmentsAsync(long? connectionId, string? status)
+    {
+        var query = db.EquipmentAssignments.AsNoTracking()
+            .Include(a => a.Connection)
+            .Include(a => a.Product)
+            .Include(a => a.AssignedBy)
+            .Include(a => a.ReturnedBy)
+            .AsQueryable();
+        if (connectionId.HasValue)
+            query = query.Where(a => a.ConnectionId == connectionId.Value);
+        if (!string.IsNullOrWhiteSpace(status) && !status.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var s = status.Trim();
+            query = query.Where(a => a.Status == s);
+        }
+        return await query.OrderByDescending(a => a.Id).Take(200).ToListAsync();
+    }
+
+    public Task<EquipmentAssignment?> FindEquipmentAssignmentAsync(long id) =>
+        db.EquipmentAssignments
+            .Include(a => a.Connection)
+            .Include(a => a.Product)
+            .Include(a => a.AssignedBy)
+            .Include(a => a.ReturnedBy)
+            .FirstOrDefaultAsync(a => a.Id == id);
+
+    public Task<bool> ActiveSerialExistsAsync(string serialNumber, long? excludeAssignmentId = null)
+    {
+        var normalized = serialNumber.Trim().ToUpperInvariant();
+        var query = db.EquipmentAssignments.AsNoTracking()
+            .Where(a => a.Status == "Assigned" && a.SerialNumber != null && a.SerialNumber.ToUpper() == normalized);
+        if (excludeAssignmentId.HasValue)
+            query = query.Where(a => a.Id != excludeAssignmentId.Value);
+        return query.AnyAsync();
+    }
+
+    public void Add(EquipmentAssignment assignment) => db.EquipmentAssignments.Add(assignment);
+
     // Customer Portal (owner-scoped)
     public Task<Employee?> FindEmployeeWithCustomerAsync(int employeeId, bool tracking = false)
     {
@@ -775,6 +926,8 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
                 .ThenInclude(i => i.Payments).ThenInclude(p => p.PaidBy)
             .Include(o => o.Connection).ThenInclude(c => c!.Invoices)
                 .ThenInclude(i => i.Payments).ThenInclude(p => p.RetailShop)
+            .Include(o => o.Connection).ThenInclude(c => c!.Invoices)
+                .ThenInclude(i => i.Payments).ThenInclude(p => p.ReversedBy)
             .Include(o => o.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor)
             .Where(o => o.Status == OrderStatus.Connected && o.Connection != null && o.Request.CustomerId == customerId)
             .OrderByDescending(o => o.Connection!.Id)

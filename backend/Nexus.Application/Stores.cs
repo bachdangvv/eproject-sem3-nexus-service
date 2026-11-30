@@ -40,11 +40,13 @@ public interface ICatalogStore
 public interface IOperationsStore
 {
     Task<IReadOnlyList<Customer>> SearchCustomersAsync(int? id, string term);
+    Task<PagedResult<Customer>> SearchCustomersPagedAsync(int? id, string term, int page, int pageSize);
     Task<Customer?> FindCustomerAsync(int id);
     Task<Employee?> FindEmployeeByIdAsync(int id);
     Task<IReadOnlyList<ServiceRequest>> ListPendingRequestsAsync();
     Task<ServiceRequest?> FindRequestForConfirmationAsync(int id);
     Task<IReadOnlyList<ServiceOrder>> ListOrdersAsync(OrderNumber? number, OrderStatus? status);
+    Task<PagedResult<ServiceOrder>> ListOrdersPagedAsync(OrderNumber? number, OrderStatus? status, int page, int pageSize);
     Task<ServiceOrder?> FindOrderAsync(OrderNumber number);
     Task<ServiceOrder?> FindOrderByAccountIdAsync(string accountId);
     Task<ServiceOrder?> ReadOrderByRequestAsync(int requestId);
@@ -67,6 +69,7 @@ public interface IOperationsStore
     Task<ServiceOrder?> FindOrderWithConnectionByIdAsync(long connectionId);
     Task<IReadOnlyList<ServiceOrder>> ListOrdersByConnectionIdsAsync(IReadOnlyCollection<long> connectionIds);
     Task<IReadOnlyList<ServiceOrder>> SearchOrdersAsync(string? code, string? customerName, string? serviceType, string? phone, DateTime? fromDate, DateTime? toDateExclusive, string? status);
+    Task<PagedResult<ServiceOrder>> SearchOrdersPagedAsync(string? code, string? customerName, string? serviceType, string? phone, DateTime? fromDate, DateTime? toDateExclusive, string? status, int page, int pageSize);
 
     // Group 4.1: Customer Documents
     Task<IReadOnlyList<CustomerDocument>> ListDocumentsAsync(int? year, string? cityCode, int? customerId, string? documentType);
@@ -122,6 +125,15 @@ public interface IInventoryStore
     Task<Connection?> FindConnectionAsync(long connectionId);
     Task<Connection?> FindConnectionByAccountIdAsync(string accountId);
     void Add(EquipmentIncident incident);
+
+    Task<IReadOnlyList<StockMovement>> ListStockMovementsAsync(int? productId, string? movementType, int page, int pageSize);
+    Task<int> CountStockMovementsAsync(int? productId, string? movementType);
+    void Add(StockMovement movement);
+
+    Task<IReadOnlyList<EquipmentAssignment>> ListEquipmentAssignmentsAsync(long? connectionId, string? status);
+    Task<EquipmentAssignment?> FindEquipmentAssignmentAsync(long id);
+    Task<bool> ActiveSerialExistsAsync(string serialNumber, long? excludeAssignmentId = null);
+    void Add(EquipmentAssignment assignment);
 
     Task SaveChangesAsync();
 }

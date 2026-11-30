@@ -205,6 +205,7 @@ internal static class BillingSafetyChecks
     private sealed class GatedBillingStore(IBillingStore inner, SaveGate? gate = null, Func<Task>? beforeLatest = null) : IBillingStore
     {
         public Task<PaymentTransaction?> FindPaymentByOperationIdAsync(string id) => inner.FindPaymentByOperationIdAsync(id);
+        public Task<PaymentTransaction?> FindPaymentWithInvoiceAsync(long paymentId) => inner.FindPaymentWithInvoiceAsync(paymentId);
         public async Task<Invoice?> FindLatestInvoiceAsync(long id)
         {
             if (beforeLatest is not null) await beforeLatest();
@@ -215,6 +216,7 @@ internal static class BillingSafetyChecks
         public Task<IReadOnlyList<Invoice>> ListOpenTrackedInvoicesAsync(long id) => inner.ListOpenTrackedInvoicesAsync(id);
         public Task<IReadOnlyList<EquipmentIncident>> ListUnsettledIncidentsForConnectionAsync(long id) => inner.ListUnsettledIncidentsForConnectionAsync(id);
         public Task<IReadOnlyList<ServiceOrder>> ListConnectedOrdersAsync(string? q, string? status, string? city) => inner.ListConnectedOrdersAsync(q, status, city);
+        public Task<PagedResult<ServiceOrder>> ListConnectedOrdersPagedAsync(string? q, string? status, string? city, int page, int pageSize) => inner.ListConnectedOrdersPagedAsync(q, status, city, page, pageSize);
         public void Add(Invoice invoice) => inner.Add(invoice);
         public void Add(PaymentTransaction payment) => inner.Add(payment);
         public async Task SaveChangesAsync()

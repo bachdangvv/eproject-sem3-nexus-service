@@ -26,7 +26,8 @@ public sealed record InvoiceItemView(
     decimal DueAmount,
     string Status,
     DateTime CreatedAt,
-    DateTime? PaidAt);
+    DateTime? PaidAt,
+    DateTime? DueDate = null);
 
 public sealed record PaymentItemView(
     long Id,
@@ -41,7 +42,13 @@ public sealed record PaymentItemView(
     string ReceiptCode,
     string? PaidByDisplayName,
     int? RetailShopId,
-    string? RetailShopName);
+    string? RetailShopName,
+    string Method = "Cash",
+    string? Reference = null,
+    bool IsReversed = false,
+    DateTime? ReversedAt = null,
+    string? ReversedByUsername = null,
+    string? ReversalReason = null);
 
 public sealed record PaymentHistoryGapView(long InvoiceId, string InvoiceNumber, decimal RecordedPaidAmount, decimal RecordedPaymentTotal);
 
@@ -80,18 +87,24 @@ public sealed record BillingView(
     string RefundStatus = "None",
     decimal RefundAmount = 0m,
     DateTime? RefundedAt = null,
-    IReadOnlyList<PaymentHistoryGapView>? PaymentHistoryGaps = null);
+    IReadOnlyList<PaymentHistoryGapView>? PaymentHistoryGaps = null,
+    DateTime? DueDate = null);
+
+/// <summary>Generic server-side pagination result envelope.</summary>
+public sealed record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
 
 /// <summary>Persistence port for connection invoices, payment transactions, and billing account queries.</summary>
 public interface IBillingStore
 {
     Task<PaymentTransaction?> FindPaymentByOperationIdAsync(string operationId);
+    Task<PaymentTransaction?> FindPaymentWithInvoiceAsync(long paymentId);
     Task<Invoice?> FindLatestInvoiceAsync(long connectionId);
     Task<Invoice?> ReadLatestInvoiceAsync(long connectionId);
     Task<IReadOnlyList<Invoice>> ListInvoicesAsync(long connectionId);
     Task<IReadOnlyList<Invoice>> ListOpenTrackedInvoicesAsync(long connectionId);
     Task<IReadOnlyList<EquipmentIncident>> ListUnsettledIncidentsForConnectionAsync(long connectionId);
     Task<IReadOnlyList<ServiceOrder>> ListConnectedOrdersAsync(string? q, string? status, string? cityCode);
+    Task<PagedResult<ServiceOrder>> ListConnectedOrdersPagedAsync(string? q, string? status, string? cityCode, int page, int pageSize);
     void Add(Invoice invoice);
     void Add(PaymentTransaction payment);
     Task SaveChangesAsync();
@@ -108,6 +121,17 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             var latest = order.Connection?.Invoices.OrderByDescending(i => i.Id).FirstOrDefault();
             return ToView(order, latest, order.Connection?.Invoices.OrderByDescending(i => i.Id).ToList());
         }).ToArray();
+    }
+
+    public async Task<PagedResult<BillingView>> ListPagedAsync(string? q, string? status, string? cityCode, int page, int pageSize)
+    {
+        var paged = await bills.ListConnectedOrdersPagedAsync(q, status, cityCode, page, pageSize);
+        var views = paged.Items.Select(order =>
+        {
+            var latest = order.Connection?.Invoices.OrderByDescending(i => i.Id).FirstOrDefault();
+            return ToView(order, latest, order.Connection?.Invoices.OrderByDescending(i => i.Id).ToList());
+        }).ToArray();
+        return new PagedResult<BillingView>(views, paged.TotalCount, paged.Page, paged.PageSize);
     }
 
     public async Task<BillingView> FindAsync(string accountId)
@@ -143,10 +167,15 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
 
         var now = DateTime.UtcNow;
         var start = input?.PeriodStart is { } ps ? NormalizeUtc(ps) : now;
-        var validityMonths = Math.Max(1, order.Request.Plan?.ValidityMonths ?? 1);
+        var validityMonths = order.Request.SnapshotValidityMonths > 0
+            ? order.Request.SnapshotValidityMonths
+            : Math.Max(1, order.Request.Plan?.ValidityMonths ?? 1);
         var end = input?.PeriodEnd is { } pe ? NormalizeUtc(pe) : start.AddMonths(validityMonths);
         if (end <= start)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Billing period end must be after billing period start.");
+        var dueDate = input?.DueDate is { } dd ? NormalizeUtc(dd) : end.AddDays(15);
+        if (dueDate < start)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Invoice due date cannot be earlier than billing period start.");
 
         // Historical imports with an unknown period have start == end. Never rewrite them.
         if (existingInvoices.Any(i => i.BillingPeriodStart < i.BillingPeriodEnd &&
@@ -161,10 +190,14 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
         if (input?.IncludeDeposit == true)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Collect security deposits through the Order deposit ledger, not a service invoice.");
 
+        var hasRateSnapshot = order.Request.SnapshotLocalCallRate > 0m || order.Request.SnapshotStdCallRate > 0m || order.Request.SnapshotMobileMsgRate > 0m;
+        var localRate = hasRateSnapshot ? order.Request.SnapshotLocalCallRate : (order.Request.Plan?.LocalCallRate ?? 0m);
+        var stdRate = hasRateSnapshot ? order.Request.SnapshotStdCallRate : (order.Request.Plan?.StdCallRate ?? 0m);
+        var mobileRate = hasRateSnapshot ? order.Request.SnapshotMobileMsgRate : (order.Request.Plan?.MobileMsgRate ?? 0m);
         var callUsage = Math.Round(
-            localMin * (order.Request.Plan?.LocalCallRate ?? 0m) +
-            stdMin * (order.Request.Plan?.StdCallRate ?? 0m) +
-            mobileMin * (order.Request.Plan?.MobileMsgRate ?? 0m),
+            localMin * localRate +
+            stdMin * stdRate +
+            mobileMin * mobileRate,
             2);
 
         var unsettledIncidents = await bills.ListUnsettledIncidentsForConnectionAsync(connectionId);
@@ -196,6 +229,7 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             InvoiceNumber = $"INV-{order.Connection.AccountId}-{now:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
             BillingPeriodStart = start,
             BillingPeriodEnd = end,
+            DueDate = dueDate,
             RentalAmount = rentalAmount,
             LocalMinutes = localMin,
             StdMinutes = stdMin,
@@ -287,6 +321,10 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
 
         var paidTimestamp = DateTime.UtcNow;
 
+        var method = string.IsNullOrWhiteSpace(input.Method)
+            ? (channel == "CustomerPortal" ? "Online" : "Cash")
+            : input.Method.Trim();
+        var reference = string.IsNullOrWhiteSpace(input.Reference) ? null : input.Reference.Trim();
         var payment = new PaymentTransaction
         {
             InvoiceId = invoice.Id,
@@ -295,6 +333,8 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             PaidById = actorId,
             RetailShopId = actor.RetailShopId,
             Channel = channel,
+            Method = method,
+            Reference = reference,
             Note = input.Note?.Trim(),
             OperationId = operationId,
             RequestFingerprint = fingerprint
@@ -328,6 +368,45 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
 
         var updatedAll = await bills.ListInvoicesAsync(connectionId);
         return ToView(order, invoice, updatedAll);
+    }
+
+    public async Task<BillingView> ReversePaymentAsync(long paymentId, ReversePaymentInput input, int actorId)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Enter a reason for reversing this payment.");
+
+        var payment = await bills.FindPaymentWithInvoiceAsync(paymentId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Payment transaction not found.");
+        if (payment.ReversedAt is not null)
+            throw new UseCaseException(UseCaseFailure.Conflict, "This payment has already been reversed.");
+        if (payment.Channel is "Advance" or "LegacyBilling")
+            throw new UseCaseException(UseCaseFailure.Conflict, $"Payments from channel '{payment.Channel}' cannot be reversed directly here.");
+
+        var invoice = payment.Invoice;
+        if (invoice.Status == "RolledOver")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot reverse a payment on a rolled-over invoice.");
+
+        var now = DateTime.UtcNow;
+        payment.ReversedAt = now;
+        payment.ReversedById = actorId;
+        payment.ReversalReason = input.Reason.Trim();
+
+        invoice.PaidAmount = Math.Max(0m, Math.Round(invoice.PaidAmount - payment.Amount, 2));
+        invoice.DueAmount = Math.Max(0m, Math.Round(invoice.TotalAmount - invoice.PaidAmount, 2));
+        invoice.Status = invoice.DueAmount <= 0m ? "Paid" : invoice.PaidAmount > 0m ? "PartiallyPaid" : "Unpaid";
+        if (invoice.DueAmount > 0m)
+        {
+            invoice.PaidAt = null;
+            invoice.PaidById = null;
+        }
+
+        try { await bills.SaveChangesAsync(); }
+        catch (StoreWriteException)
+        {
+            throw new UseCaseException(UseCaseFailure.Conflict, "Payment or invoice changed concurrently. Refresh and verify payment history.");
+        }
+
+        return await FindAsync(invoice.Connection.AccountId);
     }
 
     private static void EnsurePaymentReplay(PaymentTransaction payment, string fingerprint)
@@ -393,7 +472,8 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             i.DueAmount,
             i.Status,
             DateTime.SpecifyKind(i.CreatedAt, DateTimeKind.Utc),
-            i.PaidAt is DateTime pAt ? DateTime.SpecifyKind(pAt, DateTimeKind.Utc) : null
+            i.PaidAt is DateTime pAt ? DateTime.SpecifyKind(pAt, DateTimeKind.Utc) : null,
+            i.DueDate is DateTime dd ? DateTime.SpecifyKind(dd, DateTimeKind.Utc) : null
         )).ToList();
 
         // History belongs to the account, not just its latest bill. Rollover never moves or recreates receipts.
@@ -411,10 +491,22 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             $"PAY-{p.Id:D10}", // Internal lookup code derived from the persisted transaction, not external payment evidence.
             p.PaidBy?.DisplayName,
             p.RetailShopId,
-            p.RetailShop?.Name
+            p.RetailShop?.Name,
+            p.Method,
+            p.Reference,
+            p.ReversedAt.HasValue,
+            p.ReversedAt is DateTime revAt ? DateTime.SpecifyKind(revAt, DateTimeKind.Utc) : null,
+            p.ReversedBy?.Username,
+            p.ReversalReason
         ))).OrderByDescending(p => p.PaidAt).ThenByDescending(p => p.Id).ToList();
-        var historyGaps = historyInvoices.Where(i => i.PaidAmount != i.Payments.Sum(p => p.Amount))
-            .Select(i => new PaymentHistoryGapView(i.Id, i.InvoiceNumber, i.PaidAmount, i.Payments.Sum(p => p.Amount))).ToList();
+        var historyGaps = historyInvoices
+            .Where(i => i.PaidAmount != i.Payments.Where(p => p.ReversedAt == null).Sum(p => p.Amount))
+            .Select(i => new PaymentHistoryGapView(
+                i.Id,
+                i.InvoiceNumber,
+                i.PaidAmount,
+                i.Payments.Where(p => p.ReversedAt == null).Sum(p => p.Amount)))
+            .ToList();
 
         return new BillingView(
             conn.AccountId,
@@ -451,6 +543,7 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             refund.Status,
             refund.Amount,
             refund.At,
-            historyGaps);
+            historyGaps,
+            invoice.DueDate is DateTime invDue ? DateTime.SpecifyKind(invDue, DateTimeKind.Utc) : null);
     }
 }

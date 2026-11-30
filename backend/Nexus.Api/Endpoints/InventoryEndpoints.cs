@@ -49,8 +49,8 @@ public static class InventoryEndpoints
             service.PurchaseOrdersAsync(status));
         admin.MapPost("/admin/purchases", async (PurchaseOrderInput input, InventoryService service) =>
             Results.Json(await service.CreatePurchaseOrderAsync(input), statusCode: 201));
-        admin.MapPost("/admin/purchases/{id:int}/receive", async (int id, InventoryService service) =>
-            Results.Ok(await service.ReceivePurchaseOrderAsync(id)));
+        admin.MapPost("/admin/purchases/{id:int}/receive", async (int id, InventoryService service, ClaimsPrincipal actor) =>
+            Results.Ok(await service.ReceivePurchaseOrderAsync(id, EndpointHelpers.ActorId(actor))));
         admin.MapPost("/admin/purchases/{id:int}/cancel", async (int id, InventoryService service) =>
             Results.Ok(await service.CancelPurchaseOrderAsync(id)));
 
@@ -69,5 +69,22 @@ public static class InventoryEndpoints
 
         technical.MapPost("/technical/incidents", async (EquipmentIncidentInput input, InventoryService service, ClaimsPrincipal actor) =>
             Results.Json(await service.RecordIncidentAsync(input, EndpointHelpers.ActorId(actor)), statusCode: 201));
+
+        // Stock Movement Ledger & Equipment Assignments
+        technicalOrAdmin.MapGet("/technical/stock-movements", async (int? productId, string? movementType, int? page, int? pageSize, HttpResponse response, InventoryService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize, 50);
+            return EndpointHelpers.PagedOk(response, await service.StockMovementsPagedAsync(productId, movementType, p, s));
+        });
+        technicalOrAdmin.MapGet("/technical/assignments", (string? accountId, string? status, InventoryService service) =>
+            service.EquipmentAssignmentsAsync(accountId, status));
+        technical.MapPost("/technical/assignments/{id:long}/return", async (long id, HttpContext http, InventoryService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        {
+            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<ReturnEquipmentInput>(http, cancellationToken);
+            if (!ok) return error!;
+            return Results.Ok(await service.ReturnEquipmentAsync(id, input ?? new ReturnEquipmentInput(), EndpointHelpers.ActorId(actor)));
+        });
+        technical.MapPost("/technical/assignments/{id:long}/replace", async (long id, ReplaceEquipmentInput input, InventoryService service, ClaimsPrincipal actor) =>
+            Results.Ok(await service.ReplaceEquipmentAsync(id, input, EndpointHelpers.ActorId(actor))));
     }
 }

@@ -31,6 +31,8 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
     public DbSet<DepositTransaction> DepositTransactions => Set<DepositTransaction>();
     public DbSet<AdvanceAccount> AdvanceAccounts => Set<AdvanceAccount>();
     public DbSet<AdvanceTransaction> AdvanceTransactions => Set<AdvanceTransaction>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<EquipmentAssignment> EquipmentAssignments => Set<EquipmentAssignment>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -57,6 +59,10 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
         model.Entity<ServiceRequest>(request =>
         {
             request.Property(r => r.SnapshotPrice).HasPrecision(12, 2);
+            request.Property(r => r.SnapshotValidityMonths).HasDefaultValue(1);
+            request.Property(r => r.SnapshotLocalCallRate).HasPrecision(12, 2);
+            request.Property(r => r.SnapshotStdCallRate).HasPrecision(12, 2);
+            request.Property(r => r.SnapshotMobileMsgRate).HasPrecision(12, 2);
             request.HasOne(r => r.Plan).WithMany().OnDelete(DeleteBehavior.Restrict);
             request.HasOne(r => r.Customer).WithMany().OnDelete(DeleteBehavior.Restrict);
             request.HasOne<Employee>().WithMany().HasForeignKey(r => r.CreatedById).OnDelete(DeleteBehavior.Restrict);
@@ -116,6 +122,31 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
                 .HasForeignKey(p => p.PaidById).OnDelete(DeleteBehavior.Restrict);
             payment.HasOne(p => p.RetailShop).WithMany()
                 .HasForeignKey(p => p.RetailShopId).OnDelete(DeleteBehavior.Restrict);
+            payment.HasOne(p => p.ReversedBy).WithMany()
+                .HasForeignKey(p => p.ReversedById).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<StockMovement>(movement =>
+        {
+            movement.HasKey(m => m.Id);
+            movement.HasIndex(m => new { m.ProductId, m.CreatedAt });
+            movement.HasOne(m => m.Product).WithMany()
+                .HasForeignKey(m => m.ProductId).OnDelete(DeleteBehavior.Restrict);
+            movement.HasOne(m => m.Actor).WithMany()
+                .HasForeignKey(m => m.ActorId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<EquipmentAssignment>(assignment =>
+        {
+            assignment.HasKey(a => a.Id);
+            assignment.HasIndex(a => a.ConnectionId);
+            assignment.HasIndex(a => a.SerialNumber);
+            assignment.HasOne(a => a.Connection).WithMany()
+                .HasForeignKey(a => a.ConnectionId).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.Product).WithMany()
+                .HasForeignKey(a => a.ProductId).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.AssignedBy).WithMany()
+                .HasForeignKey(a => a.AssignedById).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.ReturnedBy).WithMany()
+                .HasForeignKey(a => a.ReturnedById).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<ServiceFeedback>().HasOne(entry => entry.RecordedBy).WithMany()
             .OnDelete(DeleteBehavior.Restrict);

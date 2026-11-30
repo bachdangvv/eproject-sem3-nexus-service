@@ -286,7 +286,7 @@ export function TechnicalConnectionsSection({
         .map((eq) => ({
           value: String(eq.id),
           label: `${eq.name} · ${eq.quantityInStock} in stock`,
-          description: `Available: ${eq.quantityInStock} units | Fee: ${formatUsd(eq.replacementPrice)}`,
+          description: `Available: ${eq.quantityInStock} units`,
         })),
     ];
   }, [equipmentList]);
@@ -590,11 +590,6 @@ export function TechnicalConnectionsSection({
                                   ? `${selectedEquipment.quantityInStock} in stock`
                                   : 'Out of Stock'
                               }
-                            />
-                            <Token
-                              size="sm"
-                              color="gray"
-                              label={`Fee: ${formatUsd(selectedEquipment.replacementPrice)}`}
                             />
                           </HStack>
                         </HStack>

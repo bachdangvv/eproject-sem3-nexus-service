@@ -229,6 +229,7 @@ export interface InvoiceItemView {
   status: string;
   createdAt: string;
   paidAt: string | null;
+  dueDate?: string | null;
 }
 
 export interface PaymentItemView {
@@ -245,6 +246,12 @@ export interface PaymentItemView {
   paidByDisplayName: string | null;
   retailShopId: number | null;
   retailShopName: string | null;
+  method?: string;
+  reference?: string | null;
+  isReversed?: boolean;
+  reversedAt?: string | null;
+  reversedByUsername?: string | null;
+  reversalReason?: string | null;
 }
 
 export interface BillingView {
@@ -283,6 +290,7 @@ export interface BillingView {
   invoices?: InvoiceItemView[];
   payments?: PaymentItemView[];
   paymentHistoryGaps?: Array<{ invoiceId: number; invoiceNumber: string; recordedPaidAmount: number; recordedPaymentTotal: number }>;
+  dueDate?: string | null;
 }
 
 export interface PublicTrackView {
@@ -465,6 +473,51 @@ export interface EquipmentIncidentInput {
 
 export interface ConnectOrderInput {
   productId?: number | null;
+  serialNumber?: string | null;
+}
+
+export interface StockMovementView {
+  id: number;
+  productId: number;
+  productName: string;
+  movementType: string;
+  quantityDelta: number;
+  quantityAfter: number;
+  referenceType: string;
+  referenceId: string;
+  serialNumber: string | null;
+  note: string | null;
+  actorUsername: string | null;
+  createdAt: string;
+}
+
+export interface EquipmentAssignmentView {
+  id: number;
+  connectionId: number;
+  accountId: string;
+  productId: number;
+  productName: string;
+  serialNumber: string | null;
+  quantity: number;
+  status: string;
+  assignedAt: string;
+  assignedByUsername: string | null;
+  returnedAt: string | null;
+  returnedByUsername: string | null;
+  note: string | null;
+}
+
+export interface ReturnEquipmentInput {
+  restock?: boolean;
+  note?: string | null;
+}
+
+export interface ReplaceEquipmentInput {
+  newProductId: number;
+  newSerialNumber?: string | null;
+  replacementFee?: number;
+  restockOld?: boolean;
+  note?: string | null;
 }
 
 export interface EmployeeInput {
@@ -567,6 +620,7 @@ export interface CreateInvoiceInput {
   includeDeposit?: boolean;
   periodStart?: string;
   periodEnd?: string;
+  dueDate?: string;
 }
 
 export interface RecordPaymentInput {
@@ -574,7 +628,13 @@ export interface RecordPaymentInput {
   invoiceId?: number | null;
   amount?: number;
   channel?: string;
+  method?: string;
+  reference?: string;
   note?: string;
+}
+
+export interface ReversePaymentInput {
+  reason: string;
 }
 
 export interface RefundDepositInput {

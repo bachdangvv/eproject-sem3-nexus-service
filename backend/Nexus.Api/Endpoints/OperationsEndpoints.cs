@@ -23,7 +23,11 @@ public static class OperationsEndpoints
         var staffRetailAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
         var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical));
 
-        customers.MapGet("", (string? q, OperationsService service) => service.CustomersAsync(q));
+        customers.MapGet("", async (string? q, int? page, int? pageSize, HttpResponse response, OperationsService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.CustomersPagedAsync(q, p, s));
+        });
         customers.MapPost("", async (CustomerInput input, OperationsService service) =>
             Results.Json(await service.CreateCustomerAsync(input), statusCode: 201));
         customers.MapPut("/{id:int}", (int id, CustomerInput input, OperationsService service) =>
@@ -38,7 +42,11 @@ public static class OperationsEndpoints
         retail.MapPost("/orders/{code}/feedback", async (string code, FeedbackInput input, OperationsService service, ClaimsPrincipal actor) =>
             Results.Json(await service.RecordFeedbackAsync(code, input, ActorId(actor)), statusCode: 201));
 
-        operations.MapGet("/orders", (string? code, string? status, OperationsService service) => service.OrdersAsync(code, status));
+        operations.MapGet("/orders", async (string? code, string? status, int? page, int? pageSize, HttpResponse response, OperationsService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.OrdersPagedAsync(code, status, p, s));
+        });
         operations.MapGet("/orders/{code}", (string code, OperationsService service) => service.DetailAsync(code));
 
         technical.MapPost("/orders/{code}/assessment", (string code, AssessmentInput input, OperationsService service, ClaimsPrincipal actor) =>
@@ -47,7 +55,7 @@ public static class OperationsEndpoints
         {
             var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<ConnectInput>(httpContext, cancellationToken);
             if (!ok) return error!;
-            return CreatedOrExisting(await service.ConnectAsync(code, input?.ProductId, ActorId(actor)));
+            return CreatedOrExisting(await service.ConnectAsync(code, input?.ProductId, ActorId(actor), input?.SerialNumber));
         });
 
         // --- Group 3.1: Connection Lifecycle & 5-Criteria Search ---
@@ -78,8 +86,11 @@ public static class OperationsEndpoints
         });
 
         // --- Group 3.2: 5-Criteria Advanced Search ---
-        staffAll.MapGet("/orders/search", (string? code, string? customerName, string? serviceType, string? phone, string? fromDate, string? toDate, string? status, OperationsService service) =>
-            service.SearchOrdersAsync(code, customerName, serviceType, phone, fromDate, toDate, status));
+        staffAll.MapGet("/orders/search", async (string? code, string? customerName, string? serviceType, string? phone, string? fromDate, string? toDate, string? status, int? page, int? pageSize, HttpResponse response, OperationsService service) =>
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.SearchOrdersPagedAsync(code, customerName, serviceType, phone, fromDate, toDate, status, p, s));
+        });
 
         // --- Group 4.1: Customer Document Archival ---
         staffRetailAdmin.MapGet("/documents", (int? year, string? cityCode, int? customerId, string? documentType, OperationsService service) =>

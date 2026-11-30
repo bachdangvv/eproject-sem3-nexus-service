@@ -14,6 +14,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Step, Stepper } from '@astryxdesign/core/Stepper';
 import { pixel, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -137,6 +138,8 @@ export function BillingAccountDrawer({
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentAmountError, setPaymentAmountError] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [paymentReference, setPaymentReference] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
 
 
@@ -155,6 +158,8 @@ export function BillingAccountDrawer({
     setShowPaymentForm(false);
     setPaymentAmount('');
     setPaymentAmountError(null);
+    setPaymentMethod('Cash');
+    setPaymentReference('');
     setPaymentNote('');
   }
 
@@ -234,11 +239,15 @@ export function BillingAccountDrawer({
       invoiceId: record.invoiceId,
       amount: value,
       channel: 'CityOffice',
+      method: paymentMethod,
+      reference: paymentReference.trim() || undefined,
       note: paymentNote.trim() || undefined,
     };
     if (!await onRecordPayment(record.accountId, input)) return;
     setShowPaymentForm(false);
     setPaymentAmount('');
+    setPaymentMethod('Cash');
+    setPaymentReference('');
     setPaymentNote('');
   };
 
@@ -441,6 +450,13 @@ export function BillingAccountDrawer({
                           </Text>
                         ) : (
                           <Text type="supporting">Initial Billing Cycle</Text>
+                        )}
+                      </MetadataListItem>
+                      <MetadataListItem label="Due Date">
+                        {record.dueDate ? (
+                          <Timestamp value={record.dueDate} format="date" />
+                        ) : (
+                          <Text type="supporting">Not set (legacy)</Text>
                         )}
                       </MetadataListItem>
                       <MetadataListItem label="Plan Rental">
@@ -684,12 +700,30 @@ export function BillingAccountDrawer({
                             description={`Total balance due is ${formatUsd(effectiveDue)}. Supports partial payment.`}
                             isRequired
                           />
+                          <Selector
+                            label="Payment Method"
+                            value={paymentMethod}
+                            onChange={setPaymentMethod}
+                            options={[
+                              { value: 'Cash', label: 'Cash' },
+                              { value: 'BankTransfer', label: 'Bank Transfer' },
+                              { value: 'Cheque', label: 'Cheque' },
+                              { value: 'Card', label: 'Card' },
+                            ]}
+                          />
                           <TextInput
-                            label="Payment Reference / Note"
-                            placeholder="e.g. Cheque #4501, City Office Counter"
+                            label="Receipt / Voucher Reference"
+                            placeholder="e.g. CHQ-4501, TXN-20261130"
+                            value={paymentReference}
+                            onChange={setPaymentReference}
+                            description="Optional external receipt, cheque, or bank transfer reference."
+                          />
+                          <TextInput
+                            label="Teller Note"
+                            placeholder="e.g. City Office Counter #2"
                             value={paymentNote}
                             onChange={setPaymentNote}
-                            description="Optional receipt number, cheque reference, or teller notes."
+                            description="Optional internal teller notes."
                           />
                         </FormLayout>
 
@@ -737,7 +771,12 @@ export function BillingAccountDrawer({
                   )}
               </VStack>
 
-                <PaymentHistory key={record.accountId} record={record} />
+                <PaymentHistory
+                  key={record.accountId}
+                  record={record}
+                  canReverse
+                  onReverseSuccess={() => onRefresh?.(record.accountId)}
+                />
 
                 <Divider />
 

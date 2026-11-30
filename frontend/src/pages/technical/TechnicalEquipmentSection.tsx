@@ -49,6 +49,7 @@ import {
   extractErrorMessage,
   type TechnicalSectionProps,
 } from './technicalTypes';
+import { EquipmentAssignmentsPanel, StockLedgerPanel } from './EquipmentLedgerPanels';
 
 type IncidentStatusFilter = 'ALL' | 'PENDING' | 'SETTLED';
 
@@ -76,7 +77,7 @@ export function TechnicalEquipmentSection({
 }: TechnicalSectionProps): JSX.Element {
   const toast = useToast();
 
-  const [activeTab, setActiveTab] = useState<'inventory' | 'incidents'>('inventory');
+  const [activeTab, setActiveTab] = useState<'inventory' | 'assignments' | 'ledger' | 'incidents'>('inventory');
 
   // Equipment inventory state
   const [equipment, setEquipment] = useState<EquipmentStockView[]>([]);
@@ -632,10 +633,12 @@ export function TechnicalEquipmentSection({
             <SegmentedControl
               label="Equipment sub-sections"
               value={activeTab}
-              onChange={(val) => setActiveTab(val as 'inventory' | 'incidents')}
+              onChange={(val) => setActiveTab(val as 'inventory' | 'assignments' | 'ledger' | 'incidents')}
             >
               <SegmentedControlItem value="inventory" label="Equipment Inventory" />
-              <SegmentedControlItem value="incidents" label="Damaged Equipment Incidents" />
+              <SegmentedControlItem value="assignments" label="Assignments" />
+              <SegmentedControlItem value="ledger" label="Stock Ledger" />
+              <SegmentedControlItem value="incidents" label="Damaged Incidents" />
             </SegmentedControl>
 
             <Button
@@ -646,6 +649,18 @@ export function TechnicalEquipmentSection({
           </HStack>
 
           {/* Sub-view: Equipment Inventory Stock */}
+          {activeTab === 'assignments' && (
+            <EquipmentAssignmentsPanel
+              refreshTrigger={refreshTrigger}
+              equipment={equipment}
+              onMutated={() => void loadData()}
+            />
+          )}
+
+          {activeTab === 'ledger' && (
+            <StockLedgerPanel refreshTrigger={refreshTrigger} />
+          )}
+
           {activeTab === 'inventory' && (
             <VStack gap={4}>
               <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>

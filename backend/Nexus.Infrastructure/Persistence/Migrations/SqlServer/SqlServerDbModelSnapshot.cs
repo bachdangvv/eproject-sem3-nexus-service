@@ -569,6 +569,66 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.ToTable("Employees");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.EquipmentAssignment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("AssignedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AssignedById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ConnectionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ReturnedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReturnedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SerialNumber")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Assigned");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedById");
+
+                    b.HasIndex("ConnectionId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("ReturnedById");
+
+                    b.HasIndex("SerialNumber");
+
+                    b.ToTable("EquipmentAssignments");
+                });
+
             modelBuilder.Entity("Nexus.Domain.EquipmentIncident", b =>
                 {
                     b.Property<int>("Id")
@@ -654,6 +714,9 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .IsConcurrencyToken()
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("datetime2");
 
                     b.Property<decimal>("EquipmentFee")
                         .HasPrecision(12, 2)
@@ -795,6 +858,13 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Property<long>("InvoiceId")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Cash");
+
                     b.Property<string>("Note")
                         .HasMaxLength(250)
                         .HasColumnType("nvarchar(250)");
@@ -809,11 +879,26 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Property<int>("PaidById")
                         .HasColumnType("int");
 
+                    b.Property<string>("Reference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("RequestFingerprint")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
                     b.Property<int?>("RetailShopId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReversalReason")
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<DateTime?>("ReversedAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReversedById")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
@@ -827,6 +912,8 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.HasIndex("PaidById");
 
                     b.HasIndex("RetailShopId");
+
+                    b.HasIndex("ReversedById");
 
                     b.ToTable("Payments");
                 });
@@ -1237,9 +1324,26 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Property<int?>("RetailShopId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("SnapshotLocalCallRate")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("SnapshotMobileMsgRate")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
                     b.Property<decimal>("SnapshotPrice")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("SnapshotStdCallRate")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<int>("SnapshotValidityMonths")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -1257,6 +1361,61 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.HasIndex("RetailShopId");
 
                     b.ToTable("Requests");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.StockMovement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MovementType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("QuantityAfter")
+                        .HasColumnType("int");
+
+                    b.Property<int>("QuantityDelta")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("ReferenceType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("SerialNumber")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("ProductId", "CreatedAt");
+
+                    b.ToTable("StockMovements");
                 });
 
             modelBuilder.Entity("Nexus.Domain.Vendor", b =>
@@ -1550,6 +1709,39 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("RetailShop");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.EquipmentAssignment", b =>
+                {
+                    b.HasOne("Nexus.Domain.Employee", "AssignedBy")
+                        .WithMany()
+                        .HasForeignKey("AssignedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Connection", "Connection")
+                        .WithMany()
+                        .HasForeignKey("ConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "ReturnedBy")
+                        .WithMany()
+                        .HasForeignKey("ReturnedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("AssignedBy");
+
+                    b.Navigation("Connection");
+
+                    b.Navigation("Product");
+
+                    b.Navigation("ReturnedBy");
+                });
+
             modelBuilder.Entity("Nexus.Domain.EquipmentIncident", b =>
                 {
                     b.HasOne("Nexus.Domain.Connection", "Connection")
@@ -1638,11 +1830,18 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .HasForeignKey("RetailShopId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Nexus.Domain.Employee", "ReversedBy")
+                        .WithMany()
+                        .HasForeignKey("ReversedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Invoice");
 
                     b.Navigation("PaidBy");
 
                     b.Navigation("RetailShop");
+
+                    b.Navigation("ReversedBy");
                 });
 
             modelBuilder.Entity("Nexus.Domain.PlanChangeRequest", b =>
@@ -1777,6 +1976,24 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("Plan");
 
                     b.Navigation("RetailShop");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.StockMovement", b =>
+                {
+                    b.HasOne("Nexus.Domain.Employee", "Actor")
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Actor");
+
+                    b.Navigation("Product");
                 });
 
             modelBuilder.Entity("Nexus.Domain.VendorPayment", b =>

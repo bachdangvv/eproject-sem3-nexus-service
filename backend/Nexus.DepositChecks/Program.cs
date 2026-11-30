@@ -80,7 +80,18 @@ db.Database.ExecuteSqlInterpolated($"UPDATE Connections SET Status = {"Permanent
 var rolledOrder = Order(); Bill(rolledOrder, "ROLLED", "RolledOver", 300);
 var multipleOrder = Order(); Bill(multipleOrder, "MULTIPLE-1", "Paid", 752.54m); Bill(multipleOrder, "MULTIPLE-2", "Paid", 752.54m);
 db.SaveChanges();
-var snapshots = db.Invoices.AsNoTracking().ToDictionary(i => i.Id, Snapshot);
+var snapshots = db.Invoices.AsNoTracking()
+    .Select(i => new
+    {
+        i.Id, i.RentalAmount, i.Subtotal, i.TaxAmount, i.DepositAmount, i.DiscountAmount,
+        i.DiscountPercent, i.TotalAmount, i.PaidAmount, i.DueAmount, i.Status, i.PaidAt
+    })
+    .AsEnumerable()
+    .ToDictionary(i => i.Id, i => JsonSerializer.Serialize(new
+    {
+        i.RentalAmount, i.Subtotal, i.TaxAmount, i.DepositAmount, i.DiscountAmount,
+        i.DiscountPercent, i.TotalAmount, i.PaidAmount, i.DueAmount, i.Status, i.PaidAt
+    }));
 db.ChangeTracker.Clear();
 db.Database.Migrate();
 db.InitializeLegacyDeposits();

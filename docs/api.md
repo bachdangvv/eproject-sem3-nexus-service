@@ -275,3 +275,16 @@ Public tracking chỉ trả trạng thái, loại dịch vụ, mã thành phố 
   - `404`: Không tìm thấy bản ghi, hoặc truy cập chéo tài nguyên của khách hàng khác trên `/customer/*` (IDOR).
   - `409`: Xung đột trạng thái/bước xử lý, trùng dữ liệu (`username`, phản hồi đơn hàng thứ 2 trên `/customer/orders/{code}/feedback`), thanh toán hóa đơn `RolledOver`/không phải kỳ mới nhất, tự vô hiệu hóa hoặc hạ quyền `Admin` cuối cùng, hay xung đột cập nhật đồng thời.
   - `429`: Vượt giới hạn tần suất `"login"` (`12` yêu cầu/phút/IP) trên `POST /login` hoặc `POST /register`.
+
+## Bổ sung Review 2 (Snapshot, DueDate, Đảo Payment, Phân trang Server & Kho vận)
+
+| Method và đường dẫn | Quyền | Request và response |
+| --- | --- | --- |
+| `POST /billing/payments/{paymentId}/reverse` | Admin, Billing | `{ reason }` (bắt buộc ≤ 250) → `200 BillingView`. Đánh dấu `ReversedAt`/`ReversedById`/`ReversalReason` trên giao dịch gốc (không xóa), cập nhật lại `PaidAmount`/`DueAmount`/`Status` của hóa đơn hiện tại. Từ chối `409` nếu đã đảo, hóa đơn `RolledOver`, hoặc kênh `Advance`/`LegacyBilling`. |
+| `GET /technical/stock-movements` | Technical, Admin | `?productId=&movementType=&page=&pageSize=` → `200 StockMovementView[]` kèm header `X-Total-Count`, `X-Page`, `X-Page-Size`. Sổ biến động kho bất biến (`Receipt`, `Issue`, `Return`, `ReplaceOut`). |
+| `GET /technical/assignments` | Technical, Admin | `?accountId=&status=` → `200 EquipmentAssignmentView[]`. Danh sách thiết bị đã cấp phát theo `Connection` kèm `serialNumber`. |
+| `POST /technical/assignments/{id}/return` | Technical | `{ restock?, note? }` → `200 EquipmentAssignmentView`. Thu hồi thiết bị (`Returned`), nếu `restock = true` tự cộng lại kho và ghi `StockMovement` (`Return`). |
+| `POST /technical/assignments/{id}/replace` | Technical | `{ newProductId, newSerialNumber?, replacementFee?, restockOld?, note? }` → `200 EquipmentAssignmentView`. Đánh dấu bản ghi cũ `Replaced`, chống trùng `newSerialNumber` đang hoạt động (`409`), trừ kho thiết bị mới, ghi `StockMovement` (`ReplaceOut`), và nếu `replacementFee > 0` tự tạo `EquipmentIncident` chưa quyết toán để cộng vào kỳ bill kế tiếp. |
+
+- **Phân trang phía server:** Các endpoint `GET /customers`, `GET /orders`, `GET /orders/search`, `GET /billing/accounts`, `GET /retail/billing/accounts`, `GET /technical/stock-movements` hỗ trợ `?page=1&pageSize=25` (tối đa 500) và trả kèm HTTP headers `X-Total-Count`, `X-Page`, `X-Page-Size`.
+- **Plan Snapshot & DueDate:** `ServiceRequest` lưu cố định `SnapshotValidityMonths`, `SnapshotLocalCallRate`, `SnapshotStdCallRate`, `SnapshotMobileMsgRate` lúc tạo yêu cầu; `Invoice` bổ sung `DueDate` (mặc định `BillingPeriodEnd + 15 ngày`, hỗ trợ ghi đè tùy chọn qua `CreateInvoiceInput.dueDate`); `PaymentTransaction` bổ sung `Method` (`Cash|BankTransfer|Cheque|Card|Online|Advance|Legacy`) và `Reference`.

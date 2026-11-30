@@ -79,3 +79,10 @@ export async function recordRetailPayment(
   return withPaymentOperation(`${session.username}:${path}`, input, body =>
     apiRequest<BillingView>(path, { method: 'POST', body: JSON.stringify(body) }));
 }
+
+export function reversePayment(paymentId: number, reason: string): Promise<BillingView> {
+  return apiRequest<BillingView>(`/billing/payments/${paymentId}/reverse`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: reason.trim() }),
+  });
+}

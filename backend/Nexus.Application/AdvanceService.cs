@@ -85,7 +85,8 @@ public sealed class AdvanceService(IAdvanceStore store, IOperationsStore operati
                 payment = new PaymentTransaction
                 {
                     InvoiceId = invoice.Id, Amount = input.Amount, PaidAt = now, PaidById = actorId,
-                    Channel = "Advance", Note = $"Advance allocation: {input.Reference.Trim()}. {input.Note.Trim()}"
+                    Channel = "Advance", Method = "Advance", Reference = input.Reference.Trim(),
+                    Note = $"Advance allocation: {input.Reference.Trim()}. {input.Note.Trim()}"
                 };
                 invoice.Payments.Add(payment);
                 invoice.PaidAmount += input.Amount;

@@ -166,7 +166,27 @@ public abstract partial class NexusDb
             entity.Property(payment => payment.RequestFingerprint).HasMaxLength(64);
             entity.HasIndex(payment => payment.OperationId).IsUnique();
             entity.Property(payment => payment.Channel).HasMaxLength(30);
+            entity.Property(payment => payment.Method).HasMaxLength(30).HasDefaultValue("Cash");
+            entity.Property(payment => payment.Reference).HasMaxLength(100);
             entity.Property(payment => payment.Note).HasMaxLength(250);
+            entity.Property(payment => payment.ReversedAt).IsConcurrencyToken();
+            entity.Property(payment => payment.ReversalReason).HasMaxLength(250);
+        });
+
+        model.Entity<StockMovement>(entity =>
+        {
+            entity.Property(m => m.MovementType).HasMaxLength(20);
+            entity.Property(m => m.ReferenceType).HasMaxLength(30);
+            entity.Property(m => m.ReferenceId).HasMaxLength(60);
+            entity.Property(m => m.SerialNumber).HasMaxLength(80);
+            entity.Property(m => m.Note).HasMaxLength(500);
+        });
+
+        model.Entity<EquipmentAssignment>(entity =>
+        {
+            entity.Property(a => a.SerialNumber).HasMaxLength(80);
+            entity.Property(a => a.Status).HasMaxLength(20).HasDefaultValue("Assigned").IsConcurrencyToken();
+            entity.Property(a => a.Note).HasMaxLength(500);
         });
 
         model.Entity<ServiceFeedback>().Property(entry => entry.Comment).HasMaxLength(600);

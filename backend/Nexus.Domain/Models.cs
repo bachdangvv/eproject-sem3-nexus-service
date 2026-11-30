@@ -93,6 +93,10 @@ public sealed class ServiceRequest
     public required string Address { get; set; }
     public bool HasNexusLandline { get; set; }
     public decimal SnapshotPrice { get; set; }
+    public int SnapshotValidityMonths { get; set; } = 1;
+    public decimal SnapshotLocalCallRate { get; set; }
+    public decimal SnapshotStdCallRate { get; set; }
+    public decimal SnapshotMobileMsgRate { get; set; }
     public int ConnectionCount { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public int CreatedById { get; set; }
@@ -374,6 +378,7 @@ public sealed class Invoice
     public string InvoiceNumber { get; set; } = "";
     public DateTime BillingPeriodStart { get; set; } = DateTime.UtcNow;
     public DateTime BillingPeriodEnd { get; set; } = DateTime.UtcNow.AddMonths(1);
+    public DateTime? DueDate { get; set; }
     public decimal RentalAmount { get; set; }
     public decimal LocalMinutes { get; set; }
     public decimal StdMinutes { get; set; }
@@ -412,11 +417,53 @@ public sealed class PaymentTransaction
     public Employee PaidBy { get; set; } = null!;
     public int? RetailShopId { get; set; }
     public RetailShop? RetailShop { get; set; }
-    public string Channel { get; set; } = "CityOffice"; // CityOffice | RetailOutlet
+    public string Channel { get; set; } = "CityOffice"; // CityOffice | RetailOutlet | CustomerPortal | Advance | LegacyBilling
+    public string Method { get; set; } = "Cash"; // Cash | BankTransfer | Cheque | Card | Online | Advance | Legacy
+    public string? Reference { get; set; }
     public string? Note { get; set; }
     // Null for historical payments and advance allocations, which have their own operation ledger.
     public string? OperationId { get; set; }
     public string? RequestFingerprint { get; set; }
+    public DateTime? ReversedAt { get; set; }
+    public int? ReversedById { get; set; }
+    public Employee? ReversedBy { get; set; }
+    public string? ReversalReason { get; set; }
+}
+
+public sealed class StockMovement
+{
+    public long Id { get; set; }
+    public int ProductId { get; set; }
+    public Product Product { get; set; } = null!;
+    public required string MovementType { get; set; } // Receipt | Issue | Return | ReplaceOut | Adjustment
+    public int QuantityDelta { get; set; }
+    public int QuantityAfter { get; set; }
+    public required string ReferenceType { get; set; } // PurchaseOrder | Connection | Assignment | Manual
+    public required string ReferenceId { get; set; }
+    public string? SerialNumber { get; set; }
+    public string? Note { get; set; }
+    public int? ActorId { get; set; }
+    public Employee? Actor { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class EquipmentAssignment
+{
+    public long Id { get; set; }
+    public long ConnectionId { get; set; }
+    public Connection Connection { get; set; } = null!;
+    public int ProductId { get; set; }
+    public Product Product { get; set; } = null!;
+    public string? SerialNumber { get; set; }
+    public int Quantity { get; set; } = 1;
+    public string Status { get; set; } = "Assigned"; // Assigned | Returned | Replaced | Damaged
+    public DateTime AssignedAt { get; set; } = DateTime.UtcNow;
+    public int? AssignedById { get; set; }
+    public Employee? AssignedBy { get; set; }
+    public DateTime? ReturnedAt { get; set; }
+    public int? ReturnedById { get; set; }
+    public Employee? ReturnedBy { get; set; }
+    public string? Note { get; set; }
 }
 
 public sealed class ServiceFeedback

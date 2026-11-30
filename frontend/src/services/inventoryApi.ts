@@ -3,6 +3,7 @@
  */
 import type {
   ConnectOrderInput,
+  EquipmentAssignmentView,
   EquipmentIncidentInput,
   EquipmentIncidentView,
   EquipmentInventorySummaryView,
@@ -10,8 +11,11 @@ import type {
   OrderView,
   PurchaseOrderInput,
   PurchaseOrderView,
+  ReplaceEquipmentInput,
   RetailShopInput,
   RetailShopView,
+  ReturnEquipmentInput,
+  StockMovementView,
   VendorInput,
   VendorPaymentInput,
   VendorPaymentView,
@@ -180,8 +184,52 @@ export function recordEquipmentIncident(input: EquipmentIncidentInput): Promise<
 
 export function connectOrderWithEquipment(code: string, input?: ConnectOrderInput): Promise<OrderView> {
   const normalizedCode = encodeURIComponent(code.trim().toUpperCase());
+  const payload = input?.productId
+    ? { productId: input.productId, serialNumber: normalizeOptionalString(input.serialNumber) }
+    : undefined;
   return apiRequest<OrderView>(`/orders/${normalizedCode}/connection`, {
     method: 'POST',
-    body: input?.productId ? JSON.stringify({ productId: input.productId }) : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+}
+
+export function getStockMovements(params?: { productId?: number; movementType?: string; page?: number; pageSize?: number }): Promise<StockMovementView[]> {
+  const search = new URLSearchParams();
+  if (params?.productId) search.set('productId', String(params.productId));
+  if (params?.movementType && params.movementType !== 'ALL') search.set('movementType', params.movementType);
+  if (params?.page) search.set('page', String(params.page));
+  if (params?.pageSize) search.set('pageSize', String(params.pageSize));
+  const qs = search.toString();
+  return apiRequest<StockMovementView[]>(`/technical/stock-movements${qs ? `?${qs}` : ''}`);
+}
+
+export function getEquipmentAssignments(params?: { accountId?: string; status?: string }): Promise<EquipmentAssignmentView[]> {
+  const search = new URLSearchParams();
+  if (params?.accountId?.trim()) search.set('accountId', params.accountId.trim());
+  if (params?.status && params.status !== 'ALL') search.set('status', params.status);
+  const qs = search.toString();
+  return apiRequest<EquipmentAssignmentView[]>(`/technical/assignments${qs ? `?${qs}` : ''}`);
+}
+
+export function returnEquipmentAssignment(id: number, input?: ReturnEquipmentInput): Promise<EquipmentAssignmentView> {
+  return apiRequest<EquipmentAssignmentView>(`/technical/assignments/${id}/return`, {
+    method: 'POST',
+    body: JSON.stringify({
+      restock: input?.restock ?? true,
+      note: normalizeOptionalString(input?.note),
+    }),
+  });
+}
+
+export function replaceEquipmentAssignment(id: number, input: ReplaceEquipmentInput): Promise<EquipmentAssignmentView> {
+  return apiRequest<EquipmentAssignmentView>(`/technical/assignments/${id}/replace`, {
+    method: 'POST',
+    body: JSON.stringify({
+      newProductId: input.newProductId,
+      newSerialNumber: normalizeOptionalString(input.newSerialNumber),
+      replacementFee: input.replacementFee ?? 0,
+      restockOld: input.restockOld ?? false,
+      note: normalizeOptionalString(input.note),
+    }),
   });
 }

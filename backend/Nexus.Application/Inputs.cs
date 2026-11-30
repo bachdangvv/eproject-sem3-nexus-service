@@ -62,7 +62,19 @@ public sealed record ProductInput(
     [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ReplacementPrice = 0m);
 
 public sealed record ConnectInput(
-    int? ProductId = null);
+    int? ProductId = null,
+    [property: StringLength(80)] string? SerialNumber = null);
+
+public sealed record ReturnEquipmentInput(
+    bool Restock = true,
+    [property: StringLength(500)] string? Note = null);
+
+public sealed record ReplaceEquipmentInput(
+    [property: Range(1, int.MaxValue)] int NewProductId,
+    [property: StringLength(80)] string? NewSerialNumber = null,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ReplacementFee = 0m,
+    bool RestockOld = false,
+    [property: StringLength(500)] string? Note = null);
 
 public sealed record RetailShopInput(
     [property: Required, RegularExpression("^[a-zA-Z0-9._-]{2,30}$")] string Code,
@@ -115,13 +127,19 @@ public sealed record CreateInvoiceInput(
     [property: Range(typeof(decimal), "0", "9999999999.99")] decimal? EquipmentFee = 0m,
     bool? IncludeDeposit = null,
     DateTime? PeriodStart = null,
-    DateTime? PeriodEnd = null);
+    DateTime? PeriodEnd = null,
+    DateTime? DueDate = null);
 
 public sealed record RecordPaymentInput(
     [property: Range(typeof(decimal), "0.01", "9999999999.99")] decimal? Amount = null,
     [property: StringLength(250)] string? Note = null,
     [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string? OperationId = null,
-    [property: Range(1, long.MaxValue)] long? InvoiceId = null);
+    [property: Range(1, long.MaxValue)] long? InvoiceId = null,
+    [property: RegularExpression("^(Cash|BankTransfer|Cheque|Card|Online)$")] string? Method = null,
+    [property: StringLength(100)] string? Reference = null);
+
+public sealed record ReversePaymentInput(
+    [property: Required, StringLength(250)] string Reason);
 
 public sealed record RefundDepositInput(
     [property: StringLength(500)] string? Note = null);

@@ -125,9 +125,14 @@ public sealed record FaqItemView(
 
 
 /// <summary>Application service orchestrating customer requests, order lifecycle, documents, plan changes, and inquiries.</summary>
-public sealed class OperationsService(IOperationsStore operations, ICatalogStore catalog, IDocumentStorage documentStorage)
+public sealed class OperationsService(IOperationsStore operations, ICatalogStore catalog, IDocumentStorage documentStorage, IInventoryStore? inventory = null)
 {
-    public async Task<IReadOnlyList<CustomerView>> CustomersAsync(string? q)
+    private IInventoryStore? InventoryStore => inventory ?? operations as IInventoryStore;
+
+    public async Task<IReadOnlyList<CustomerView>> CustomersAsync(string? q) =>
+        (await CustomersPagedAsync(q, 1, 100)).Items;
+
+    public async Task<PagedResult<CustomerView>> CustomersPagedAsync(string? q, int page, int pageSize)
     {
         var term = q?.Trim() ?? "";
         if (term.Length > 120)
@@ -135,7 +140,8 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
 
         int? id = term.StartsWith("CUS-", StringComparison.OrdinalIgnoreCase) && int.TryParse(term.AsSpan(4), out var number)
             ? number : null;
-        return (await operations.SearchCustomersAsync(id, term)).Select(ToView).ToArray();
+        var paged = await operations.SearchCustomersPagedAsync(id, term, page, pageSize);
+        return new PagedResult<CustomerView>(paged.Items.Select(ToView).ToArray(), paged.TotalCount, paged.Page, paged.PageSize);
     }
 
     public async Task<CustomerView> CreateCustomerAsync(CustomerInput input)
@@ -190,7 +196,12 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             Customer = customer, Plan = plan, PlanName = plan.Name, Type = plan.Type,
             CityCode = customer.CityCode, Address = customer.Address,
             HasNexusLandline = plan.Type == "D" && input.HasNexusLandline, CreatedById = actorId,
-            SnapshotPrice = plan.Price, ConnectionCount = count
+            SnapshotPrice = plan.Price,
+            SnapshotValidityMonths = plan.ValidityMonths,
+            SnapshotLocalCallRate = plan.LocalCallRate,
+            SnapshotStdCallRate = plan.StdCallRate,
+            SnapshotMobileMsgRate = plan.MobileMsgRate,
+            ConnectionCount = count
         };
         operations.Add(request);
         await operations.SaveChangesAsync();
@@ -216,7 +227,10 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         return new Creation<OrderView>(ToView(order), true);
     }
 
-    public async Task<IReadOnlyList<OrderView>> OrdersAsync(string? code, string? status)
+    public async Task<IReadOnlyList<OrderView>> OrdersAsync(string? code, string? status) =>
+        (await OrdersPagedAsync(code, status, 1, 100)).Items;
+
+    public async Task<PagedResult<OrderView>> OrdersPagedAsync(string? code, string? status, int page, int pageSize)
     {
         OrderNumber? number = null;
         if (!string.IsNullOrWhiteSpace(code))
@@ -230,7 +244,8 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
                 throw new UseCaseException(UseCaseFailure.InvalidInput, "Unknown order status.");
             orderStatus = parsed;
         }
-        return (await operations.ListOrdersAsync(number, orderStatus)).Select(ToView).ToArray();
+        var paged = await operations.ListOrdersPagedAsync(number, orderStatus, page, pageSize);
+        return new PagedResult<OrderView>(paged.Items.Select(ToView).ToArray(), paged.TotalCount, paged.Page, paged.PageSize);
     }
 
     public async Task<OrderDetailView> DetailAsync(string code)
@@ -265,12 +280,13 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         return ToView(order);
     }
 
-    public async Task<Creation<OrderView>> ConnectAsync(string code, int? productId, int actorId)
+    public async Task<Creation<OrderView>> ConnectAsync(string code, int? productId, int actorId, string? serialNumber = null)
     {
         var order = await FindOrderAsync(code);
         if (order.Connection is not null) return new Creation<OrderView>(ToView(order), false);
 
         var requiredQty = Math.Max(1, order.Request.ConnectionCount);
+        var normalizedSerial = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim();
         Product? product = null;
         if (productId.HasValue)
         {
@@ -279,12 +295,43 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
                 throw new UseCaseException(UseCaseFailure.NotFound, "Equipment not found or inactive.");
             if (product.QuantityInStock < requiredQty)
                 throw new UseCaseException(UseCaseFailure.InvalidInput, $"Insufficient equipment stock (required {requiredQty}, available {product.QuantityInStock}).");
+            if (normalizedSerial is not null && InventoryStore is not null && await InventoryStore.ActiveSerialExistsAsync(normalizedSerial))
+                throw new UseCaseException(UseCaseFailure.Conflict, $"Equipment serial '{normalizedSerial}' is already assigned to an active connection.");
         }
 
         // Validate and activate order state before mutating tracked product stock.
         order.Activate(actorId, productId);
         if (product is not null)
+        {
             product.QuantityInStock -= requiredQty;
+            if (InventoryStore is not null && order.Connection is not null)
+            {
+                InventoryStore.Add(new EquipmentAssignment
+                {
+                    Connection = order.Connection,
+                    ProductId = product.Id,
+                    SerialNumber = normalizedSerial,
+                    Quantity = requiredQty,
+                    Status = "Assigned",
+                    AssignedAt = DateTime.UtcNow,
+                    AssignedById = actorId,
+                    Note = $"Allocated during activation of order {order.Code}."
+                });
+                InventoryStore.Add(new StockMovement
+                {
+                    ProductId = product.Id,
+                    MovementType = "Issue",
+                    QuantityDelta = -requiredQty,
+                    QuantityAfter = product.QuantityInStock,
+                    ReferenceType = "Order",
+                    ReferenceId = order.Code,
+                    SerialNumber = normalizedSerial,
+                    Note = $"Issued {requiredQty} unit(s) for order {order.Code}.",
+                    ActorId = actorId,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
 
         try { await operations.SaveChangesAsync(); }
         catch (StoreWriteException error)
@@ -499,7 +546,12 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
     // --- Group 3.2: 5-Criteria Advanced Search ---
     public async Task<IReadOnlyList<OrderView>> SearchOrdersAsync(
         string? code, string? customerName, string? serviceType, string? phone,
-        string? fromDate, string? toDate, string? status)
+        string? fromDate, string? toDate, string? status) =>
+        (await SearchOrdersPagedAsync(code, customerName, serviceType, phone, fromDate, toDate, status, 1, 100)).Items;
+
+    public async Task<PagedResult<OrderView>> SearchOrdersPagedAsync(
+        string? code, string? customerName, string? serviceType, string? phone,
+        string? fromDate, string? toDate, string? status, int page, int pageSize)
     {
         if (code?.Length > 120 || customerName?.Length > 120 || phone?.Length > 120)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Search text is too long.");
@@ -507,8 +559,8 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         var normalizedServiceType = NormalizeServiceType(serviceType);
         var (fromUtc, toExclusiveUtc) = ParseSearchDateRangeUtc(fromDate, toDate);
 
-        var orders = await operations.SearchOrdersAsync(code, customerName, normalizedServiceType, phone, fromUtc, toExclusiveUtc, status);
-        return orders.Select(ToView).ToArray();
+        var paged = await operations.SearchOrdersPagedAsync(code, customerName, normalizedServiceType, phone, fromUtc, toExclusiveUtc, status, page, pageSize);
+        return new PagedResult<OrderView>(paged.Items.Select(ToView).ToArray(), paged.TotalCount, paged.Page, paged.PageSize);
     }
 
     // --- Group 4.1: Customer Document Archival ---

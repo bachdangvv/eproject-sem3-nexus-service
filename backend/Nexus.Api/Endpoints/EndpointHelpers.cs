@@ -22,6 +22,23 @@ public static class EndpointHelpers
             ? id
             : throw new UseCaseException(UseCaseFailure.Unauthorized, "Customer session required.");
 
+    /// <summary>Normalizes pagination query params (default page 1, pageSize 100, clamped 1..500).</summary>
+    public static (int Page, int PageSize) NormalizePaging(int? page, int? pageSize, int defaultSize = 100)
+    {
+        var p = page is > 0 ? page.Value : 1;
+        var s = pageSize is > 0 ? Math.Min(pageSize.Value, 500) : defaultSize;
+        return (p, s);
+    }
+
+    /// <summary>Writes pagination headers (X-Total-Count, X-Page, X-Page-Size) and returns the page items as JSON array.</summary>
+    public static IResult PagedOk<T>(HttpResponse response, PagedResult<T> result)
+    {
+        response.Headers["X-Total-Count"] = result.TotalCount.ToString(CultureInfo.InvariantCulture);
+        response.Headers["X-Page"] = result.Page.ToString(CultureInfo.InvariantCulture);
+        response.Headers["X-Page-Size"] = result.PageSize.ToString(CultureInfo.InvariantCulture);
+        return Results.Ok(result.Items);
+    }
+
     /// <summary>Reads and DataAnnotation-validates an optional JSON body (supporting empty or chunked requests).</summary>
     public static async Task<(bool Success, T? Value, IResult? Error)> TryReadOptionalJsonAsync<T>(
         HttpContext httpContext,
