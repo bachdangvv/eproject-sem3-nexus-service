@@ -9,6 +9,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -23,6 +24,7 @@ import { CUSTOMER_SECTION_META, type CustomerSection } from './customerTypes';
 export function CustomerPortal({ section }: { section: CustomerSection }): JSX.Element {
   const { session } = useAuth();
   const [prevSection, setPrevSection] = useState<CustomerSection>(section);
+  const [billingTab, setBillingTab] = useState<'billing' | 'deposits' | 'advances'>('billing');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [sectionCount, setSectionCount] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -30,6 +32,7 @@ export function CustomerPortal({ section }: { section: CustomerSection }): JSX.E
 
   if (prevSection !== section) {
     setPrevSection(section);
+    setBillingTab('billing');
     setSectionCount(null);
     setRefreshing(false);
   }
@@ -84,8 +87,6 @@ export function CustomerPortal({ section }: { section: CustomerSection }): JSX.E
         </HStack>
       </Card>
 
-      {(section === 'orders' || section === 'billing') && <DepositsSection role="Customer" refreshTrigger={refreshTrigger} />}
-      {(section === 'orders' || section === 'billing') && <AdvancesSection role="Customer" refreshTrigger={refreshTrigger} />}
       {section === 'profile' && (
         <CustomerProfileSection
           refreshTrigger={refreshTrigger}
@@ -101,11 +102,28 @@ export function CustomerPortal({ section }: { section: CustomerSection }): JSX.E
         />
       )}
       {section === 'billing' && (
-        <CustomerBillingSection
-          refreshTrigger={refreshTrigger}
-          onCountChange={sectionCallbacks.onCountChange}
-          onRefreshingChange={sectionCallbacks.onRefreshingChange}
-        />
+        <>
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+            <SegmentedControl
+              label="Customer billing workspace view"
+              value={billingTab}
+              onChange={(val) => setBillingTab(val as 'billing' | 'deposits' | 'advances')}
+            >
+              <SegmentedControlItem value="billing" label="Invoices & Connections" />
+              <SegmentedControlItem value="deposits" label="Security Deposits" />
+              <SegmentedControlItem value="advances" label="Advance Payments" />
+            </SegmentedControl>
+          </HStack>
+          {billingTab === 'billing' && (
+            <CustomerBillingSection
+              refreshTrigger={refreshTrigger}
+              onCountChange={sectionCallbacks.onCountChange}
+              onRefreshingChange={sectionCallbacks.onRefreshingChange}
+            />
+          )}
+          {billingTab === 'deposits' && <DepositsSection role="Customer" refreshTrigger={refreshTrigger} />}
+          {billingTab === 'advances' && <AdvancesSection role="Customer" refreshTrigger={refreshTrigger} />}
+        </>
       )}
       {section === 'support' && (
         <CustomerSupportSection

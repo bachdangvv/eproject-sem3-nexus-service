@@ -124,6 +124,21 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
         </HStack>
       </Card>
 
+      {(section === 'assessments' || section === 'orders') && (
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Technical orders and feasibility view"
+            value={section}
+            onChange={(val) =>
+              navigate(val === 'orders' ? RoutePath.TECHNICAL_ORDERS : RoutePath.TECHNICAL_ASSESSMENTS)
+            }
+          >
+            <SegmentedControlItem value="assessments" label="Pending Assessments" />
+            <SegmentedControlItem value="orders" label="All Orders & Search" />
+          </SegmentedControl>
+        </HStack>
+      )}
+
       {(section === 'connections' || section === 'lifecycle' || section === 'plan-changes') && (
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <SegmentedControl

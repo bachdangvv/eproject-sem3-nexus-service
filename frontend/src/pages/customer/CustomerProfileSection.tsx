@@ -7,10 +7,12 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -74,6 +76,7 @@ export function CustomerProfileSection({
   const [fieldErrors, setFieldErrors] = useState<ProfileFieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isEditOpen, setIsEditOpen] = useState(false);
 
   const isMountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
@@ -202,6 +205,7 @@ export function CustomerProfileSection({
       if (!isMountedRef.current) return;
       setProfile(updated);
       populateForm(updated);
+      setIsEditOpen(false);
       await refreshSession();
       toast({ body: 'Subscriber profile updated.' });
     } catch (err) {
@@ -224,6 +228,19 @@ export function CustomerProfileSection({
       }
     }
   };
+
+  const openEditDrawer = () => {
+    if (!profile) return;
+    populateForm(profile);
+    setSaveError(null);
+    setIsEditOpen(true);
+  };
+
+  const cityLabel = useMemo(() => {
+    if (!profile) return '—';
+    const match = cities.find((c) => c.code === profile.cityCode);
+    return match ? `${match.code} — ${match.name}` : `City ${profile.cityCode}`;
+  }, [cities, profile]);
 
   if (loading && !profile) {
     return (
@@ -281,175 +298,223 @@ export function CustomerProfileSection({
         </Card>
       )}
 
-      <Card padding={5}>
-        <VStack gap={4}>
-          <VStack gap={1}>
-            <Heading level={2}>Contact & Installation Details</Heading>
-            <Text type="supporting">
-              Keep your installation address, phone, and billing contact details up to date.
-            </Text>
-          </VStack>
-
-          <ApiErrorBanner
-            title="Could not save profile"
-            error={saveError}
-            onDismiss={() => setSaveError(null)}
-          />
-
-          <form onSubmit={(e) => void handleSubmit(e)}>
-            <FormLayout>
-              <Grid columns={{ minWidth: 220, max: 2 }} gap={4}>
-                <TextInput
-                  label="Full Name or Organization"
-                  htmlName="name"
-                  isRequired
-                  isDisabled={isSuspended || saving}
-                  value={name}
-                  onChange={(val) => {
-                    setName(val);
-                    setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                  }}
-                  status={
-                    fieldErrors.name ? { type: 'error', message: fieldErrors.name } : undefined
-                  }
-                />
-                <TextInput
-                  label="Phone"
-                  htmlName="phone"
-                  type="tel"
-                  isRequired
-                  isDisabled={isSuspended || saving}
-                  value={phone}
-                  onChange={(val) => {
-                    setPhone(val);
-                    setFieldErrors((prev) => ({ ...prev, phone: undefined }));
-                  }}
-                  status={
-                    fieldErrors.phone ? { type: 'error', message: fieldErrors.phone } : undefined
-                  }
-                />
-                <TextInput
-                  label="Email"
-                  htmlName="email"
-                  type="email"
-                  isOptional
-                  isDisabled={isSuspended || saving}
-                  value={email}
-                  onChange={(val) => {
-                    setEmail(val);
-                    setFieldErrors((prev) => ({ ...prev, email: undefined }));
-                  }}
-                  status={
-                    fieldErrors.email ? { type: 'error', message: fieldErrors.email } : undefined
-                  }
-                />
-                <Selector
-                  label="Territory City"
-                  htmlName="cityCode"
-                  hasSearch
-                  isRequired
-                  isDisabled={isSuspended || saving}
-                  options={cityOptions}
-                  value={cityCode}
-                  onChange={(val) => {
-                    setCityCode(val);
-                    setFieldErrors((prev) => ({ ...prev, cityCode: undefined }));
-                  }}
-                  status={
-                    fieldErrors.cityCode
-                      ? { type: 'error', message: fieldErrors.cityCode }
-                      : undefined
-                  }
-                />
-              </Grid>
-
-              <TextArea
-                label="Installation Address"
-                htmlName="address"
-                rows={2}
-                maxLength={240}
-                isRequired
-                isDisabled={isSuspended || saving}
-                value={address}
-                onChange={(val) => {
-                  setAddress(val);
-                  setFieldErrors((prev) => ({ ...prev, address: undefined }));
-                }}
-                status={
-                  fieldErrors.address ? { type: 'error', message: fieldErrors.address } : undefined
-                }
+      {profile && (
+        <Card padding={5}>
+          <VStack gap={4}>
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+              <VStack gap={0.5}>
+                <Heading level={2}>Contact & Installation Details</Heading>
+                <Text type="supporting">
+                  Keep your installation address, phone, and billing contact details up to date.
+                </Text>
+              </VStack>
+              <Button
+                variant="secondary"
+                label="Edit Profile"
+                isDisabled={isSuspended || !profile}
+                onClick={openEditDrawer}
               />
+            </HStack>
 
-              <Grid columns={{ minWidth: 180, max: 3 }} gap={4}>
-                <Selector
-                  label="Customer Type"
-                  htmlName="customerType"
-                  placeholder="Optional"
-                  hasClear
-                  isOptional
-                  isDisabled={isSuspended || saving}
-                  options={CUSTOMER_TYPE_OPTIONS}
-                  value={customerType}
-                  onChange={setCustomerType}
-                />
-                <TextInput
-                  label="Contact Person"
-                  htmlName="contactPerson"
-                  placeholder="Optional"
-                  isOptional
-                  isDisabled={isSuspended || saving}
-                  value={contactPerson}
-                  onChange={(val) => {
-                    setContactPerson(val);
-                    setFieldErrors((prev) => ({ ...prev, contactPerson: undefined }));
-                  }}
-                  status={
-                    fieldErrors.contactPerson
-                      ? { type: 'error', message: fieldErrors.contactPerson }
-                      : undefined
-                  }
-                />
-                <TextInput
-                  label="Tax ID"
-                  htmlName="taxId"
-                  placeholder="Optional"
-                  isOptional
-                  isDisabled={isSuspended || saving}
-                  value={taxId}
-                  onChange={(val) => {
-                    setTaxId(val);
-                    setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
-                  }}
-                  status={
-                    fieldErrors.taxId ? { type: 'error', message: fieldErrors.taxId } : undefined
-                  }
-                />
-              </Grid>
+            <MetadataList columns={2}>
+              <MetadataListItem label="Full Name or Organization">{profile.name}</MetadataListItem>
+              <MetadataListItem label="Phone">{profile.phone}</MetadataListItem>
+              <MetadataListItem label="Email">{profile.email || '—'}</MetadataListItem>
+              <MetadataListItem label="Territory City">{cityLabel}</MetadataListItem>
+              <MetadataListItem label="Installation Address">{profile.address}</MetadataListItem>
+              <MetadataListItem label="Customer Type">{profile.customerType || '—'}</MetadataListItem>
+              <MetadataListItem label="Contact Person">{profile.contactPerson || '—'}</MetadataListItem>
+              <MetadataListItem label="Tax ID">{profile.taxId || '—'}</MetadataListItem>
+            </MetadataList>
+          </VStack>
+        </Card>
+      )}
 
-              <HStack gap={2} wrap="wrap">
+      <Drawer
+        isOpen={isEditOpen}
+        onOpenChange={(open) => {
+          if (!saving) setIsEditOpen(open);
+        }}
+        side="end"
+        width={540}
+        purpose="form"
+        label="Edit Profile"
+      >
+        <Layout
+          header={
+            <DrawerHeader
+              title="Edit Profile"
+              subtitle="Update your installation address, phone, and contact preferences."
+              onOpenChange={(open) => {
+                if (!saving) setIsEditOpen(open);
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Could not save profile"
+                  error={saveError}
+                  onDismiss={() => setSaveError(null)}
+                />
+
+                <form id="customer-profile-edit-form" onSubmit={(e) => void handleSubmit(e)}>
+                  <FormLayout>
+                    <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
+                      <TextInput
+                        label="Full Name or Organization"
+                        htmlName="name"
+                        isRequired
+                        isDisabled={isSuspended || saving}
+                        value={name}
+                        onChange={(val) => {
+                          setName(val);
+                          setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                        }}
+                        status={
+                          fieldErrors.name ? { type: 'error', message: fieldErrors.name } : undefined
+                        }
+                      />
+                      <TextInput
+                        label="Phone"
+                        htmlName="phone"
+                        type="tel"
+                        isRequired
+                        isDisabled={isSuspended || saving}
+                        value={phone}
+                        onChange={(val) => {
+                          setPhone(val);
+                          setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                        }}
+                        status={
+                          fieldErrors.phone ? { type: 'error', message: fieldErrors.phone } : undefined
+                        }
+                      />
+                      <TextInput
+                        label="Email"
+                        htmlName="email"
+                        type="email"
+                        isOptional
+                        isDisabled={isSuspended || saving}
+                        value={email}
+                        onChange={(val) => {
+                          setEmail(val);
+                          setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                        }}
+                        status={
+                          fieldErrors.email ? { type: 'error', message: fieldErrors.email } : undefined
+                        }
+                      />
+                      <Selector
+                        label="Territory City"
+                        htmlName="cityCode"
+                        hasSearch
+                        isRequired
+                        isDisabled={isSuspended || saving}
+                        options={cityOptions}
+                        value={cityCode}
+                        onChange={(val) => {
+                          setCityCode(val);
+                          setFieldErrors((prev) => ({ ...prev, cityCode: undefined }));
+                        }}
+                        status={
+                          fieldErrors.cityCode
+                            ? { type: 'error', message: fieldErrors.cityCode }
+                            : undefined
+                        }
+                      />
+                    </Grid>
+
+                    <TextArea
+                      label="Installation Address"
+                      htmlName="address"
+                      rows={2}
+                      maxLength={240}
+                      isRequired
+                      isDisabled={isSuspended || saving}
+                      value={address}
+                      onChange={(val) => {
+                        setAddress(val);
+                        setFieldErrors((prev) => ({ ...prev, address: undefined }));
+                      }}
+                      status={
+                        fieldErrors.address ? { type: 'error', message: fieldErrors.address } : undefined
+                      }
+                    />
+
+                    <Grid columns={{ minWidth: 150, max: 3 }} gap={3}>
+                      <Selector
+                        label="Customer Type"
+                        htmlName="customerType"
+                        placeholder="Optional"
+                        hasClear
+                        isOptional
+                        isDisabled={isSuspended || saving}
+                        options={CUSTOMER_TYPE_OPTIONS}
+                        value={customerType}
+                        onChange={setCustomerType}
+                      />
+                      <TextInput
+                        label="Contact Person"
+                        htmlName="contactPerson"
+                        placeholder="Optional"
+                        isOptional
+                        isDisabled={isSuspended || saving}
+                        value={contactPerson}
+                        onChange={(val) => {
+                          setContactPerson(val);
+                          setFieldErrors((prev) => ({ ...prev, contactPerson: undefined }));
+                        }}
+                        status={
+                          fieldErrors.contactPerson
+                            ? { type: 'error', message: fieldErrors.contactPerson }
+                            : undefined
+                        }
+                      />
+                      <TextInput
+                        label="Tax ID"
+                        htmlName="taxId"
+                        placeholder="Optional"
+                        isOptional
+                        isDisabled={isSuspended || saving}
+                        value={taxId}
+                        onChange={(val) => {
+                          setTaxId(val);
+                          setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
+                        }}
+                        status={
+                          fieldErrors.taxId ? { type: 'error', message: fieldErrors.taxId } : undefined
+                        }
+                      />
+                    </Grid>
+                  </FormLayout>
+                </form>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={saving}
+                  onClick={() => setIsEditOpen(false)}
+                />
                 <Button
                   type="submit"
+                  form="customer-profile-edit-form"
                   variant="primary"
                   label="Save Changes"
                   isLoading={saving}
                   isDisabled={isSuspended || saving || !profile}
                 />
-                <Button
-                  variant="secondary"
-                  label="Reset"
-                  isDisabled={isSuspended || saving || !profile}
-                  onClick={() => {
-                    if (profile) {
-                      populateForm(profile);
-                      setSaveError(null);
-                    }
-                  }}
-                />
               </HStack>
-            </FormLayout>
-          </form>
-        </VStack>
-      </Card>
+            </LayoutFooter>
+          }
+        />
+      </Drawer>
     </VStack>
   );
 }

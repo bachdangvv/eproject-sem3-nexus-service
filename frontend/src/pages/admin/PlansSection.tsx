@@ -11,6 +11,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
@@ -48,7 +49,7 @@ import {
   type PlanRow,
 } from './adminTypes';
 
-type TypeFilter = 'ALL' | ServiceTypeCode;
+type TypeFilter = ServiceTypeCode;
 
 interface PlanFormState {
   name: string;
@@ -232,7 +233,7 @@ export function PlansSection({
   const [plans, setPlans] = useState<PlanView[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('D');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -299,7 +300,7 @@ export function PlansSection({
   const filteredPlans = useMemo<PlanRow[]>(() => {
     const needle = searchQuery.trim().toLowerCase();
     return plans
-      .filter((plan) => (typeFilter === 'ALL' ? true : plan.type === typeFilter))
+      .filter((plan) => plan.type === typeFilter)
       .filter((plan) => {
         if (!needle) return true;
         return (
@@ -315,7 +316,7 @@ export function PlansSection({
   });
 
   const openCreateDrawer = () => {
-    setCreateForm(DEFAULT_CREATE_FORM);
+    setCreateForm({ ...DEFAULT_CREATE_FORM, type: typeFilter });
     setCreateFieldErrors({});
     setCreateError(null);
     setIsCreateOpen(true);
@@ -579,36 +580,41 @@ export function PlansSection({
         </Text>
       ),
     },
-    {
-      key: 'specs',
-      header: 'Specs',
-      width: pixel(130),
-      renderCell: (row) => {
-        const parts: string[] = [];
-        if (row.hoursAllowance != null) parts.push(`${row.hoursAllowance} hrs`);
-        if (row.speedKbps != null) parts.push(`${row.speedKbps} Kbps`);
-        return <Text type="supporting">{parts.length > 0 ? parts.join(' · ') : '—'}</Text>;
-      },
-    },
+    ...(typeFilter !== 'T'
+      ? [
+          {
+            key: 'specs',
+            header: 'Specs',
+            width: pixel(130),
+            renderCell: (row: PlanRow) => {
+              const parts: string[] = [];
+              if (row.hoursAllowance != null) parts.push(`${row.hoursAllowance} hrs`);
+              if (row.speedKbps != null) parts.push(`${row.speedKbps} Kbps`);
+              return <Text type="supporting">{parts.length > 0 ? parts.join(' · ') : '—'}</Text>;
+            },
+          } satisfies TableColumn<PlanRow>,
+        ]
+      : []),
     {
       key: 'advancePerConnection',
       header: 'Advance / Line',
       width: pixel(150),
       renderCell: row => <Text type="supporting">{row.advancePerConnection == null ? 'Not configured' : formatUsd(row.advancePerConnection)}</Text>,
     },
-    {
-      key: 'callRates',
-      header: 'Call Tariffs ($/min)',
-      width: pixel(210),
-      renderCell: (row) =>
-        row.type === 'T' ? (
-          <Text type="supporting">
-            {`Local ${formatUsd(row.localCallRate ?? 0)} · STD ${formatUsd(row.stdCallRate ?? 0)} · Msg ${formatUsd(row.mobileMsgRate ?? 0)}`}
-          </Text>
-        ) : (
-          <Text type="supporting">—</Text>
-        ),
-    },
+    ...(typeFilter === 'T'
+      ? [
+          {
+            key: 'callRates',
+            header: 'Call Tariffs ($/min)',
+            width: pixel(210),
+            renderCell: (row: PlanRow) => (
+              <Text type="supporting">
+                {`Local ${formatUsd(row.localCallRate ?? 0)} · STD ${formatUsd(row.stdCallRate ?? 0)} · Msg ${formatUsd(row.mobileMsgRate ?? 0)}`}
+              </Text>
+            ),
+          } satisfies TableColumn<PlanRow>,
+        ]
+      : []),
     {
       key: 'active',
       header: 'Status',
@@ -668,7 +674,6 @@ export function PlansSection({
               value={typeFilter}
               onChange={(val) => setTypeFilter(val as TypeFilter)}
             >
-              <SegmentedControlItem value="ALL" label="All" />
               <SegmentedControlItem value="D" label="Dial-Up (D)" />
               <SegmentedControlItem value="B" label="Broadband (B)" />
               <SegmentedControlItem value="T" label="Landline (T)" />
@@ -721,22 +726,19 @@ export function PlansSection({
                 <EmptyState
                   title="No service plans match"
                   description={
-                    typeFilter === 'ALL' && !searchQuery.trim()
-                      ? 'Create a service plan to make it available in the catalog.'
-                      : 'Try clearing the search query or selecting All service types.'
+                    !searchQuery.trim()
+                      ? 'Create a service plan to make it available in this category.'
+                      : 'Try clearing the search query or switching service types.'
                   }
                   icon={<Icon icon="info" />}
                   actions={
-                    typeFilter === 'ALL' && !searchQuery.trim() ? (
+                    !searchQuery.trim() ? (
                       <Button variant="primary" label="Create Plan" onClick={openCreateDrawer} />
                     ) : (
                       <Button
                         variant="secondary"
-                        label="Reset Filters"
-                        onClick={() => {
-                          setTypeFilter('ALL');
-                          setSearchQuery('');
-                        }}
+                        label="Clear Search"
+                        onClick={() => setSearchQuery('')}
                       />
                     )
                   }
@@ -761,7 +763,7 @@ export function PlansSection({
           if (!creating) setIsCreateOpen(open);
         }}
         side="end"
-        width={480}
+        width={540}
         purpose="form"
         label="Create Service Plan"
       >
@@ -805,106 +807,114 @@ export function PlansSection({
                             : undefined
                       }
                     />
-                    <Selector
-                      label="Service Type"
-                      isRequired
-                      options={SERVICE_TYPE_OPTIONS}
-                      value={createForm.type}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({
-                          ...prev,
-                          type: value as ServiceTypeCode,
-                        }));
-                        setCreateFieldErrors((prev) => ({ ...prev, type: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.type
-                          ? { type: 'error', message: createFieldErrors.type }
-                          : undefined
-                      }
-                    />
-                    <Selector
-                      label="Billing Cycle (Validity)"
-                      isRequired
-                      options={VALIDITY_MONTH_OPTIONS}
-                      value={createForm.validityMonths}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, validityMonths: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, validityMonths: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.validityMonths
-                          ? { type: 'error', message: createFieldErrors.validityMonths }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Cycle Price (USD)"
-                      placeholder="e.g. 49.99"
-                      inputMode="decimal"
-                      description="Amount of $0.00 or greater with up to 2 decimal places."
-                      isRequired
-                      value={createForm.priceText}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, priceText: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, price: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.price
-                          ? { type: 'error', message: createFieldErrors.price }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Optional Advance per Connection (USD)"
-                      inputMode="decimal"
-                      isOptional
-                      description="Blank: policy not configured. Zero: no advance. Positive: optional prepayment before bulk discount, credited only when actually received. Changes apply to future confirmed Orders."
-                      value={createForm.advanceText}
-                      onChange={value => {
-                        setCreateForm(prev => ({ ...prev, advanceText: value }));
-                        setCreateFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
-                      }}
-                      status={createFieldErrors.advancePerConnection ? { type: 'error', message: createFieldErrors.advancePerConnection } : undefined}
-                    />
-                    <TextInput
-                      label="Hours Allowance"
-                      placeholder="e.g. 30"
-                      inputMode="numeric"
-                      isOptional
-                      description="Optional included connection hours (1–100,000)."
-                      value={createForm.hoursAllowanceText}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, hoursAllowanceText: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, hoursAllowance: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.hoursAllowance
-                          ? { type: 'error', message: createFieldErrors.hoursAllowance }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Speed (Kbps)"
-                      placeholder="e.g. 64"
-                      inputMode="numeric"
-                      isOptional
-                      description="Optional bandwidth speed in Kbps (1–10,000,000)."
-                      value={createForm.speedKbpsText}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, speedKbpsText: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, speedKbps: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.speedKbps
-                          ? { type: 'error', message: createFieldErrors.speedKbps }
-                          : undefined
-                      }
-                    />
-                    {createForm.type === 'T' && (
-                      <>
+                    <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
+                      <Selector
+                        label="Service Type"
+                        isRequired
+                        options={SERVICE_TYPE_OPTIONS}
+                        value={createForm.type}
+                        onChange={(value) => {
+                          setCreateForm((prev) => ({
+                            ...prev,
+                            type: value as ServiceTypeCode,
+                          }));
+                          setCreateFieldErrors((prev) => ({ ...prev, type: undefined }));
+                        }}
+                        status={
+                          createFieldErrors.type
+                            ? { type: 'error', message: createFieldErrors.type }
+                            : undefined
+                        }
+                      />
+                      <Selector
+                        label="Billing Cycle (Validity)"
+                        isRequired
+                        options={VALIDITY_MONTH_OPTIONS}
+                        value={createForm.validityMonths}
+                        onChange={(value) => {
+                          setCreateForm((prev) => ({ ...prev, validityMonths: value }));
+                          setCreateFieldErrors((prev) => ({ ...prev, validityMonths: undefined }));
+                        }}
+                        status={
+                          createFieldErrors.validityMonths
+                            ? { type: 'error', message: createFieldErrors.validityMonths }
+                            : undefined
+                        }
+                      />
+                    </Grid>
+                    <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Cycle Price (USD)"
+                        placeholder="e.g. 49.99"
+                        inputMode="decimal"
+                        description="Amount >= $0.00 (max 2 decimals)."
+                        isRequired
+                        value={createForm.priceText}
+                        onChange={(value) => {
+                          setCreateForm((prev) => ({ ...prev, priceText: value }));
+                          setCreateFieldErrors((prev) => ({ ...prev, price: undefined }));
+                        }}
+                        status={
+                          createFieldErrors.price
+                            ? { type: 'error', message: createFieldErrors.price }
+                            : undefined
+                        }
+                      />
+                      <TextInput
+                        label="Optional Advance / Line (USD)"
+                        inputMode="decimal"
+                        isOptional
+                        description="Optional prepayment before bulk discount."
+                        value={createForm.advanceText}
+                        onChange={value => {
+                          setCreateForm(prev => ({ ...prev, advanceText: value }));
+                          setCreateFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
+                        }}
+                        status={createFieldErrors.advancePerConnection ? { type: 'error', message: createFieldErrors.advancePerConnection } : undefined}
+                      />
+                    </Grid>
+                    {createForm.type !== 'T' && (
+                      <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
                         <TextInput
-                          label="Local Call Rate (USD / minute)"
+                          label="Hours Allowance"
+                          placeholder="e.g. 30"
+                          inputMode="numeric"
+                          isOptional
+                          description="Included hours (1–100,000)."
+                          value={createForm.hoursAllowanceText}
+                          onChange={(value) => {
+                            setCreateForm((prev) => ({ ...prev, hoursAllowanceText: value }));
+                            setCreateFieldErrors((prev) => ({ ...prev, hoursAllowance: undefined }));
+                          }}
+                          status={
+                            createFieldErrors.hoursAllowance
+                              ? { type: 'error', message: createFieldErrors.hoursAllowance }
+                              : undefined
+                          }
+                        />
+                        <TextInput
+                          label="Speed (Kbps)"
+                          placeholder="e.g. 64"
+                          inputMode="numeric"
+                          isOptional
+                          description="Bandwidth in Kbps (1–10,000,000)."
+                          value={createForm.speedKbpsText}
+                          onChange={(value) => {
+                            setCreateForm((prev) => ({ ...prev, speedKbpsText: value }));
+                            setCreateFieldErrors((prev) => ({ ...prev, speedKbps: undefined }));
+                          }}
+                          status={
+                            createFieldErrors.speedKbps
+                              ? { type: 'error', message: createFieldErrors.speedKbps }
+                              : undefined
+                          }
+                        />
+                      </Grid>
+                    )}
+                    {createForm.type === 'T' && (
+                      <Grid columns={{ minWidth: 140, max: 3 }} gap={3}>
+                        <TextInput
+                          label="Local Rate ($/min)"
                           placeholder="e.g. 0.75"
                           inputMode="decimal"
                           isOptional
@@ -920,7 +930,7 @@ export function PlansSection({
                           }
                         />
                         <TextInput
-                          label="STD Call Rate (USD / minute)"
+                          label="STD Rate ($/min)"
                           placeholder="e.g. 2.25"
                           inputMode="decimal"
                           isOptional
@@ -936,7 +946,7 @@ export function PlansSection({
                           }
                         />
                         <TextInput
-                          label="Mobile Messaging Rate (USD / minute)"
+                          label="Mobile Rate ($/min)"
                           placeholder="e.g. 1.00"
                           inputMode="decimal"
                           isOptional
@@ -951,13 +961,13 @@ export function PlansSection({
                               : undefined
                           }
                         />
-                      </>
+                      </Grid>
                     )}
                     <TextArea
                       label="Description"
                       placeholder="Bandwidth, included hours, or call tariff summary..."
                       isOptional
-                      rows={3}
+                      rows={2}
                       maxLength={240}
                       value={createForm.description}
                       onChange={(value) => {
@@ -1017,7 +1027,7 @@ export function PlansSection({
           if (!open && !savingEdit) setEditingPlan(null);
         }}
         purpose="form"
-        width={520}
+        width={560}
       >
         <Layout
           header={
@@ -1058,105 +1068,113 @@ export function PlansSection({
                             : undefined
                       }
                     />
-                    <Selector
-                      label="Service Type"
-                      isRequired
-                      options={SERVICE_TYPE_OPTIONS}
-                      value={editForm.type}
-                      onChange={(value) => {
-                        setEditForm((prev) => ({
-                          ...prev,
-                          type: value as ServiceTypeCode,
-                        }));
-                        setEditFieldErrors((prev) => ({ ...prev, type: undefined }));
-                      }}
-                      status={
-                        editFieldErrors.type
-                          ? { type: 'error', message: editFieldErrors.type }
-                          : undefined
-                      }
-                    />
-                    <Selector
-                      label="Billing Cycle (Validity)"
-                      isRequired
-                      options={VALIDITY_MONTH_OPTIONS}
-                      value={editForm.validityMonths}
-                      onChange={(value) => {
-                        setEditForm((prev) => ({ ...prev, validityMonths: value }));
-                        setEditFieldErrors((prev) => ({ ...prev, validityMonths: undefined }));
-                      }}
-                      status={
-                        editFieldErrors.validityMonths
-                          ? { type: 'error', message: editFieldErrors.validityMonths }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Cycle Price (USD)"
-                      inputMode="decimal"
-                      description="Amount of $0.00 or greater with up to 2 decimal places."
-                      isRequired
-                      value={editForm.priceText}
-                      onChange={(value) => {
-                        setEditForm((prev) => ({ ...prev, priceText: value }));
-                        setEditFieldErrors((prev) => ({ ...prev, price: undefined }));
-                      }}
-                      status={
-                        editFieldErrors.price
-                          ? { type: 'error', message: editFieldErrors.price }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Optional Advance per Connection (USD)"
-                      inputMode="decimal"
-                      isOptional
-                      description="Blank: policy not configured. Zero: no advance. Positive: optional prepayment before bulk discount, credited only when actually received. Changes apply to future confirmed Orders."
-                      value={editForm.advanceText}
-                      onChange={value => {
-                        setEditForm(prev => ({ ...prev, advanceText: value }));
-                        setEditFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
-                      }}
-                      status={editFieldErrors.advancePerConnection ? { type: 'error', message: editFieldErrors.advancePerConnection } : undefined}
-                    />
-                    <TextInput
-                      label="Hours Allowance"
-                      placeholder="e.g. 30"
-                      inputMode="numeric"
-                      isOptional
-                      description="Optional included connection hours (1–100,000)."
-                      value={editForm.hoursAllowanceText}
-                      onChange={(value) => {
-                        setEditForm((prev) => ({ ...prev, hoursAllowanceText: value }));
-                        setEditFieldErrors((prev) => ({ ...prev, hoursAllowance: undefined }));
-                      }}
-                      status={
-                        editFieldErrors.hoursAllowance
-                          ? { type: 'error', message: editFieldErrors.hoursAllowance }
-                          : undefined
-                      }
-                    />
-                    <TextInput
-                      label="Speed (Kbps)"
-                      placeholder="e.g. 64"
-                      inputMode="numeric"
-                      isOptional
-                      description="Optional bandwidth speed in Kbps (1–10,000,000)."
-                      value={editForm.speedKbpsText}
-                      onChange={(value) => {
-                        setEditForm((prev) => ({ ...prev, speedKbpsText: value }));
-                        setEditFieldErrors((prev) => ({ ...prev, speedKbps: undefined }));
-                      }}
-                      status={
-                        editFieldErrors.speedKbps
-                          ? { type: 'error', message: editFieldErrors.speedKbps }
-                          : undefined
-                      }
-                    />
-                    {editForm.type === 'T' && (
-                      <>
+                    <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
+                      <Selector
+                        label="Service Type"
+                        isRequired
+                        options={SERVICE_TYPE_OPTIONS}
+                        value={editForm.type}
+                        onChange={(value) => {
+                          setEditForm((prev) => ({
+                            ...prev,
+                            type: value as ServiceTypeCode,
+                          }));
+                          setEditFieldErrors((prev) => ({ ...prev, type: undefined }));
+                        }}
+                        status={
+                          editFieldErrors.type
+                            ? { type: 'error', message: editFieldErrors.type }
+                            : undefined
+                        }
+                      />
+                      <Selector
+                        label="Billing Cycle (Validity)"
+                        isRequired
+                        options={VALIDITY_MONTH_OPTIONS}
+                        value={editForm.validityMonths}
+                        onChange={(value) => {
+                          setEditForm((prev) => ({ ...prev, validityMonths: value }));
+                          setEditFieldErrors((prev) => ({ ...prev, validityMonths: undefined }));
+                        }}
+                        status={
+                          editFieldErrors.validityMonths
+                            ? { type: 'error', message: editFieldErrors.validityMonths }
+                            : undefined
+                        }
+                      />
+                    </Grid>
+                    <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Cycle Price (USD)"
+                        inputMode="decimal"
+                        description="Amount >= $0.00 (max 2 decimals)."
+                        isRequired
+                        value={editForm.priceText}
+                        onChange={(value) => {
+                          setEditForm((prev) => ({ ...prev, priceText: value }));
+                          setEditFieldErrors((prev) => ({ ...prev, price: undefined }));
+                        }}
+                        status={
+                          editFieldErrors.price
+                            ? { type: 'error', message: editFieldErrors.price }
+                            : undefined
+                        }
+                      />
+                      <TextInput
+                        label="Optional Advance / Line (USD)"
+                        inputMode="decimal"
+                        isOptional
+                        description="Optional prepayment before bulk discount."
+                        value={editForm.advanceText}
+                        onChange={value => {
+                          setEditForm(prev => ({ ...prev, advanceText: value }));
+                          setEditFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
+                        }}
+                        status={editFieldErrors.advancePerConnection ? { type: 'error', message: editFieldErrors.advancePerConnection } : undefined}
+                      />
+                    </Grid>
+                    {editForm.type !== 'T' && (
+                      <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
                         <TextInput
-                          label="Local Call Rate (USD / minute)"
+                          label="Hours Allowance"
+                          placeholder="e.g. 30"
+                          inputMode="numeric"
+                          isOptional
+                          description="Included hours (1–100,000)."
+                          value={editForm.hoursAllowanceText}
+                          onChange={(value) => {
+                            setEditForm((prev) => ({ ...prev, hoursAllowanceText: value }));
+                            setEditFieldErrors((prev) => ({ ...prev, hoursAllowance: undefined }));
+                          }}
+                          status={
+                            editFieldErrors.hoursAllowance
+                              ? { type: 'error', message: editFieldErrors.hoursAllowance }
+                              : undefined
+                          }
+                        />
+                        <TextInput
+                          label="Speed (Kbps)"
+                          placeholder="e.g. 64"
+                          inputMode="numeric"
+                          isOptional
+                          description="Bandwidth in Kbps (1–10,000,000)."
+                          value={editForm.speedKbpsText}
+                          onChange={(value) => {
+                            setEditForm((prev) => ({ ...prev, speedKbpsText: value }));
+                            setEditFieldErrors((prev) => ({ ...prev, speedKbps: undefined }));
+                          }}
+                          status={
+                            editFieldErrors.speedKbps
+                              ? { type: 'error', message: editFieldErrors.speedKbps }
+                              : undefined
+                          }
+                        />
+                      </Grid>
+                    )}
+                    {editForm.type === 'T' && (
+                      <Grid columns={{ minWidth: 140, max: 3 }} gap={3}>
+                        <TextInput
+                          label="Local Rate ($/min)"
                           inputMode="decimal"
                           isOptional
                           value={editForm.localCallRateText}
@@ -1171,7 +1189,7 @@ export function PlansSection({
                           }
                         />
                         <TextInput
-                          label="STD Call Rate (USD / minute)"
+                          label="STD Rate ($/min)"
                           inputMode="decimal"
                           isOptional
                           value={editForm.stdCallRateText}
@@ -1186,7 +1204,7 @@ export function PlansSection({
                           }
                         />
                         <TextInput
-                          label="Mobile Messaging Rate (USD / minute)"
+                          label="Mobile Rate ($/min)"
                           inputMode="decimal"
                           isOptional
                           value={editForm.mobileMsgRateText}
@@ -1200,12 +1218,12 @@ export function PlansSection({
                               : undefined
                           }
                         />
-                      </>
+                      </Grid>
                     )}
                     <TextArea
                       label="Description"
                       isOptional
-                      rows={3}
+                      rows={2}
                       maxLength={240}
                       value={editForm.description}
                       onChange={(value) => {

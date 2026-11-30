@@ -12,6 +12,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -654,46 +655,34 @@ export function DocumentsSection({
     },
   ];
 
+  const [showFilters, setShowFilters] = useState(false);
+  const activeFilterCount =
+    (yearFilter !== 'ALL' ? 1 : 0) +
+    (cityFilter !== 'ALL' ? 1 : 0) +
+    (customerFilter !== 'ALL' ? 1 : 0) +
+    (typeFilter !== 'ALL' ? 1 : 0);
+
   return (
     <Card padding={5}>
       <VStack gap={4}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="end" wrap="wrap">
-            <Selector
-              label="Archival Year"
-              options={yearOptions}
-              value={yearFilter}
-              onChange={setYearFilter}
-            />
-            <Selector
-              label="Territory City"
-              hasSearch
-              searchPlaceholder="Filter cities..."
-              options={cityFilterOptions}
-              value={cityFilter}
-              onChange={setCityFilter}
-            />
-            <Selector
-              label="Customer"
-              hasSearch
-              searchPlaceholder="Search customer..."
-              options={customerFilterOptions}
-              value={customerFilter}
-              onChange={setCustomerFilter}
-            />
-            <Selector
-              label="Document Type"
-              options={DOCUMENT_TYPE_FILTER_OPTIONS}
-              value={typeFilter}
-              onChange={setTypeFilter}
-            />
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <TextInput
               type="search"
               label="Search Archive"
-              placeholder="Title, customer, path..."
+              isLabelHidden
+              placeholder="Search title, customer, path..."
+              startIcon={<Icon icon="search" />}
               value={searchInput}
               onChange={setSearchInput}
               hasClear
+              width={280}
+            />
+            <Button
+              variant={showFilters ? 'primary' : 'secondary'}
+              icon={<Icon icon="funnel" />}
+              label={activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
+              onClick={() => setShowFilters((v) => !v)}
             />
           </HStack>
 
@@ -723,6 +712,41 @@ export function DocumentsSection({
             />
           </HStack>
         </HStack>
+
+        {showFilters && (
+          <Card padding={4} variant="muted">
+            <Grid columns={{ minWidth: 180, max: 4 }} gap={3}>
+              <Selector
+                label="Archival Year"
+                options={yearOptions}
+                value={yearFilter}
+                onChange={setYearFilter}
+              />
+              <Selector
+                label="Territory City"
+                hasSearch
+                searchPlaceholder="Filter cities..."
+                options={cityFilterOptions}
+                value={cityFilter}
+                onChange={setCityFilter}
+              />
+              <Selector
+                label="Customer"
+                hasSearch
+                searchPlaceholder="Search customer..."
+                options={customerFilterOptions}
+                value={customerFilter}
+                onChange={setCustomerFilter}
+              />
+              <Selector
+                label="Document Type"
+                options={DOCUMENT_TYPE_FILTER_OPTIONS}
+                value={typeFilter}
+                onChange={setTypeFilter}
+              />
+            </Grid>
+          </Card>
+        )}
 
         <ApiErrorBanner
           title="Failed to load customer documents"

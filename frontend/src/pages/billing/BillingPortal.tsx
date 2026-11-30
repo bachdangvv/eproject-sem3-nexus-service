@@ -7,22 +7,23 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { RoutePath, useRouter } from '../../router/router';
 import { getBillingAccounts } from '../../services/billingApi';
 import { getCities } from '../../services/catalogApi';
-import type { BillingView } from '../../types/nexus';
-import { BillingAccountsSection } from './BillingAccountsSection';
-import { BillingPaymentsSection } from './BillingPaymentsSection';
+import { apiRequest } from '../../services/apiClient';
+import type { BillingView, DepositView } from '../../types/nexus';
+import { StatusLabel } from '../../components/StatusViews';
 import { BillingRegistrySection } from './BillingRegistrySection';
-import { DepositsSection } from '../shared/DepositsSection';
+import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
 import { AdvancesSection } from '../shared/AdvancesSection';
 import { BILLING_SECTION_META, type BillingSection } from './billingTypes';
 
 export function BillingPortal({
-  section = 'lookup',
+  section = 'accounts',
 }: {
   section?: BillingSection;
 }): JSX.Element {
-
+  const { navigate } = useRouter();
   const [prevSection, setPrevSection] = useState<BillingSection>(section);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [creditRefresh, setCreditRefresh] = useState(0);
@@ -30,6 +31,7 @@ export function BillingPortal({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [records, setRecords] = useState<BillingView[]>([]);
+  const [depositRecords, setDepositRecords] = useState<DepositView[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [citiesByCode, setCitiesByCode] = useState<Record<string, string>>({});
 
@@ -81,10 +83,36 @@ export function BillingPortal({
       })
       .catch(() => {});
 
+    void Promise.resolve()
+      .then(() => apiRequest<DepositView[]>('/deposits'))
+      .then((data) => {
+        if (!cancelled && isMountedRef.current) {
+          setDepositRecords(data);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
   }, [refreshTrigger]);
+
+  const pendingDeposits = useMemo(
+    () => depositRecords.filter((r) => needsDepositAction(r, 'Billing')),
+    [depositRecords],
+  );
+  const depositSummaryText = useMemo(() => {
+    const collectCount = pendingDeposits.filter(
+      (r) => !r.needsReconciliation && r.orderStatus === 'Feasible' && !r.accountId && r.remainingToCollect > 0,
+    ).length;
+    const refundCount = pendingDeposits.filter((r) => r.refundableAmount > 0).length;
+    const reconcileCount = pendingDeposits.filter((r) => r.needsReconciliation).length;
+    const parts: string[] = [];
+    if (collectCount > 0) parts.push(`${collectCount} awaiting collection`);
+    if (refundCount > 0) parts.push(`${refundCount} awaiting refund`);
+    if (reconcileCount > 0) parts.push(`${reconcileCount} need reconciliation`);
+    return parts.join(' · ');
+  }, [pendingDeposits]);
 
   const handleRecordUpsert = useCallback((record: BillingView) => {
     setCreditRefresh(prev => prev + 1);
@@ -131,28 +159,24 @@ export function BillingPortal({
     setRefreshTrigger((prev) => prev + 1);
   };
 
-  const renderSection = () => {
-    const sharedProps = {
-      records,
-      selectedAccountId,
-      citiesByCode,
-      refreshTrigger,
-      onRecordUpsert: handleRecordUpsert,
-      onBatchRefresh: handleBatchRefresh,
-      onSelectAccount: setSelectedAccountId,
-      onCountChange: sectionCallbacks.onCountChange,
-      onRefreshingChange: sectionCallbacks.onRefreshingChange,
-    };
-
-    switch (section) {
-      case 'lookup':
-        return <BillingAccountsSection key="lookup" {...sharedProps} />;
-      case 'payments':
-        return <BillingPaymentsSection key="payments" {...sharedProps} />;
-      case 'registry':
-        return <BillingRegistrySection key="registry" {...sharedProps} />;
-    }
+  const sharedProps = {
+    records,
+    selectedAccountId,
+    citiesByCode,
+    refreshTrigger,
+    onRecordUpsert: handleRecordUpsert,
+    onBatchRefresh: handleBatchRefresh,
+    onSelectAccount: setSelectedAccountId,
+    onCountChange: sectionCallbacks.onCountChange,
+    onRefreshingChange: sectionCallbacks.onRefreshingChange,
   };
+
+  const badgeLabel =
+    section === 'deposits'
+      ? `${pendingDeposits.length} pending`
+      : itemCount !== null
+        ? `${itemCount} ${meta.countLabel}`
+        : '...';
 
   return (
     <VStack gap={6}>
@@ -168,10 +192,9 @@ export function BillingPortal({
           </VStack>
 
           <HStack gap={3} vAlign="center">
-            <Badge
-              variant="neutral"
-              label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}
-            />
+            {section !== 'advances' && (
+              <Badge variant="neutral" label={badgeLabel} />
+            )}
             <Button
               size="sm"
               variant="secondary"
@@ -184,9 +207,39 @@ export function BillingPortal({
         </HStack>
       </Card>
 
-      <DepositsSection role="Billing" refreshTrigger={refreshTrigger} />
-      <AdvancesSection role="Billing" refreshTrigger={refreshTrigger + creditRefresh} onChanged={handleRefresh} />
-      {renderSection()}
+      {(section === 'accounts' || section === 'payments') && pendingDeposits.length > 0 && (
+        <Card variant="muted" padding={4}>
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <StatusLabel
+                variant="warning"
+                label={`${pendingDeposits.length} deposit ${pendingDeposits.length === 1 ? 'order' : 'orders'} pending`}
+              />
+              {depositSummaryText && <Text type="supporting">{depositSummaryText}</Text>}
+            </HStack>
+            <Button
+              size="sm"
+              variant="primary"
+              label="Process deposits"
+              onClick={() => navigate(RoutePath.BILLING_DEPOSITS)}
+            />
+          </HStack>
+        </Card>
+      )}
+
+      {(section === 'accounts' || section === 'payments') && (
+        <BillingRegistrySection
+          key={section}
+          initialStatusFilter={section === 'payments' ? 'Unpaid' : 'ALL'}
+          {...sharedProps}
+        />
+      )}
+      {section === 'deposits' && (
+        <DepositsSection role="Billing" refreshTrigger={refreshTrigger} onChanged={handleRefresh} />
+      )}
+      {section === 'advances' && (
+        <AdvancesSection role="Billing" refreshTrigger={refreshTrigger + creditRefresh} onChanged={handleRefresh} />
+      )}
     </VStack>
   );
 }

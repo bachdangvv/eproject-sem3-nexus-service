@@ -8,6 +8,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -67,6 +68,7 @@ export function RetailLifecycleSection({
   const [toDate, setToDate] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -296,46 +298,37 @@ export function RetailLifecycleSection({
     },
   ];
 
+  const activeFilterCount =
+    (statusFilter !== 'ALL' ? 1 : 0) +
+    (serviceFilter !== 'ALL' ? 1 : 0) +
+    (fromDate.trim() ? 1 : 0) +
+    (toDate.trim() ? 1 : 0);
+
   return (
     <Card padding={5}>
       <VStack gap={4}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="center" wrap="wrap">
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <TextInput
+              type="search"
               label="Search connections"
+              isLabelHidden
               placeholder="Search Account ID, customer name, phone, city..."
+              startIcon={<Icon icon="search" />}
+              hasClear
+              width={320}
               value={searchInput}
               onChange={setSearchInput}
             />
-            <Selector
-              label="Lifecycle Status"
-              options={STATUS_FILTER_ITEMS}
-              value={statusFilter}
-              onChange={setStatusFilter}
-            />
-            <Selector
-              label="Service Type"
-              options={SERVICE_TYPE_FILTER_ITEMS}
-              value={serviceFilter}
-              onChange={setServiceFilter}
-            />
-            <TextInput
-              label="Activated From"
-              placeholder="YYYY-MM-DD"
-              width={150}
-              value={fromDate}
-              onChange={setFromDate}
-            />
-            <TextInput
-              label="Activated To"
-              placeholder="YYYY-MM-DD"
-              width={150}
-              value={toDate}
-              onChange={setToDate}
+            <Button
+              variant={showFilters ? 'primary' : 'secondary'}
+              icon={<Icon icon="funnel" />}
+              label={activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
+              onClick={() => setShowFilters((v) => !v)}
             />
           </HStack>
           <HStack gap={2} vAlign="center">
-            {(searchInput || statusFilter !== 'ALL' || serviceFilter !== 'ALL' || fromDate || toDate) && (
+            {(searchInput || activeFilterCount > 0) && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -354,6 +347,37 @@ export function RetailLifecycleSection({
             </Text>
           </HStack>
         </HStack>
+
+        {showFilters && (
+          <Card padding={4} variant="muted">
+            <Grid columns={{ minWidth: 160, max: 4 }} gap={3}>
+              <Selector
+                label="Lifecycle Status"
+                options={STATUS_FILTER_ITEMS}
+                value={statusFilter}
+                onChange={setStatusFilter}
+              />
+              <Selector
+                label="Service Type"
+                options={SERVICE_TYPE_FILTER_ITEMS}
+                value={serviceFilter}
+                onChange={setServiceFilter}
+              />
+              <TextInput
+                label="Activated From"
+                placeholder="YYYY-MM-DD"
+                value={fromDate}
+                onChange={setFromDate}
+              />
+              <TextInput
+                label="Activated To"
+                placeholder="YYYY-MM-DD"
+                value={toDate}
+                onChange={setToDate}
+              />
+            </Grid>
+          </Card>
+        )}
 
         <ApiErrorBanner
           title="Failed to load connections"

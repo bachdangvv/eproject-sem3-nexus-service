@@ -34,7 +34,6 @@ import {
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { RoutePath, useRouter } from '../../router/router';
 import {
   createBillingRecord,
   getBillingAccount,
@@ -64,14 +63,13 @@ export function BillingRegistrySection({
   refreshTrigger,
   onRecordUpsert,
   onBatchRefresh,
-  onSelectAccount,
   onCountChange,
   onRefreshingChange,
-}: BillingSectionProps): JSX.Element {
+  initialStatusFilter = 'ALL',
+}: BillingSectionProps & { initialStatusFilter?: BillingStatusFilter }): JSX.Element {
   const toast = useToast();
-  const { navigate } = useRouter();
 
-  const [statusFilter, setStatusFilter] = useState<BillingStatusFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<BillingStatusFilter>(initialStatusFilter);
   const [searchInput, setSearchInput] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
@@ -448,17 +446,7 @@ export function BillingRegistrySection({
               isDisabled={busyAccountId !== null}
               onClick={() => void handleRecordPayment(row.accountId)}
             />
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              label="Lookup"
-              onClick={() => {
-                onSelectAccount(row.accountId);
-                navigate(RoutePath.BILLING_ACCOUNTS);
-              }}
-            />
-          )}
+          ) : null}
         </HStack>
       ),
     },
@@ -545,23 +533,17 @@ export function BillingRegistrySection({
               <EmptyState
                 title={
                   records.length === 0
-                    ? 'No accounts loaded in registry'
+                    ? 'No billing accounts available'
                     : 'No matching billing accounts'
                 }
                 description={
                   records.length === 0
-                    ? 'Look up a connected 16-character Account ID in Account Lookup to add it to the billing registry.'
+                    ? 'Connected customer accounts will appear here automatically once Technical activates an order.'
                     : 'Try clearing the search query or switching the billing status filter to All Statuses.'
                 }
                 icon={<Icon icon="info" />}
                 actions={
-                  records.length === 0 ? (
-                    <Button
-                      variant="primary"
-                      label="Go to Account Lookup"
-                      onClick={() => navigate(RoutePath.BILLING_ACCOUNTS)}
-                    />
-                  ) : (
+                  records.length === 0 ? undefined : (
                     <Button
                       variant="secondary"
                       label="Reset Filters"

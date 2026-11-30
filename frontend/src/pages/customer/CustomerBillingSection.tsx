@@ -56,7 +56,6 @@ import {
   formatCityDisplay,
   validatePositiveCurrency,
   type BillingRow,
-  type ConnectionRow,
   type CustomerSectionProps,
   type InvoiceRow,
 } from './customerTypes';
@@ -178,16 +177,21 @@ export function CustomerBillingSection({
   const summary = useMemo(() => {
     const activeCount = connections.filter((c) => c.status === 'Active').length;
     const inactiveCount = connections.filter((c) => c.status !== 'Active').length;
-    const totalDue = billingAccounts.reduce((acc, b) => acc + (b.dueAmount ?? 0), 0);
+    const totalDue = billingAccounts.reduce(
+      (acc, b) => acc + (b.status === 'NotBilled' ? 0 : (b.dueAmount ?? 0)),
+      0,
+    );
     const settledCount = billingAccounts.filter((b) => b.status === 'Paid').length;
     return { activeCount, inactiveCount, totalDue, settledCount };
   }, [billingAccounts, connections]);
 
-  const connectionRows = useMemo<ConnectionRow[]>(
-    () => connections.map((c) => ({ ...c })),
+  const connectionsByAccountId = useMemo(
+    () => new Map(connections.map((c) => [c.accountId, c])),
     [connections],
   );
-  const connPagination = useClientPagination(connectionRows);
+  const drawerConnection = drawerRecord
+    ? connectionsByAccountId.get(drawerRecord.accountId) ?? null
+    : null;
 
   const filteredBilling = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -271,73 +275,6 @@ export function CustomerBillingSection({
     }
   };
 
-  const connectionColumns: TableColumn<ConnectionRow>[] = [
-    {
-      key: 'accountId',
-      header: 'Account ID',
-      width: pixel(245),
-      renderCell: (c) => <CopyableId value={c.accountId} label="Account ID" />,
-    },
-    {
-      key: 'plan',
-      header: 'Plan & City',
-      width: proportional(1.5, { minWidth: 190 }),
-      renderCell: (c) => (
-        <VStack gap={1}>
-          <HStack gap={2} vAlign="center" wrap="wrap">
-            <Text weight="semibold">{c.planName}</Text>
-            <ServiceTypeToken type={c.type} />
-          </HStack>
-          <Text type="supporting">
-            Order #{c.orderId} · {formatCityDisplay(c.cityCode, cities)}
-          </Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Lifecycle Status',
-      width: pixel(175),
-      renderCell: (c) => <OrderStatusPill status={c.status} />,
-    },
-    {
-      key: 'details',
-      header: 'Lifecycle Notes',
-      width: proportional(1.3, { minWidth: 160 }),
-      renderCell: (c) =>
-        c.status === 'TemporarilyInactive' ? (
-          <Text type="supporting">{c.suspendReason || 'Temporarily suspended'}</Text>
-        ) : c.status === 'PermanentlyInactive' ? (
-          <Text type="supporting">
-            Terminated {c.terminatedAt ? c.terminatedAt.slice(0, 10) : ''}
-          </Text>
-        ) : (
-          <Text type="supporting">
-            Activated <Timestamp value={c.activatedAt} format="date" />
-          </Text>
-        ),
-    },
-    {
-      key: 'refund',
-      header: 'Deposit Refund',
-      width: pixel(175),
-      renderCell: (c) => (
-        <HStack gap={1.5} vAlign="center" wrap="wrap">
-          <Token
-            size="sm"
-            color={getRefundColor(c.refundStatus)}
-            label={c.refundStatus || 'None'}
-          />
-          {(c.refundAmount ?? 0) > 0 && (
-            <Text weight="semibold" hasTabularNumbers>
-              {formatUsd(c.refundAmount ?? 0)}
-            </Text>
-          )}
-        </HStack>
-      ),
-    },
-  ];
-
   const billingColumns: TableColumn<BillingRow>[] = [
     {
       key: 'accountId',
@@ -347,50 +284,59 @@ export function CustomerBillingSection({
     },
     {
       key: 'plan',
-      header: 'Order & Plan',
-      width: proportional(1.5, { minWidth: 190 }),
-      renderCell: (b) => (
-        <VStack gap={0.5}>
-          <Text weight="semibold">{b.planName}</Text>
-          <Text type="supporting">
-            Order {b.orderId} ·{' '}
-            {b.connectionCount && b.connectionCount > 1
-              ? `${b.connectionCount} lines (Bulk)`
-              : '1 line'}
-          </Text>
-        </VStack>
-      ),
+      header: 'Plan & Service',
+      width: proportional(1.5, { minWidth: 200 }),
+      renderCell: (b) => {
+        const conn = connectionsByAccountId.get(b.accountId);
+        return (
+          <VStack gap={1}>
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Text weight="semibold">{b.planName}</Text>
+              {conn && <ServiceTypeToken type={conn.type} />}
+            </HStack>
+            <Text type="supporting">
+              Order {b.orderId} ·{' '}
+              {b.connectionCount && b.connectionCount > 1
+                ? `${b.connectionCount} lines (Bulk)`
+                : '1 line'}
+            </Text>
+          </VStack>
+        );
+      },
     },
     {
-      key: 'total',
-      header: 'Total Invoiced',
-      width: pixel(120),
-      renderCell: (b) => (
-        <Text weight="semibold" hasTabularNumbers>
-          {formatUsd(b.totalAmount ?? b.amount)}
-        </Text>
-      ),
-    },
-    {
-      key: 'due',
-      header: 'Balance Due',
-      width: pixel(120),
-      renderCell: (b) => (
-        <Text weight="bold" hasTabularNumbers>
-          {formatUsd(b.dueAmount ?? (b.status === 'Paid' ? 0 : b.amount))}
-        </Text>
-      ),
+      key: 'connection',
+      header: 'Connection',
+      width: pixel(165),
+      renderCell: (b) => {
+        const conn = connectionsByAccountId.get(b.accountId);
+        return conn ? <OrderStatusPill status={conn.status} /> : <Text type="supporting">—</Text>;
+      },
     },
     {
       key: 'status',
       header: 'Billing Status',
-      width: pixel(145),
+      width: pixel(135),
       renderCell: (b) => <BillingStatusPill status={b.status} />,
+    },
+    {
+      key: 'due',
+      header: 'Balance Due',
+      width: pixel(115),
+      align: 'end',
+      renderCell: (b) =>
+        b.status === 'NotBilled' ? (
+          <Text type="supporting">—</Text>
+        ) : (
+          <Text weight="bold" hasTabularNumbers>
+            {formatUsd(b.dueAmount ?? (b.status === 'Paid' ? 0 : b.amount))}
+          </Text>
+        ),
     },
     {
       key: 'paidAt',
       header: 'Last Payment',
-      width: pixel(135),
+      width: pixel(130),
       renderCell: (b) => {
         const at = lastPaymentAt(b);
         return at ? (
@@ -403,7 +349,7 @@ export function CustomerBillingSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(210),
+      width: pixel(200),
       align: 'end',
       renderCell: (b) => {
         const canPay = b.status === 'Unpaid' || b.status === 'PartiallyPaid';
@@ -412,7 +358,7 @@ export function CustomerBillingSection({
             <Button
               size="sm"
               variant="secondary"
-              label="View Invoices"
+              label="View"
               onClick={() => setDrawerRecord(b)}
             />
             {canPay && (
@@ -529,11 +475,11 @@ export function CustomerBillingSection({
         <VStack gap={4}>
           <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
             <HStack gap={2} vAlign="center">
-              <Heading level={2}>Billing Accounts & Invoices</Heading>
+              <Heading level={2}>Connections & Billing</Heading>
               <Badge variant="neutral" label={filteredBilling.length} />
             </HStack>
 
-            <HStack gap={3} vAlign="end" wrap="wrap">
+            <HStack gap={3} vAlign="center" wrap="wrap">
               <SegmentedControl
                 label="Filter billing accounts by status"
                 value={statusFilter}
@@ -549,8 +495,11 @@ export function CustomerBillingSection({
               <TextInput
                 type="search"
                 label="Search Billing Accounts"
+                isLabelHidden
+                startIcon={<Icon icon="search" />}
                 placeholder="Account ID, Order ID, or plan..."
                 hasClear
+                width={260}
                 value={searchQuery}
                 onChange={setSearchQuery}
               />
@@ -567,7 +516,7 @@ export function CustomerBillingSection({
           ) : (
             <>
               <Table<BillingRow>
-                aria-label="Billing Accounts and Invoices"
+                aria-label="Connections and Billing"
                 density="compact"
                 dividers="rows"
                 hasHover
@@ -592,54 +541,6 @@ export function CustomerBillingSection({
                 onPageChange={billingPagination.setPage}
                 onPageSizeChange={billingPagination.setPageSize}
                 label="Customer billing pagination"
-              />
-            </>
-          )}
-        </VStack>
-      </Card>
-
-      <Card padding={5}>
-        <VStack gap={4}>
-          <HStack gap={2} vAlign="center">
-            <Heading level={2}>My Connections</Heading>
-            <Badge variant="neutral" label={connections.length} />
-          </HStack>
-
-          {loading && connections.length === 0 ? (
-            <Center padding={6}>
-              <VStack gap={3} hAlign="center">
-                <Spinner size="lg" label="Loading connections..." />
-                <Text type="supporting">Loading connection lifecycle records...</Text>
-              </VStack>
-            </Center>
-          ) : (
-            <>
-              <Table<ConnectionRow>
-                aria-label="My Connections"
-                density="compact"
-                dividers="rows"
-                hasHover
-                idKey="accountId"
-                columns={connectionColumns}
-                data={connPagination.paginatedItems}
-                rowIndexStart={connPagination.rowIndexStart}
-                rowCount={connPagination.totalItems}
-                emptyState={
-                  <EmptyState
-                    title="No connections provisioned"
-                    description="Activated orders will appear here with their 16-character Account ID."
-                    icon={<Icon icon="info" />}
-                    isCompact
-                  />
-                }
-              />
-              <TablePaginationFooter
-                page={connPagination.page}
-                pageSize={connPagination.pageSize}
-                totalItems={connPagination.totalItems}
-                onPageChange={connPagination.setPage}
-                onPageSizeChange={connPagination.setPageSize}
-                label="Connections pagination"
               />
             </>
           )}
@@ -676,6 +577,42 @@ export function CustomerBillingSection({
                     <MetadataListItem label="Order ID">
                       <CopyableId value={drawerRecord.orderId} label="Order ID" />
                     </MetadataListItem>
+                    {drawerConnection && (
+                      <>
+                        <MetadataListItem label="Connection Status">
+                          <OrderStatusPill status={drawerConnection.status} />
+                        </MetadataListItem>
+                        <MetadataListItem label="City">
+                          {formatCityDisplay(drawerConnection.cityCode, cities)}
+                        </MetadataListItem>
+                        <MetadataListItem label="Lifecycle Note">
+                          {drawerConnection.status === 'TemporarilyInactive'
+                            ? drawerConnection.suspendReason || 'Temporarily suspended'
+                            : drawerConnection.status === 'PermanentlyInactive'
+                              ? `Terminated ${drawerConnection.terminatedAt ? drawerConnection.terminatedAt.slice(0, 10) : ''}`
+                              : (
+                                  <HStack gap={1} vAlign="center">
+                                    <Text>Activated</Text>
+                                    <Timestamp value={drawerConnection.activatedAt} format="date" />
+                                  </HStack>
+                                )}
+                        </MetadataListItem>
+                        <MetadataListItem label="Deposit Refund">
+                          <HStack gap={1.5} vAlign="center" wrap="wrap">
+                            <Token
+                              size="sm"
+                              color={getRefundColor(drawerConnection.refundStatus)}
+                              label={drawerConnection.refundStatus || 'None'}
+                            />
+                            {(drawerConnection.refundAmount ?? 0) > 0 && (
+                              <Text weight="semibold" hasTabularNumbers>
+                                {formatUsd(drawerConnection.refundAmount ?? 0)}
+                              </Text>
+                            )}
+                          </HStack>
+                        </MetadataListItem>
+                      </>
+                    )}
                     <MetadataListItem label="Plan Rental">
                       {formatUsd(drawerRecord.rentalAmount ?? drawerRecord.amount)}
                     </MetadataListItem>
@@ -707,7 +644,11 @@ export function CustomerBillingSection({
                     </MetadataListItem>
                     <MetadataListItem label="Balance Due">
                       <Text weight="bold">
-                        {formatUsd(drawerRecord.dueAmount ?? (drawerRecord.status === 'Paid' ? 0 : drawerRecord.amount))}
+                        {formatUsd(
+                          drawerRecord.status === 'NotBilled'
+                            ? 0
+                            : (drawerRecord.dueAmount ?? (drawerRecord.status === 'Paid' ? 0 : drawerRecord.amount)),
+                        )}
                       </Text>
                     </MetadataListItem>
                   </MetadataList>

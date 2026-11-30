@@ -167,7 +167,11 @@ function SignInPage() {
         <VStack height="100%" minHeight="100%" gap={0}>
           <Section variant="transparent" paddingBlock={4} paddingInline={2} width="100%">
             <HStack hAlign="start" vAlign="center">
-              <TopNavHeading heading="▲ Nexus" headingHref={RoutePath.HOME} />
+              <TopNavHeading
+                logo={<Icon icon="nexus:brand" size="md" />}
+                heading="Nexus"
+                headingHref={RoutePath.HOME}
+              />
             </HStack>
           </Section>
 
@@ -310,15 +314,15 @@ function NexusAppContent() {
   const showSideNav = Boolean(authenticatedRole) && isWorkspaceRoute;
   const sidebarTitle =
     authenticatedRole === 'Admin'
-      ? '▲ ADMIN OPERATIONS'
+      ? 'ADMIN OPERATIONS'
       : authenticatedRole === 'Retail'
-        ? '▲ RETAIL OUTLET'
+        ? 'RETAIL OUTLET'
         : authenticatedRole === 'Technical'
-          ? '▲ TECHNICAL DEPARTMENT'
+          ? 'TECHNICAL DEPARTMENT'
           : authenticatedRole === 'Billing'
-            ? '▲ BILLING DEPARTMENT'
+            ? 'BILLING DEPARTMENT'
             : authenticatedRole === 'Customer'
-              ? '▲ CUSTOMER PORTAL'
+              ? 'CUSTOMER PORTAL'
               : null;
   const publicMaxWidth = path === RoutePath.TRACK ? 880 : 1280;
 
@@ -613,12 +617,13 @@ function NexusAppContent() {
 
       case RoutePath.BILLING:
       case RoutePath.BILLING_ACCOUNTS:
+      case RoutePath.BILLING_REGISTRY:
         return (
           <RoleGuard
             allowedRole="Billing"
             accessDenied={(role) => <AccessDeniedView currentRole={role} />}
           >
-            <BillingPortal section="lookup" />
+            <BillingPortal section="accounts" />
           </RoleGuard>
         );
       case RoutePath.BILLING_PAYMENTS:
@@ -630,13 +635,22 @@ function NexusAppContent() {
             <BillingPortal section="payments" />
           </RoleGuard>
         );
-      case RoutePath.BILLING_REGISTRY:
+      case RoutePath.BILLING_DEPOSITS:
         return (
           <RoleGuard
             allowedRole="Billing"
             accessDenied={(role) => <AccessDeniedView currentRole={role} />}
           >
-            <BillingPortal section="registry" />
+            <BillingPortal section="deposits" />
+          </RoleGuard>
+        );
+      case RoutePath.BILLING_ADVANCES:
+        return (
+          <RoleGuard
+            allowedRole="Billing"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <BillingPortal section="advances" />
           </RoleGuard>
         );
 
@@ -658,7 +672,8 @@ function NexusAppContent() {
           label="Primary navigation"
           heading={
             <TopNavHeading
-              heading="▲ Nexus"
+              logo={<Icon icon="nexus:brand" size="md" />}
+              heading="Nexus"
               headingHref={RoutePath.HOME}
             />
           }
@@ -877,11 +892,13 @@ function NexusAppContent() {
             {authenticatedRole === 'Technical' && (
               <SideNavSection title="Technical Department" isHeaderHidden>
                 <SideNavItem
-                  label="Feasibility Assessments"
+                  label="Orders & Feasibility"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:assessments" /> : undefined}
                   href={RoutePath.TECHNICAL_ASSESSMENTS}
                   isSelected={
-                    path === RoutePath.TECHNICAL || path === RoutePath.TECHNICAL_ASSESSMENTS
+                    path === RoutePath.TECHNICAL ||
+                    path === RoutePath.TECHNICAL_ASSESSMENTS ||
+                    path === RoutePath.TECHNICAL_ORDERS
                   }
                 />
                 <SideNavItem
@@ -900,36 +917,33 @@ function NexusAppContent() {
                   href={RoutePath.TECHNICAL_EQUIPMENT}
                   isSelected={path === RoutePath.TECHNICAL_EQUIPMENT}
                 />
-                <SideNavItem
-                  label="All Orders"
-                  icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
-                  href={RoutePath.TECHNICAL_ORDERS}
-                  isSelected={path === RoutePath.TECHNICAL_ORDERS}
-                />
               </SideNavSection>
             )}
 
             {authenticatedRole === 'Billing' && (
               <SideNavSection title="Billing Department" isHeaderHidden>
                 <SideNavItem
-                  label="Accounts & Invoicing"
+                  label="Billing & Invoices"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:invoices" /> : undefined}
                   href={RoutePath.BILLING_ACCOUNTS}
                   isSelected={
-                    path === RoutePath.BILLING || path === RoutePath.BILLING_ACCOUNTS
+                    path === RoutePath.BILLING ||
+                    path === RoutePath.BILLING_ACCOUNTS ||
+                    path === RoutePath.BILLING_PAYMENTS ||
+                    path === RoutePath.BILLING_REGISTRY
                   }
                 />
                 <SideNavItem
-                  label="Payment Processing"
+                  label="Security Deposits"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:payments" /> : undefined}
-                  href={RoutePath.BILLING_PAYMENTS}
-                  isSelected={path === RoutePath.BILLING_PAYMENTS}
+                  href={RoutePath.BILLING_DEPOSITS}
+                  isSelected={path === RoutePath.BILLING_DEPOSITS}
                 />
                 <SideNavItem
-                  label="Billing Registry"
+                  label="Advance Payments"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:registry" /> : undefined}
-                  href={RoutePath.BILLING_REGISTRY}
-                  isSelected={path === RoutePath.BILLING_REGISTRY}
+                  href={RoutePath.BILLING_ADVANCES}
+                  isSelected={path === RoutePath.BILLING_ADVANCES}
                 />
               </SideNavSection>
             )}

@@ -67,6 +67,8 @@ export const RoutePath = {
   BILLING_ACCOUNTS: '/billing/accounts',
   BILLING_PAYMENTS: '/billing/payments',
   BILLING_REGISTRY: '/billing/registry',
+  BILLING_DEPOSITS: '/billing/deposits',
+  BILLING_ADVANCES: '/billing/advances',
 } as const;
 
 export type RoutePathValue = (typeof RoutePath)[keyof typeof RoutePath];

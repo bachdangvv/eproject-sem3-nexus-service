@@ -86,6 +86,7 @@ export function CustomerOrdersSection({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<'orders' | 'requests'>('orders');
   const [statusFilter, setStatusFilter] = useState<OrderFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -217,9 +218,17 @@ export function CustomerOrdersSection({
     });
   }, [connectionCount, selectedPlan]);
 
+  const confirmedRequestIds = useMemo(
+    () => new Set(orders.map((o) => o.requestId ?? o.request.id)),
+    [orders],
+  );
+  const pendingRequests = useMemo(
+    () => requests.filter((r) => !confirmedRequestIds.has(r.id)),
+    [requests, confirmedRequestIds],
+  );
   const requestRows = useMemo<RequestRow[]>(
-    () => requests.map((r) => ({ ...r })),
-    [requests],
+    () => pendingRequests.map((r) => ({ ...r })),
+    [pendingRequests],
   );
   const requestPagination = useClientPagination(requestRows);
 
@@ -284,6 +293,7 @@ export function CustomerOrdersSection({
         body: `Service request #${created.id} submitted for ${created.planName}.`,
       });
       await loadData(true);
+      setActiveTab('requests');
     } catch (err) {
       if (!isMountedRef.current) return;
       setCreateError(extractErrorMessage(err, 'Could not submit service request.'));
@@ -562,145 +572,157 @@ export function CustomerOrdersSection({
         />
       )}
 
-      <Card padding={4}>
-        <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-          <VStack gap={0.5}>
-            <Heading level={2}>Request New Service Connection</Heading>
-            <Text type="supporting">
-              Choose an active Dial-Up, Broadband, or Landline plan with security deposit discount previews.
-            </Text>
+      <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+        <SegmentedControl
+          label="Orders and requests view"
+          value={activeTab}
+          onChange={(val) => setActiveTab(val as 'orders' | 'requests')}
+        >
+          <SegmentedControlItem value="orders" label={`Service Orders (${orders.length})`} />
+          <SegmentedControlItem value="requests" label={`Pending Requests (${pendingRequests.length})`} />
+        </SegmentedControl>
+        <Button
+          variant="primary"
+          label="New Request"
+          isDisabled={isSuspended}
+          onClick={handleOpenCreate}
+        />
+      </HStack>
+
+      {activeTab === 'requests' && (
+        <Card padding={5}>
+          <VStack gap={4}>
+            <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+              <HStack gap={2} vAlign="center">
+                <Heading level={2}>Pending Service Requests</Heading>
+                <Badge variant="neutral" label={pendingRequests.length} />
+              </HStack>
+            </HStack>
+
+            {loading && pendingRequests.length === 0 ? (
+              <Center padding={6}>
+                <VStack gap={3} hAlign="center">
+                  <Spinner size="lg" label="Loading pending requests..." />
+                  <Text type="supporting">Loading service requests...</Text>
+                </VStack>
+              </Center>
+            ) : (
+              <>
+                <Table<RequestRow>
+                  aria-label="Pending Service Requests"
+                  density="compact"
+                  dividers="rows"
+                  hasHover
+                  idKey="id"
+                  columns={requestColumns}
+                  data={requestPagination.paginatedItems}
+                  rowIndexStart={requestPagination.rowIndexStart}
+                  rowCount={requestPagination.totalItems}
+                  emptyState={
+                    <EmptyState
+                      title="No pending service requests"
+                      description="All submitted requests have been confirmed into Service Orders, or click New Request to submit a new connection request."
+                      icon={<Icon icon="info" />}
+                      isCompact
+                      actions={
+                        !isSuspended ? (
+                          <Button variant="primary" label="New Request" onClick={handleOpenCreate} />
+                        ) : undefined
+                      }
+                    />
+                  }
+                />
+                <TablePaginationFooter
+                  page={requestPagination.page}
+                  pageSize={requestPagination.pageSize}
+                  totalItems={requestPagination.totalItems}
+                  onPageChange={requestPagination.setPage}
+                  onPageSizeChange={requestPagination.setPageSize}
+                  label="Pending service requests pagination"
+                />
+              </>
+            )}
           </VStack>
-          <Button
-            variant="primary"
-            label="New Request"
-            isDisabled={isSuspended}
-            onClick={handleOpenCreate}
-          />
-        </HStack>
-      </Card>
+        </Card>
+      )}
 
-      <Card padding={5}>
-        <VStack gap={4}>
-          <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Pending Service Requests</Heading>
-              <Badge variant="neutral" label={requests.length} />
-            </HStack>
-          </HStack>
+      {activeTab === 'orders' && (
+        <Card padding={5}>
+          <VStack gap={4}>
+            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+              <HStack gap={2} vAlign="center">
+                <Heading level={2}>Service Orders</Heading>
+                <Badge variant="neutral" label={filteredOrders.length} />
+              </HStack>
 
-          {loading && requests.length === 0 ? (
-            <Center padding={6}>
-              <VStack gap={3} hAlign="center">
-                <Spinner size="lg" label="Loading pending requests..." />
-                <Text type="supporting">Loading service requests...</Text>
-              </VStack>
-            </Center>
-          ) : (
-            <>
-              <Table<RequestRow>
-                aria-label="Pending Service Requests"
-                density="compact"
-                dividers="rows"
-                hasHover
-                idKey="id"
-                columns={requestColumns}
-                data={requestPagination.paginatedItems}
-                rowIndexStart={requestPagination.rowIndexStart}
-                rowCount={requestPagination.totalItems}
-                emptyState={
-                  <EmptyState
-                    title="No pending service requests"
-                    description="Use New Request above to submit a new service connection request."
-                    icon={<Icon icon="info" />}
-                    isCompact
-                  />
-                }
-              />
-              <TablePaginationFooter
-                page={requestPagination.page}
-                pageSize={requestPagination.pageSize}
-                totalItems={requestPagination.totalItems}
-                onPageChange={requestPagination.setPage}
-                onPageSizeChange={requestPagination.setPageSize}
-                label="Pending service requests pagination"
-              />
-            </>
-          )}
-        </VStack>
-      </Card>
-
-      <Card padding={5}>
-        <VStack gap={4}>
-          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Service Orders</Heading>
-              <Badge variant="neutral" label={filteredOrders.length} />
+              <HStack gap={3} vAlign="center" wrap="wrap">
+                <SegmentedControl
+                  label="Filter orders by status"
+                  value={statusFilter}
+                  onChange={(val) => setStatusFilter(val as OrderFilter)}
+                  size="sm"
+                >
+                  <SegmentedControlItem value="ALL" label="All" />
+                  <SegmentedControlItem value="Pending" label="Pending" />
+                  <SegmentedControlItem value="Feasible" label="Feasible" />
+                  <SegmentedControlItem value="NotFeasible" label="Not Feasible" />
+                  <SegmentedControlItem value="Connected" label="Connected" />
+                </SegmentedControl>
+                <TextInput
+                  type="search"
+                  label="Search My Orders"
+                  isLabelHidden
+                  startIcon={<Icon icon="search" />}
+                  placeholder="Order code, plan, or account..."
+                  hasClear
+                  width={260}
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                />
+              </HStack>
             </HStack>
 
-            <HStack gap={3} vAlign="end" wrap="wrap">
-              <SegmentedControl
-                label="Filter orders by status"
-                value={statusFilter}
-                onChange={(val) => setStatusFilter(val as OrderFilter)}
-                size="sm"
-              >
-                <SegmentedControlItem value="ALL" label="All" />
-                <SegmentedControlItem value="Pending" label="Pending" />
-                <SegmentedControlItem value="Feasible" label="Feasible" />
-                <SegmentedControlItem value="NotFeasible" label="Not Feasible" />
-                <SegmentedControlItem value="Connected" label="Connected" />
-              </SegmentedControl>
-              <TextInput
-                type="search"
-                label="Search My Orders"
-                placeholder="Order code, plan, or account..."
-                hasClear
-                value={searchQuery}
-                onChange={setSearchQuery}
-              />
-            </HStack>
-          </HStack>
-
-          {loading && orders.length === 0 ? (
-            <Center padding={6}>
-              <VStack gap={3} hAlign="center">
-                <Spinner size="lg" label="Loading customer orders..." />
-                <Text type="supporting">Loading confirmed service orders...</Text>
-              </VStack>
-            </Center>
-          ) : (
-            <>
-              <Table<OrderRow>
-                aria-label="Customer Service Orders"
-                density="compact"
-                dividers="rows"
-                hasHover
-                idKey="code"
-                columns={orderColumns}
-                data={orderPagination.paginatedItems}
-                rowIndexStart={orderPagination.rowIndexStart}
-                rowCount={orderPagination.totalItems}
-                emptyState={
-                  <EmptyState
-                    title="No service orders found"
-                    description="Confirmed requests will appear here once processed by Retail."
-                    icon={<Icon icon="search" />}
-                    isCompact
-                  />
-                }
-              />
-              <TablePaginationFooter
-                page={orderPagination.page}
-                pageSize={orderPagination.pageSize}
-                totalItems={orderPagination.totalItems}
-                onPageChange={orderPagination.setPage}
-                onPageSizeChange={orderPagination.setPageSize}
-                label="Customer orders pagination"
-              />
-            </>
-          )}
-        </VStack>
-      </Card>
+            {loading && orders.length === 0 ? (
+              <Center padding={6}>
+                <VStack gap={3} hAlign="center">
+                  <Spinner size="lg" label="Loading customer orders..." />
+                  <Text type="supporting">Loading confirmed service orders...</Text>
+                </VStack>
+              </Center>
+            ) : (
+              <>
+                <Table<OrderRow>
+                  aria-label="Customer Service Orders"
+                  density="compact"
+                  dividers="rows"
+                  hasHover
+                  idKey="code"
+                  columns={orderColumns}
+                  data={orderPagination.paginatedItems}
+                  rowIndexStart={orderPagination.rowIndexStart}
+                  rowCount={orderPagination.totalItems}
+                  emptyState={
+                    <EmptyState
+                      title="No service orders found"
+                      description="Confirmed requests will appear here once processed by Retail."
+                      icon={<Icon icon="search" />}
+                      isCompact
+                    />
+                  }
+                />
+                <TablePaginationFooter
+                  page={orderPagination.page}
+                  pageSize={orderPagination.pageSize}
+                  totalItems={orderPagination.totalItems}
+                  onPageChange={orderPagination.setPage}
+                  onPageSizeChange={orderPagination.setPageSize}
+                  label="Customer orders pagination"
+                />
+              </>
+            )}
+          </VStack>
+        </Card>
+      )}
 
       <Dialog
         isOpen={isCreateOpen}

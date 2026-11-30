@@ -8,7 +8,7 @@ import {
   type ServiceTypeCode,
 } from '../../types/nexus';
 
-export type BillingSection = 'lookup' | 'payments' | 'registry';
+export type BillingSection = 'accounts' | 'payments' | 'deposits' | 'advances';
 
 export type BillingRow = BillingView & Record<string, unknown>;
 
@@ -22,26 +22,29 @@ export interface BillingSectionMeta {
 }
 
 export const BILLING_SECTION_META: Record<BillingSection, BillingSectionMeta> = {
-  lookup: {
-    title: 'Account Lookup & Invoicing',
-    tokenLabel: 'Accounts',
-    subtitle:
-      'Look up a connected 16-character Account ID, generate its billing record, and record full manual payment.',
-    countLabel: 'tracked',
+  accounts: {
+    title: 'Billing & Invoices',
+    tokenLabel: 'Invoices',
+    subtitle: 'Manage connected customer accounts, generate service bills, and record payments.',
+    countLabel: 'accounts',
   },
   payments: {
-    title: 'Payment Processing',
-    tokenLabel: 'Payments',
-    subtitle:
-      'Collect and record manual payments for billed accounts in Unpaid or Partially Paid status.',
+    title: 'Billing & Invoices',
+    tokenLabel: 'Unpaid',
+    subtitle: 'Manage connected customer accounts, generate service bills, and record payments.',
+    countLabel: 'accounts',
+  },
+  deposits: {
+    title: 'Security Deposits',
+    tokenLabel: 'Deposits',
+    subtitle: 'Collect required order deposits, process post-closure refunds, and reconcile legacy evidence.',
     countLabel: 'pending',
   },
-  registry: {
-    title: 'Billing Accounts Registry',
-    tokenLabel: 'Registry',
-    subtitle:
-      'Browse, filter, and refresh connected billing accounts from the live registry.',
-    countLabel: 'accounts',
+  advances: {
+    title: 'Advance Payments',
+    tokenLabel: 'Advances',
+    subtitle: 'Collect optional upfront prepayments, allocate credit to open invoices, and refund unused balances.',
+    countLabel: 'orders',
   },
 };
 
