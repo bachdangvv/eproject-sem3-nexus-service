@@ -19,6 +19,28 @@ const svgIcon = (...children) =>
   );
 
 export const vercelIconRegistry = {
+  // Bespoke Nexus Radiant Nexus Orbit brand mark (optical pulse + twin territory orbit arcs, 24x24 grid)
+  'nexus:brand': createElement(
+    'svg',
+    {
+      xmlns: 'http://www.w3.org/2000/svg',
+      viewBox: '0 0 24 24',
+      fill: 'currentColor',
+      width: '1em',
+      height: '1em',
+      'aria-hidden': true,
+    },
+    createElement('path', {
+      d: 'M 12 6.2 C 12.6 10.1 13.9 11.4 17.8 12 C 13.9 12.6 12.6 13.9 12 17.8 C 11.4 13.9 10.1 12.6 6.2 12 C 10.1 11.4 11.4 10.1 12 6.2 Z',
+    }),
+    createElement('path', {
+      d: 'M 4.4 15.2 A 8.4 8.4 0 0 1 15.2 4.4 L 14.1 7.1 A 5.6 5.6 0 0 0 7.1 14.1 Z',
+    }),
+    createElement('path', {
+      d: 'M 19.6 8.8 A 8.4 8.4 0 0 1 8.8 19.6 L 9.9 16.9 A 5.6 5.6 0 0 0 16.9 9.9 Z',
+    }),
+  ),
+
   // Existing sidebar rail toggle icon
   'nexus:sidebar': svgIcon(
     createElement('rect', { x: 3, y: 3, width: 18, height: 18, rx: 2.5 }),

@@ -90,9 +90,12 @@ export function LandingTrackPage(): JSX.Element {
   return (
     <VStack gap={6}>
       <VStack gap={2} hAlign="start">
-        <Text type="eyebrow" display="block">
-          ▲ PUBLIC STATUS TELEMETRY
-        </Text>
+        <HStack gap={1.5} vAlign="center">
+          <Icon icon="nexus:brand" size="sm" />
+          <Text type="eyebrow" display="block">
+            PUBLIC STATUS TELEMETRY
+          </Text>
+        </HStack>
         <Heading level={1} type="display-2">
           Track Order or Account
         </Heading>

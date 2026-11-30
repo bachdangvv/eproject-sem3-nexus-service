@@ -10,6 +10,7 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Link } from '@astryxdesign/core/Link';
 import { Section } from '@astryxdesign/core/Section';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -281,7 +282,11 @@ export function RegisterPage(): JSX.Element {
         <VStack height="100%" minHeight="100%" gap={0}>
           <Section variant="transparent" paddingBlock={4} paddingInline={2} width="100%">
             <HStack hAlign="start" vAlign="center">
-              <TopNavHeading heading="▲ Nexus" headingHref={RoutePath.HOME} />
+              <TopNavHeading
+                logo={<Icon icon="nexus:brand" size="md" />}
+                heading="Nexus"
+                headingHref={RoutePath.HOME}
+              />
             </HStack>
           </Section>
 

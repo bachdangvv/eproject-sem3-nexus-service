@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
+import { AspectRatio } from '@astryxdesign/core/AspectRatio';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -8,6 +9,7 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Section } from '@astryxdesign/core/Section';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -320,9 +322,14 @@ export function HomePage({
               </VStack>
 
               <HStack hAlign="center" vAlign="center">
-                <Text type="glyph" display="block" justify="center">
-                  ▲
-                </Text>
+                <Section variant="transparent" padding={0} width={136} maxWidth={136}>
+                  <AspectRatio ratio={1} fit="contain">
+                    <img
+                      src="/nexus-mark.svg"
+                      alt="Nexus Communication System brand mark"
+                    />
+                  </AspectRatio>
+                </Section>
               </HStack>
 
               <VStack gap={1.5} hAlign="start">
@@ -616,7 +623,10 @@ export function HomePage({
       {/* Minimal Footer */}
       <Section variant="transparent" dividers={['top']} paddingBlock={5} paddingInline={0}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <Text type="eyebrow">▲ NEXUS COMMUNICATION SYSTEM</Text>
+          <HStack gap={2} vAlign="center">
+            <Icon icon="nexus:brand" size="sm" />
+            <Text type="eyebrow">NEXUS COMMUNICATION SYSTEM</Text>
+          </HStack>
           <Text type="eyebrow">BROADBAND · LANDLINE · DIAL-UP</Text>
         </HStack>
       </Section>
