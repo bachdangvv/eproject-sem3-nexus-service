@@ -13,6 +13,7 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Link, LinkProvider } from '@astryxdesign/core/Link';
 import { Section } from '@astryxdesign/core/Section';
 import {
@@ -29,6 +30,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { TopNav, TopNavHeading, TopNavItem } from '@astryxdesign/core/TopNav';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Theme } from '@astryxdesign/core/theme';
+import { LogOut } from 'lucide-react';
 import { defaultThemeSlug, themes } from './astryx-themes';
 import nexusLoginIllustration from './assets/nexus-login-illustration.png';
 import { ApiErrorBanner, OfflineBanner } from './components/StatusViews';
@@ -39,6 +41,7 @@ import { RegisterPage } from './pages/auth/RegisterPage';
 import { BillingPortal } from './pages/billing/BillingPortal';
 import { CustomerPortal } from './pages/customer/CustomerPortal';
 import { RetailPortal } from './pages/retail/RetailPortal';
+import { TechLeadPortal } from './pages/techlead/TechLeadPortal';
 import { TechnicalPortal } from './pages/technical/TechnicalPortal';
 import {
   RoleGuard,
@@ -266,6 +269,12 @@ function SignInPage() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        label="techlead.demo"
+                        onClick={() => fillDemoCredentials('techlead.demo')}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
                         label="billing.demo"
                         onClick={() => fillDemoCredentials('billing.demo')}
                       />
@@ -306,6 +315,7 @@ function NexusAppContent() {
     path.startsWith('/admin') ||
     path.startsWith('/retail') ||
     path.startsWith('/technical') ||
+    path.startsWith('/techlead') ||
     path.startsWith('/billing') ||
     path.startsWith('/customer');
   const isInOwnWorkspace = Boolean(
@@ -319,11 +329,13 @@ function NexusAppContent() {
         ? 'RETAIL OUTLET'
         : authenticatedRole === 'Technical'
           ? 'TECHNICAL DEPARTMENT'
-          : authenticatedRole === 'Billing'
-            ? 'BILLING DEPARTMENT'
-            : authenticatedRole === 'Customer'
-              ? 'CUSTOMER PORTAL'
-              : null;
+          : authenticatedRole === 'TechLead'
+            ? 'TECH-LEAD OPERATIONS'
+            : authenticatedRole === 'Billing'
+              ? 'BILLING DEPARTMENT'
+              : authenticatedRole === 'Customer'
+                ? 'CUSTOMER PORTAL'
+                : null;
   const publicMaxWidth = path === RoutePath.TRACK ? 880 : 1280;
 
   const renderRoute = () => {
@@ -614,6 +626,44 @@ function NexusAppContent() {
             <TechnicalPortal section="plan-changes" />
           </RoleGuard>
         );
+      case RoutePath.TECHNICAL_REPORTS:
+        return (
+          <RoleGuard
+            allowedRole="Technical"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechnicalPortal section="reports" />
+          </RoleGuard>
+        );
+
+      case RoutePath.TECHLEAD:
+      case RoutePath.TECHLEAD_REVIEWS:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="reviews" />
+          </RoleGuard>
+        );
+      case RoutePath.TECHLEAD_ACTIVATIONS:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="activations" />
+          </RoleGuard>
+        );
+      case RoutePath.TECHLEAD_EQUIPMENT:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="equipment" />
+          </RoleGuard>
+        );
 
       case RoutePath.BILLING:
       case RoutePath.BILLING_ACCOUNTS:
@@ -653,10 +703,25 @@ function NexusAppContent() {
             <BillingPortal section="advances" />
           </RoleGuard>
         );
+      case RoutePath.BILLING_SURCHARGES:
+        return (
+          <RoleGuard
+            allowedRole="Billing"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <BillingPortal section="surcharges" />
+          </RoleGuard>
+        );
 
       default:
         return <NotFoundView />;
     }
+  };
+
+  const handleSignOut = async () => {
+    await logout();
+    toast({ body: 'Signed out' });
+    navigate(RoutePath.HOME);
   };
 
   return (
@@ -708,16 +773,14 @@ function NexusAppContent() {
                     color="blue"
                     label={`${session.displayName || session.username} (${authenticatedRole})`}
                   />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    label="Sign Out"
-                    onClick={async () => {
-                      await logout();
-                      toast({ body: 'Signed out' });
-                      navigate(RoutePath.HOME);
-                    }}
-                  />
+                  {!showSideNav && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      label="Sign Out"
+                      onClick={() => void handleSignOut()}
+                    />
+                  )}
                 </>
               ) : (
                 <>
@@ -761,26 +824,48 @@ function NexusAppContent() {
             }
             footer={
               isSidebarCollapsed ? undefined : (
-                <VStack gap={2}>
-                  <Token
-                    size="sm"
-                    color={backendOffline ? 'red' : 'green'}
-                    label={backendOffline ? 'Backend Offline' : 'Live API Connected'}
-                  />
-                  <Text type="supporting">
-                    {authenticatedRole && session
-                      ? `${session.username} (${authenticatedRole})`
-                      : 'Public Visitor'}
-                  </Text>
-                </VStack>
+                <Text type="supporting">
+                  {authenticatedRole && session
+                    ? `${session.username} (${authenticatedRole})`
+                    : 'Public Visitor'}
+                </Text>
               )
             }
             footerIcons={
-              <HStack width="100%" hAlign={isSidebarCollapsed ? 'center' : 'end'}>
-                <SideNavCollapseButton>
-                  <Icon icon="nexus:sidebar" size="sm" />
-                </SideNavCollapseButton>
-              </HStack>
+              isSidebarCollapsed ? (
+                <VStack width="100%" hAlign="center" gap={1.5}>
+                  {authenticatedRole && session && (
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      label="Sign Out"
+                      tooltip="Sign Out"
+                      icon={<LogOut size={15} aria-hidden="true" />}
+                      onClick={() => void handleSignOut()}
+                    />
+                  )}
+                  <SideNavCollapseButton>
+                    <Icon icon="nexus:sidebar" size="sm" />
+                  </SideNavCollapseButton>
+                </VStack>
+              ) : (
+                <HStack width="100%" hAlign="between" vAlign="center">
+                  {authenticatedRole && session ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      label="Sign Out"
+                      icon={<LogOut size={14} aria-hidden="true" />}
+                      onClick={() => void handleSignOut()}
+                    />
+                  ) : (
+                    <span />
+                  )}
+                  <SideNavCollapseButton>
+                    <Icon icon="nexus:sidebar" size="sm" />
+                  </SideNavCollapseButton>
+                </HStack>
+              )
             }
           >
             {authenticatedRole === 'Admin' && (
@@ -917,6 +1002,37 @@ function NexusAppContent() {
                   href={RoutePath.TECHNICAL_EQUIPMENT}
                   isSelected={path === RoutePath.TECHNICAL_EQUIPMENT}
                 />
+                <SideNavItem
+                  label="Survey & Install Reports"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
+                  href={RoutePath.TECHNICAL_REPORTS}
+                  isSelected={path === RoutePath.TECHNICAL_REPORTS}
+                />
+              </SideNavSection>
+            )}
+
+            {authenticatedRole === 'TechLead' && (
+              <SideNavSection title="Tech-Lead Operations" isHeaderHidden>
+                <SideNavItem
+                  label="Survey Reviews"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:assessments" /> : undefined}
+                  href={RoutePath.TECHLEAD_REVIEWS}
+                  isSelected={
+                    path === RoutePath.TECHLEAD || path === RoutePath.TECHLEAD_REVIEWS
+                  }
+                />
+                <SideNavItem
+                  label="Network Activations"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:connections" /> : undefined}
+                  href={RoutePath.TECHLEAD_ACTIVATIONS}
+                  isSelected={path === RoutePath.TECHLEAD_ACTIVATIONS}
+                />
+                <SideNavItem
+                  label="Equipment & Stock"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:equipment" /> : undefined}
+                  href={RoutePath.TECHLEAD_EQUIPMENT}
+                  isSelected={path === RoutePath.TECHLEAD_EQUIPMENT}
+                />
               </SideNavSection>
             )}
 
@@ -932,6 +1048,12 @@ function NexusAppContent() {
                     path === RoutePath.BILLING_PAYMENTS ||
                     path === RoutePath.BILLING_REGISTRY
                   }
+                />
+                <SideNavItem
+                  label="Post-Survey Surcharges"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:billing" /> : undefined}
+                  href={RoutePath.BILLING_SURCHARGES}
+                  isSelected={path === RoutePath.BILLING_SURCHARGES}
                 />
                 <SideNavItem
                   label="Security Deposits"

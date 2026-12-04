@@ -9,7 +9,10 @@ public sealed record CustomerView(int Id, string Code, string Name, string Phone
 public sealed record RequestView(int Id, int CustomerId, string CustomerName, int PlanId, string PlanName,
     string Type, string CityCode, string Address, bool HasNexusLandline, decimal Price, DateTime CreatedAt, int ConnectionCount = 1, string? CustomerPhone = null);
 public sealed record OrderView(string Code, int RequestId, string Status, RequestView Request, DateTime CreatedAt,
-    string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null)
+    string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null,
+    decimal UpfrontTotalAmount = 0m, bool UpfrontPaid = false,
+    decimal SurchargeTotalAmount = 0m, bool SurchargePaid = true,
+    bool HasSurveyReport = false, bool HasInstallationReport = false)
 {
     public string CustomerName => Request.CustomerName;
     public string Type => Request.Type;
@@ -1167,10 +1170,22 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             request.SnapshotPrice > 0 ? request.SnapshotPrice : request.Plan.Price, AsUtc(request.CreatedAt),
             request.ConnectionCount >= 1 ? request.ConnectionCount : 1, request.Customer?.Phone);
 
-    internal static OrderView ToView(ServiceOrder order) =>
-        new(order.Code, order.RequestId, order.Status.ToString(), ToView(order.Request), AsUtc(order.CreatedAt),
+    internal static OrderView ToView(ServiceOrder order)
+    {
+        var count = Math.Max(1, order.Request.ConnectionCount);
+        var basePrice = order.Request.SnapshotPrice > 0 ? order.Request.SnapshotPrice : (order.Request.Plan?.Price ?? 0m);
+        var rental = Math.Round(basePrice * count, 2);
+        var tax = Math.Round(rental * FinancialConstants.ServiceTaxRate, 2);
+        var dep = order.Deposit?.RequiredAmount ?? Math.Round(FinancialConstants.GetSecurityDeposit(order.Request.Type) * count, 2);
+        var upfrontTotal = order.UpfrontTotalAmount > 0m ? order.UpfrontTotalAmount : rental + tax + dep;
+
+        return new(order.Code, order.RequestId, order.Status.ToString(), ToView(order.Request), AsUtc(order.CreatedAt),
             order.Connection?.AccountId, order.Connection is null ? null : AsUtc(order.Connection.ActivatedAt),
-            order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order));
+            order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order),
+            upfrontTotal, order.UpfrontPaid,
+            order.SurchargeTotalAmount, order.SurchargePaid,
+            order.Survey is not null, order.Installation is not null);
+    }
 
     internal static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

@@ -28,6 +28,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -474,13 +475,13 @@ export function RetailRequestsSection({
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(125),
+      width: pixel(80),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="confirm"
           variant="primary"
-          label="Confirm"
+          label="Confirm request"
           isLoading={confirmingId === row.id}
           isDisabled={confirmingId !== null}
           onClick={() => {

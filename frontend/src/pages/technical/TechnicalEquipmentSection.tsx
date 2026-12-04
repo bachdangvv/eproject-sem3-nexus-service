@@ -26,6 +26,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -496,13 +497,13 @@ export function TechnicalEquipmentSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(110),
+      width: pixel(76),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="edit"
           variant="secondary"
-          label="Edit"
+          label="Edit equipment stock"
           onClick={() => openEditEquipmentDialog(row)}
         />
       ),

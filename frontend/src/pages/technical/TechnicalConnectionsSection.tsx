@@ -24,6 +24,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -351,20 +352,20 @@ export function TechnicalConnectionsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(185),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="view"
             variant="secondary"
-            label="View"
+            label="View order details"
             onClick={() => void handleOpenDetail(row.code)}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="activate"
             variant="primary"
-            label="Activate"
+            label="Activate Connection"
             isLoading={activatingCode === row.code}
             isDisabled={activatingCode !== null || !row.deposit || row.deposit.needsReconciliation || row.deposit.remainingToCollect > 0}
             onClick={() => handleOpenActivation(row)}

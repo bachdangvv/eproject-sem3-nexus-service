@@ -8,7 +8,7 @@ import {
   type ServiceTypeCode,
 } from '../../types/nexus';
 
-export type BillingSection = 'accounts' | 'payments' | 'deposits' | 'advances';
+export type BillingSection = 'accounts' | 'payments' | 'deposits' | 'advances' | 'surcharges';
 
 export type BillingRow = BillingView & Record<string, unknown>;
 
@@ -44,6 +44,12 @@ export const BILLING_SECTION_META: Record<BillingSection, BillingSectionMeta> = 
     title: 'Advance Payments',
     tokenLabel: 'Advances',
     subtitle: 'Collect optional upfront prepayments, allocate credit to open invoices, and refund unused balances.',
+    countLabel: 'orders',
+  },
+  surcharges: {
+    title: 'Post-Survey Surcharges',
+    tokenLabel: 'Surcharges',
+    subtitle: 'Collect Tech-Lead confirmed extra cable and material surcharges (+12.24% tax) before network activation.',
     countLabel: 'orders',
   },
 };

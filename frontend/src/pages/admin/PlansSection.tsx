@@ -25,6 +25,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   formatUsd,
@@ -642,20 +643,20 @@ export function PlansSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="edit"
             variant="secondary"
-            label="Edit"
+            label="Edit plan"
             onClick={() => openEditDialog(row)}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="archive"
             variant="ghost"
-            label="Archive"
+            label="Archive plan"
             isDisabled={!row.active || togglingId === row.id}
             onClick={() => setArchivingPlan(row)}
           />

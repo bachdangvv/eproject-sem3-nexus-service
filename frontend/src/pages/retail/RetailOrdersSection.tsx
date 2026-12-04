@@ -12,8 +12,10 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -21,16 +23,20 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
+import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
 import {
   ApiErrorBanner,
   CopyableId,
+  formatUsd,
   OrderDetailDrawer,
   OrderStatusPill,
   ServiceTypeToken,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
+import { WorkflowReportsDialog } from '../../components/WorkflowReportsDialog';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import {
   getOrderDetail,
@@ -38,11 +44,13 @@ import {
   searchOrders,
   submitFeedback,
 } from '../../services/operationsApi';
+import { collectUpfrontPayment, getWorkflowOrder } from '../../services/workflowApi';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
   type OrderAdvancedSearchFilters,
   type OrderDetailView,
   type OrderView,
+  type OrderWorkflowView,
 } from '../../types/nexus';
 import {
   extractErrorMessage,
@@ -86,6 +94,14 @@ export function RetailOrdersSection({
   const [feedbackFieldErrors, setFeedbackFieldErrors] = useState<FeedbackFieldErrors>({});
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+
+  const [upfrontTarget, setUpfrontTarget] = useState<OrderWorkflowView | null>(null);
+  const [upfrontMethod, setUpfrontMethod] = useState('Cash');
+  const [upfrontReference, setUpfrontReference] = useState('');
+  const [upfrontNote, setUpfrontNote] = useState('');
+  const [upfrontBusy, setUpfrontBusy] = useState(false);
+  const [upfrontError, setUpfrontError] = useState<string | null>(null);
+  const [reportCode, setReportCode] = useState<string | null>(null);
 
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [isAdvancedSearchActive, setIsAdvancedSearchActive] = useState(false);
@@ -365,6 +381,41 @@ export function RetailOrdersSection({
     }
   };
 
+  const openUpfrontDialog = async (code: string) => {
+    setUpfrontError(null);
+    setUpfrontMethod('Cash');
+    setUpfrontReference(`UPF-${code}`);
+    setUpfrontNote('');
+    try {
+      const wf = await getWorkflowOrder(code);
+      setUpfrontTarget(wf);
+    } catch (err) {
+      toast({ body: extractErrorMessage(err, 'Unable to load order payment breakdown.') });
+    }
+  };
+
+  const handleConfirmUpfront = async () => {
+    if (!upfrontTarget) return;
+    setUpfrontBusy(true);
+    setUpfrontError(null);
+    try {
+      await collectUpfrontPayment(upfrontTarget.code, {
+        method: upfrontMethod,
+        reference: upfrontReference.trim() || undefined,
+        note: upfrontNote.trim() || undefined,
+      });
+      toast({
+        body: `Upfront payment (${formatUsd(upfrontTarget.upfrontTotalAmount)}) collected for ${upfrontTarget.code}. Ready for Technical site survey.`,
+      });
+      setUpfrontTarget(null);
+      void fetchOrders(statusFilter, debouncedSearch, true);
+    } catch (err) {
+      setUpfrontError(extractErrorMessage(err, 'Unable to record upfront payment.'));
+    } finally {
+      setUpfrontBusy(false);
+    }
+  };
+
   const columns: TableColumn<OrderRow>[] = [
     {
       key: 'code',
@@ -396,9 +447,24 @@ export function RetailOrdersSection({
     },
     {
       key: 'status',
-      header: 'Status',
-      width: pixel(122),
-      renderCell: (row) => <OrderStatusPill status={row.status} />,
+      header: 'Status & Upfront',
+      width: pixel(180),
+      renderCell: (row) => (
+        <VStack gap={1}>
+          <OrderStatusPill status={row.status} />
+          {row.status === 'Pending' && (
+            <Token
+              size="sm"
+              color={row.upfrontPaid ? 'green' : 'orange'}
+              label={
+                row.upfrontPaid
+                  ? 'Upfront Paid'
+                  : `Due ${formatUsd(row.upfrontTotalAmount ?? 0)}`
+              }
+            />
+          )}
+        </VStack>
+      ),
     },
     {
       key: 'accountId',
@@ -420,28 +486,40 @@ export function RetailOrdersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(180),
+      width: pixel(140),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="view"
             variant="secondary"
-            label="View"
+            label="View order"
             onClick={() => void handleOpenDetail(row.code)}
           />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Feedback"
-            isDisabled={row.status !== 'Connected'}
-            tooltip={
-              row.status !== 'Connected'
-                ? 'Feedback can only be recorded after the order is Connected.'
-                : undefined
-            }
-            onClick={() => openFeedbackDialog(row)}
-          />
+          {row.status === 'Pending' && !row.upfrontPaid && (
+            <ActionIconButton
+              action="pay"
+              variant="primary"
+              label="Collect Upfront Payment"
+              onClick={() => void openUpfrontDialog(row.code)}
+            />
+          )}
+          {(row.hasSurveyReport || row.hasInstallationReport) && (
+            <ActionIconButton
+              action="reports"
+              variant="secondary"
+              label="View & Print Reports"
+              onClick={() => setReportCode(row.code)}
+            />
+          )}
+          {row.status === 'Connected' && (
+            <ActionIconButton
+              action="feedback"
+              variant="primary"
+              label="Record Feedback"
+              onClick={() => openFeedbackDialog(row)}
+            />
+          )}
         </HStack>
       ),
     },
@@ -693,6 +771,99 @@ export function RetailOrdersSection({
           }
         />
       </Dialog>
+
+      {/* Upfront Payment Collection Dialog */}
+      <Dialog
+        isOpen={upfrontTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !upfrontBusy) setUpfrontTarget(null);
+        }}
+        purpose="form"
+        width={500}
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title={upfrontTarget ? `Collect Upfront Payment · ${upfrontTarget.code}` : 'Collect Upfront Payment'}
+              subtitle="Collect Security Deposit + Plan Rental + 12.24% Service Tax to unlock Technical site survey."
+              onOpenChange={(open) => {
+                if (!open && !upfrontBusy) setUpfrontTarget(null);
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              {upfrontTarget && (
+                <VStack gap={3}>
+                  <ApiErrorBanner
+                    title="Payment failed"
+                    error={upfrontError}
+                    onDismiss={() => setUpfrontError(null)}
+                  />
+                  <MetadataList columns={2}>
+                    <MetadataListItem label="Customer">{upfrontTarget.customerName}</MetadataListItem>
+                    <MetadataListItem label="Plan">{upfrontTarget.planName} × {upfrontTarget.connectionCount}</MetadataListItem>
+                    <MetadataListItem label="Security Deposit">{formatUsd(upfrontTarget.upfrontDepositAmount)}</MetadataListItem>
+                    <MetadataListItem label="Plan Rental">{formatUsd(upfrontTarget.upfrontRentalAmount)}</MetadataListItem>
+                    <MetadataListItem label="Service Tax (12.24%)">{formatUsd(upfrontTarget.upfrontTaxAmount)}</MetadataListItem>
+                    <MetadataListItem label="Total Upfront Due">
+                      <Text weight="semibold">{formatUsd(upfrontTarget.upfrontTotalAmount)}</Text>
+                    </MetadataListItem>
+                  </MetadataList>
+                  <FormLayout>
+                    <Selector
+                      label="Payment Method"
+                      value={upfrontMethod}
+                      onChange={setUpfrontMethod}
+                      options={[
+                        { value: 'Cash', label: 'Cash' },
+                        { value: 'BankTransfer', label: 'Bank Transfer' },
+                        { value: 'Cheque', label: 'Cheque' },
+                        { value: 'Card', label: 'Card' },
+                      ]}
+                    />
+                    <TextInput
+                      label="Receipt Reference"
+                      value={upfrontReference}
+                      onChange={setUpfrontReference}
+                    />
+                    <TextInput
+                      label="Note (optional)"
+                      value={upfrontNote}
+                      onChange={setUpfrontNote}
+                      placeholder="Retail outlet payment remarks..."
+                    />
+                  </FormLayout>
+                </VStack>
+              )}
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="secondary"
+                  label="Cancel"
+                  isDisabled={upfrontBusy}
+                  onClick={() => setUpfrontTarget(null)}
+                />
+                <Button
+                  variant="primary"
+                  label="Confirm Upfront Payment"
+                  isLoading={upfrontBusy}
+                  onClick={() => void handleConfirmUpfront()}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
+
+      <WorkflowReportsDialog
+        orderCode={reportCode}
+        isOpen={reportCode !== null}
+        onClose={() => setReportCode(null)}
+      />
     </Card>
   );
 }

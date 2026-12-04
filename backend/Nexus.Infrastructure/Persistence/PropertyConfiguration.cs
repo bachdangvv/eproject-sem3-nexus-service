@@ -112,6 +112,36 @@ public abstract partial class NexusDb
         {
             entity.Ignore(order => order.Code);
             entity.Property(order => order.Status).IsConcurrencyToken();
+            entity.Property(order => order.UpfrontPaymentMethod).HasMaxLength(30);
+            entity.Property(order => order.UpfrontPaymentReference).HasMaxLength(100);
+            entity.Property(order => order.SurchargePaymentMethod).HasMaxLength(30);
+            entity.Property(order => order.SurchargePaymentReference).HasMaxLength(100);
+        });
+
+        model.Entity<OrderSurvey>(entity =>
+        {
+            entity.Property(s => s.ReportCode).HasMaxLength(40);
+            entity.Property(s => s.CableDistanceTier).HasMaxLength(30);
+            entity.Property(s => s.EvidenceImagePath).HasMaxLength(500);
+            entity.Property(s => s.EvidenceFileName).HasMaxLength(255);
+            entity.Property(s => s.EvidenceContentType).HasMaxLength(120);
+            entity.Property(s => s.SurveyNotes).HasMaxLength(1000);
+            entity.Property(s => s.ReviewStatus).HasMaxLength(20);
+            entity.Property(s => s.ReviewNotes).HasMaxLength(1000);
+            entity.Property(s => s.ConfirmedCableTier).HasMaxLength(30);
+            entity.Property(s => s.AllocatedSerialNumber).HasMaxLength(80);
+        });
+
+        model.Entity<OrderInstallation>(entity =>
+        {
+            entity.Property(i => i.ReportCode).HasMaxLength(40);
+            entity.Property(i => i.AllocatedSerialNumber).HasMaxLength(80);
+            entity.Property(i => i.SignalTestResult).HasMaxLength(300);
+            entity.Property(i => i.CustomerHandoverName).HasMaxLength(120);
+            entity.Property(i => i.InstallationNotes).HasMaxLength(1000);
+            entity.Property(i => i.EvidenceImagePath).HasMaxLength(500);
+            entity.Property(i => i.EvidenceFileName).HasMaxLength(255);
+            entity.Property(i => i.EvidenceContentType).HasMaxLength(120);
         });
 
         model.Entity<OrderEvent>().Property(entry => entry.Note).HasMaxLength(500);

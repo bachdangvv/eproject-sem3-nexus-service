@@ -24,6 +24,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, formatUsd, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -462,22 +463,22 @@ export function PurchasesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
           {row.status === 'Ordered' ? (
             <>
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="receive"
                 variant="primary"
-                label="Receive"
+                label="Receive purchase order"
                 onClick={() => setReceivingPo(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="cancel"
                 variant="ghost"
-                label="Cancel"
+                label="Cancel purchase order"
                 onClick={() => setCancellingPo(row)}
               />
             </>

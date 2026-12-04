@@ -16,6 +16,7 @@ import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, formatUsd, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -299,7 +300,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     {
       key: 'actions',
       header: 'Actions',
-      width: customer ? pixel(105) : pixel(200),
+      width: customer ? pixel(76) : pixel(104),
       align: 'end',
       renderCell: (row) => {
         const rowActions = getDepositActions(row, role);
@@ -307,20 +308,26 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
           a => a.value === 'Collection' || a.value === 'Refund' || a.value === 'Reconciliation',
         );
         return (
-          <HStack gap={2} hAlign="end" vAlign="center" wrap="nowrap">
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
             {primaryAct && (
-              <Button
-                size="sm"
+              <ActionIconButton
+                action={
+                  primaryAct.value === 'Collection'
+                    ? 'pay'
+                    : primaryAct.value === 'Refund'
+                      ? 'refund'
+                      : 'reconcile'
+                }
                 variant="primary"
-                label={primaryAct.value === 'Collection' ? 'Collect' : primaryAct.value === 'Refund' ? 'Refund' : 'Reconcile'}
+                label={primaryAct.value === 'Collection' ? 'Collect Deposit' : primaryAct.value === 'Refund' ? 'Refund Deposit' : 'Reconcile Deposit'}
                 isDisabled={busy}
                 onClick={() => openActionDialogForRecord(row, primaryAct.value)}
               />
             )}
-            <Button
-              size="sm"
+            <ActionIconButton
+              action="view"
               variant={selected === row.orderId ? 'secondary' : 'ghost'}
-              label={selected === row.orderId ? 'Viewing' : 'Details'}
+              label={selected === row.orderId ? 'Viewing Details' : 'View Details'}
               onClick={() => selectRecord(row.orderId)}
             />
           </HStack>

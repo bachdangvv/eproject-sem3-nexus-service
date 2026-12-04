@@ -28,6 +28,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -523,22 +524,22 @@ export function CustomerOrdersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(210),
+      width: pixel(104),
       align: 'end',
       renderCell: (o) => {
         const alreadySubmitted = Boolean(submittedFeedbackCodes[o.code]);
         return (
-          <HStack gap={2} hAlign="end" wrap="nowrap">
-            <Button
-              size="sm"
+          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+            <ActionIconButton
+              action="view"
               variant="secondary"
               label="View Details"
               onClick={() => void handleOpenDetail(o)}
             />
-            <Button
-              size="sm"
+            <ActionIconButton
+              action={alreadySubmitted ? 'rate' : 'feedback'}
               variant="ghost"
-              label={alreadySubmitted ? 'Rated' : 'Feedback'}
+              label={alreadySubmitted ? 'Rated' : 'Leave Feedback'}
               isDisabled={isSuspended || o.status !== 'Connected' || alreadySubmitted}
               onClick={() => {
                 setFeedbackDialogOrder(o);

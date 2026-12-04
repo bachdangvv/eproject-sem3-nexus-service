@@ -17,6 +17,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, formatUsd } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -108,10 +109,10 @@ export function PaymentHistory({ record, canReverse = false, onReverseSuccess }:
         </Text>
       )}
     </VStack> },
-    { key: 'actions', header: 'Actions', width: pixel(150), renderCell: p => <HStack gap={1.5} wrap="wrap">
-      <Button size="sm" variant="secondary" label="Receipt" onClick={() => setReceiptPayment(p)} />
+    { key: 'actions', header: 'Actions', width: pixel(104), align: 'end', renderCell: p => <HStack gap={1.5} hAlign="end" wrap="nowrap">
+      <ActionIconButton action="receipt" variant="secondary" label="View Receipt" onClick={() => setReceiptPayment(p)} />
       {canReverse && !p.isReversed && p.channel !== 'Advance' && p.channel !== 'LegacyBilling' && p.invoiceStatus !== 'RolledOver' && (
-        <Button size="sm" variant="secondary" label="Reverse" onClick={() => { setReversingPayment(p); setReversalReason(''); setReversalError(null); }} />
+        <ActionIconButton action="reverse" variant="destructive" label="Reverse Payment" onClick={() => { setReversingPayment(p); setReversalReason(''); setReversalError(null); }} />
       )}
     </HStack> },
   ];

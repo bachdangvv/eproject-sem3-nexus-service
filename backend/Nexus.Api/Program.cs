@@ -47,6 +47,7 @@ builder.Services.AddScoped<InventoryService>();
 builder.Services.AddScoped<CustomerPortalService>();
 builder.Services.AddScoped<DepositService>();
 builder.Services.AddScoped<AdvanceService>();
+builder.Services.AddScoped<InstallationWorkflowService>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
@@ -120,4 +121,5 @@ api.MapPublic();
 api.MapCustomer();
 api.MapDeposits();
 api.MapAdvances();
+api.MapWorkflow();
 app.Run();

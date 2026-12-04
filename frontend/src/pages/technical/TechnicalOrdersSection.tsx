@@ -16,6 +16,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
 import {
   ApiErrorBanner,
@@ -329,13 +330,13 @@ export function TechnicalOrdersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(100),
+      width: pixel(76),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="view"
           variant="secondary"
-          label="View"
+          label="View order details"
           onClick={() => void handleOpenDetail(row.code)}
         />
       ),

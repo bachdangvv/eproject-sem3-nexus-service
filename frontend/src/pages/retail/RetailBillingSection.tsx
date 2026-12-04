@@ -20,6 +20,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { Token } from '@astryxdesign/core/Token';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   BillingStatusPill,
@@ -328,14 +329,14 @@ export function RetailBillingSection({
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(180),
+      width: pixel(84),
       align: 'end',
       renderCell: (r: RetailBillingRow) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="pay"
             variant="secondary"
-            label="View & Collect"
+            label="View & Collect Payment"
             onClick={() => void handleOpenAccount(r)}
           />
         </HStack>

@@ -31,6 +31,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -595,28 +596,28 @@ export function CustomerQueriesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(220),
+      width: pixel(138),
       align: 'end',
       renderCell: (row) => (
         <HStack gap={1.5} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="view"
             variant="ghost"
-            label="View"
+            label="View inquiry"
             onClick={() => setDetailTarget(row)}
           />
           {row.status !== 'Closed' && (
             <>
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="answer"
                 variant="secondary"
-                label={row.status === 'Answered' ? 'Edit FAQ' : 'Answer'}
+                label={row.status === 'Answered' ? 'Edit FAQ Response' : 'Answer Inquiry'}
                 onClick={() => openAnswerDialog(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="approve"
                 variant="ghost"
-                label="Close"
+                label="Close inquiry"
                 onClick={() => setCloseTarget(row)}
               />
             </>

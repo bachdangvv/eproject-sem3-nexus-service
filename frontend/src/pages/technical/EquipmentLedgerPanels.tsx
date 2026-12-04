@@ -18,6 +18,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -321,14 +322,15 @@ export function EquipmentAssignmentsPanel({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(165),
+      width: pixel(104),
+      align: 'end',
       renderCell: (a) =>
         a.status === 'Assigned' ? (
-          <HStack gap={1.5}>
-            <Button
-              size="sm"
+          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+            <ActionIconButton
+              action="refund"
               variant="secondary"
-              label="Return"
+              label="Return Equipment"
               onClick={() => {
                 setReturningItem(a);
                 setReturnRestock(true);
@@ -336,10 +338,10 @@ export function EquipmentAssignmentsPanel({
                 setDialogError(null);
               }}
             />
-            <Button
-              size="sm"
+            <ActionIconButton
+              action="replace"
               variant="primary"
-              label="Replace"
+              label="Replace Equipment"
               onClick={() => {
                 setReplacingItem(a);
                 setNewProductId(String(a.productId));

@@ -6,10 +6,11 @@ public static class Roles
     public const string Admin = "Admin";
     public const string Retail = "Retail";
     public const string Technical = "Technical";
+    public const string TechLead = "TechLead";
     public const string Billing = "Billing";
     public const string Customer = "Customer";
-    public static readonly string[] Staff = [Admin, Retail, Technical, Billing];
-    public static readonly string[] All = [Admin, Retail, Technical, Billing, Customer];
+    public static readonly string[] Staff = [Admin, Retail, Technical, TechLead, Billing];
+    public static readonly string[] All = [Admin, Retail, Technical, TechLead, Billing, Customer];
 }
 
 /// <summary>User account with role assignment and optional retail shop or customer affiliation.</summary>
@@ -109,10 +110,21 @@ public sealed class ServiceRequest
     public ServiceOrder Confirm(int actorId)
     {
         Confirmed = true;
+        var deposit = SecurityDeposit.Create(Type, ConnectionCount);
+        var count = Math.Max(1, ConnectionCount);
+        var basePrice = SnapshotPrice > 0 ? SnapshotPrice : (Plan?.Price ?? 0m);
+        var rental = Math.Round(basePrice * count, 2);
+        var tax = Math.Round(rental * FinancialConstants.ServiceTaxRate, 2);
         var order = new ServiceOrder
         {
-            Request = this, Deposit = SecurityDeposit.Create(Type, ConnectionCount),
-            Advance = AdvanceAccount.Create(Plan?.AdvancePerConnection, ConnectionCount)
+            Request = this,
+            Deposit = deposit,
+            Advance = AdvanceAccount.Create(Plan?.AdvancePerConnection, ConnectionCount),
+            UpfrontRentalAmount = rental,
+            UpfrontTaxAmount = tax,
+            UpfrontDepositAmount = deposit.RequiredAmount,
+            UpfrontTotalAmount = rental + tax + deposit.RequiredAmount,
+            SurchargePaid = true
         };
         order.History.Add(new OrderEvent
         {
@@ -122,7 +134,34 @@ public sealed class ServiceRequest
     }
 }
 
-public enum OrderStatus { Pending, Feasible, NotFeasible, Connected, Cancelled }
+public enum OrderStatus { Pending, Feasible, NotFeasible, Connected, Cancelled, SurveySubmitted, ApprovedForInstall, Installed }
+
+public static class CableDistanceTiers
+{
+    public const string None = "NONE";
+    public const string UpTo50m = "UP_TO_50M";
+    public const string From51To100m = "51_TO_100M";
+    public const string From101To200m = "101_TO_200M";
+    public const string Over200m = "OVER_200M";
+
+    private static readonly Dictionary<string, decimal> Fees = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [None] = 0m,
+        [UpTo50m] = 25m,
+        [From51To100m] = 50m,
+        [From101To200m] = 95m,
+        [Over200m] = 150m
+    };
+
+    public static string Normalize(string? tier) =>
+        string.IsNullOrWhiteSpace(tier) ? None : tier.Trim().ToUpperInvariant();
+
+    public static bool TryGetFee(string? tier, out decimal fee)
+    {
+        var normalized = Normalize(tier);
+        return Fees.TryGetValue(normalized, out fee);
+    }
+}
 
 public sealed class ServiceOrder
 {
@@ -132,11 +171,67 @@ public sealed class ServiceOrder
     public string Code => new OrderNumber(Request.Type, Id).ToString();
     public OrderStatus Status { get; private set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    // Upfront payment (Deposit + Plan Rental + 12.24% Tax) collected by Retail before survey.
+    public decimal UpfrontRentalAmount { get; set; }
+    public decimal UpfrontTaxAmount { get; set; }
+    public decimal UpfrontDepositAmount { get; set; }
+    public decimal UpfrontTotalAmount { get; set; }
+    public bool UpfrontPaid { get; set; }
+    public DateTime? UpfrontPaidAt { get; set; }
+    public int? UpfrontPaidById { get; set; }
+    public string? UpfrontPaymentMethod { get; set; }
+    public string? UpfrontPaymentReference { get; set; }
+
+    // Post-survey surcharge confirmed by Tech-Lead and collected by Billing before activation.
+    public decimal SurchargeSubtotal { get; set; }
+    public decimal SurchargeTaxAmount { get; set; }
+    public decimal SurchargeTotalAmount { get; set; }
+    public bool SurchargePaid { get; set; } = true;
+    public DateTime? SurchargePaidAt { get; set; }
+    public int? SurchargePaidById { get; set; }
+    public string? SurchargePaymentMethod { get; set; }
+    public string? SurchargePaymentReference { get; set; }
+
     public Connection? Connection { get; set; }
     public SecurityDeposit? Deposit { get; set; }
     public AdvanceAccount? Advance { get; set; }
+    public OrderSurvey? Survey { get; set; }
+    public OrderInstallation? Installation { get; set; }
     public List<OrderEvent> History { get; set; } = [];
     public List<ServiceFeedback> Feedback { get; set; } = [];
+
+    public void SetStatusFromWorkflow(OrderStatus next) => Status = next;
+
+    public void ActivateFromInstallation(int actorId, int? productId = null)
+    {
+        if (Status != OrderStatus.Installed)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only installed orders can be activated.");
+        if (!UpfrontPaid)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Upfront order payment must be collected before activation.");
+        if (SurchargeTotalAmount > 0m && !SurchargePaid)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Post-survey surcharge must be paid at Billing before activation.");
+        if (Deposit is null || Deposit.NeedsReconciliation || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Collect the full security deposit or reconcile legacy evidence before activation.");
+        Deposit.Version++;
+        if (Advance is not null) Advance.Version++;
+
+        Connection = new Connection
+        {
+            Type = Request.Type,
+            CityCode = Request.CityCode,
+            AssignedProductId = productId
+        };
+        Status = OrderStatus.Connected;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = productId.HasValue
+                ? $"Tech-Lead activated the network connection with allocated equipment #{productId.Value}."
+                : "Tech-Lead activated the network connection."
+        });
+    }
 
     /// <summary>Evaluates technical feasibility (including landline availability for Dial-Up) and logs audit history.</summary>
     public void Assess(bool? distanceOk, bool? serverAvailable, bool? landlineFeasible, string? note, int actorId)
@@ -533,4 +628,66 @@ public sealed class CustomerQuery
     public int? ClosedById { get; set; }
     public Employee? ClosedBy { get; set; }
     public bool IsFaq { get; set; } = false;
+}
+
+public sealed class OrderSurvey
+{
+    public long Id { get; set; }
+    public long OrderId { get; set; }
+    public ServiceOrder Order { get; set; } = null!;
+    public required string ReportCode { get; set; }
+    public int SurveyedById { get; set; }
+    public Employee SurveyedBy { get; set; } = null!;
+    public DateTime SurveyedAt { get; set; } = DateTime.UtcNow;
+
+    public bool DistanceOk { get; set; }
+    public bool ServerAvailable { get; set; }
+    public bool? LandlineFeasible { get; set; }
+    public bool IsSiteSuitable { get; set; }
+    public bool NeedsExtraCable { get; set; }
+    public string CableDistanceTier { get; set; } = CableDistanceTiers.None;
+    public int EstimatedCableMeters { get; set; }
+    public decimal ProposedCableFee { get; set; }
+    public string? EvidenceImagePath { get; set; }
+    public string? EvidenceFileName { get; set; }
+    public string? EvidenceContentType { get; set; }
+    public string SurveyNotes { get; set; } = "";
+
+    public string ReviewStatus { get; set; } = "PendingReview"; // PendingReview | Approved | Rejected
+    public int? ReviewedById { get; set; }
+    public Employee? ReviewedBy { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string? ReviewNotes { get; set; }
+    public string? ConfirmedCableTier { get; set; }
+    public decimal ConfirmedCableFee { get; set; }
+    public decimal AdditionalMaterialFee { get; set; }
+    public decimal SurchargeTaxAmount { get; set; }
+    public decimal SurchargeTotalAmount { get; set; }
+
+    public int? AllocatedProductId { get; set; }
+    public Product? AllocatedProduct { get; set; }
+    public string? AllocatedSerialNumber { get; set; }
+    public DateTime? EquipmentIssuedAt { get; set; }
+}
+
+public sealed class OrderInstallation
+{
+    public long Id { get; set; }
+    public long OrderId { get; set; }
+    public ServiceOrder Order { get; set; } = null!;
+    public required string ReportCode { get; set; }
+    public int InstalledById { get; set; }
+    public Employee InstalledBy { get; set; } = null!;
+    public DateTime InstalledAt { get; set; } = DateTime.UtcNow;
+
+    public int ActualCableMeters { get; set; }
+    public int? AllocatedProductId { get; set; }
+    public Product? AllocatedProduct { get; set; }
+    public string? AllocatedSerialNumber { get; set; }
+    public string SignalTestResult { get; set; } = "";
+    public string CustomerHandoverName { get; set; } = "";
+    public string InstallationNotes { get; set; } = "";
+    public string? EvidenceImagePath { get; set; }
+    public string? EvidenceFileName { get; set; }
+    public string? EvidenceContentType { get; set; }
 }

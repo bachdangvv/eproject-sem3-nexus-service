@@ -24,6 +24,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, formatUsd, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -469,20 +470,20 @@ export function ProductsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="edit"
             variant="secondary"
-            label="Edit"
+            label="Edit product"
             onClick={() => openEditDialog(row)}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="archive"
             variant="ghost"
-            label="Archive"
+            label="Archive product"
             isDisabled={!row.active || togglingId === row.id}
             onClick={() => setArchivingProduct(row)}
           />

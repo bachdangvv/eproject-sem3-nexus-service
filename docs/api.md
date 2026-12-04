@@ -288,3 +288,22 @@ Public tracking chỉ trả trạng thái, loại dịch vụ, mã thành phố 
 
 - **Phân trang phía server:** Các endpoint `GET /customers`, `GET /orders`, `GET /orders/search`, `GET /billing/accounts`, `GET /retail/billing/accounts`, `GET /technical/stock-movements` hỗ trợ `?page=1&pageSize=25` (tối đa 500) và trả kèm HTTP headers `X-Total-Count`, `X-Page`, `X-Page-Size`.
 - **Plan Snapshot & DueDate:** `ServiceRequest` lưu cố định `SnapshotValidityMonths`, `SnapshotLocalCallRate`, `SnapshotStdCallRate`, `SnapshotMobileMsgRate` lúc tạo yêu cầu; `Invoice` bổ sung `DueDate` (mặc định `BillingPeriodEnd + 15 ngày`, hỗ trợ ghi đè tùy chọn qua `CreateInvoiceInput.dueDate`); `PaymentTransaction` bổ sung `Method` (`Cash|BankTransfer|Cheque|Card|Online|Advance|Legacy`) và `Reference`.
+
+## Quy trình Khảo sát có Ảnh chứng từ, Tech-Lead, Phụ phí Kéo dây & Lắp đặt
+
+| Method và đường dẫn | Quyền | Request và response |
+| --- | --- | --- |
+| `GET /workflow/orders` | Staff | `?status=&q=` → `200 OrderWorkflowView[]` gồm Upfront (Cọc + Cước + 12.24% thuế), `survey`, `surcharge`, `installation`. |
+| `GET /workflow/orders/{code}` | Staff | `200 OrderWorkflowView`. |
+| `POST /orders/{code}/upfront-payment` | Retail, Billing | `{ method, reference?, note? }` → `200 OrderWorkflowView`. Thu trọn Cọc + Cước gói + Thuế 12.24%, mở khóa bước khảo sát. |
+| `POST /technical/orders/{code}/survey` | Technical | `multipart/form-data` (`evidence` ảnh `.png/.jpg/.jpeg/.webp`, `distanceOk`, `serverAvailable`, `landlineFeasible?`, `isSiteSuitable`, `needsExtraCable`, `cableDistanceTier`, `estimatedCableMeters`, `surveyNotes`) → `200 OrderWorkflowView` (`SurveySubmitted`, mã `SRV-{code}`). Từ chối `409` nếu chưa thanh toán Upfront. |
+| `GET /orders/{code}/survey/evidence` | Staff | Trả ảnh bằng chứng khảo sát (`inline`). |
+| `POST /techlead/orders/{code}/review-survey` | TechLead | `{ approved, confirmedCableTier?, additionalMaterialFee, productId?, serialNumber?, reviewNotes? }` → `200 OrderWorkflowView` (`ApprovedForInstall` hoặc `NotFeasible`). Tính phụ phí + 12.24% thuế cho Billing và xuất kho thiết bị (`StockMovement`). |
+| `GET /billing/surcharges` | Billing, Retail, TechLead, Admin | `?paid=` → `200 OrderWorkflowView[]` các đơn có phụ phí sau khảo sát. |
+| `POST /billing/orders/{code}/surcharge-payment` | Billing, Retail | `{ method, reference?, note? }` → `200 OrderWorkflowView`. |
+| `POST /technical/orders/{code}/installation` | Technical | `multipart/form-data` (`actualCableMeters`, `signalTestResult`, `customerHandoverName`, `installationNotes`, `evidence?`) → `200 OrderWorkflowView` (`Installed`, mã `INS-{code}`). |
+| `GET /orders/{code}/installation/evidence` | Staff | Trả ảnh bàn giao lắp đặt (`inline`). |
+| `POST /techlead/orders/{code}/activate` | TechLead | `200 OrderWorkflowView` (`Connected`, cấp `AccountId` 16 ký tự và tạo `EquipmentAssignment`). Chặn `409` nếu chưa thanh toán phụ phí tại Billing. |
+
+- **Bảng giá cố định kéo dây thêm (`CableDistanceTiers`):** `NONE` (`$0`), `UP_TO_50M` (`$25`), `51_TO_100M` (`$50`), `101_TO_200M` (`$95`), `OVER_200M` (`$150`) — áp dụng thêm `12.24%` thuế dịch vụ khi Tech-Lead chốt phụ phí cho Billing.
+- **Tài khoản Tech-Lead demo:** `techlead.demo` / `Nexus-Demo-2026!` (`Role = "TechLead"`).

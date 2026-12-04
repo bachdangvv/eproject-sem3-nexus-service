@@ -23,6 +23,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -285,11 +286,11 @@ export function RetailLifecycleSection({
     {
       key: 'timelineAction',
       header: 'Overview',
-      width: pixel(140),
+      width: pixel(84),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="timeline"
           variant="secondary"
           label="View Timeline"
           onClick={() => setTimelineTarget(row)}

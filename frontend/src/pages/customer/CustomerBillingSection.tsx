@@ -29,6 +29,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   BillingStatusPill,
@@ -349,21 +350,21 @@ export function CustomerBillingSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(200),
+      width: pixel(104),
       align: 'end',
       renderCell: (b) => {
         const canPay = b.status === 'Unpaid' || b.status === 'PartiallyPaid';
         return (
-          <HStack gap={2} hAlign="end" wrap="nowrap">
-            <Button
-              size="sm"
+          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+            <ActionIconButton
+              action="view"
               variant="secondary"
-              label="View"
+              label="View billing details"
               onClick={() => setDrawerRecord(b)}
             />
             {canPay && (
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="pay"
                 variant="primary"
                 label="Pay Online"
                 isDisabled={isSuspended}

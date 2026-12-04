@@ -25,6 +25,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -385,22 +386,22 @@ export function TechnicalLifecycleSection({
     {
       key: 'actions',
       header: 'Staff Actions',
-      width: pixel(200),
+      width: pixel(108),
       align: 'end',
       renderCell: (row) => {
         if (row.status === 'Active') {
           return (
-            <HStack gap={2} hAlign="end" wrap="nowrap">
-              <Button
-                size="sm"
+            <HStack gap={1.5} hAlign="end" wrap="nowrap">
+              <ActionIconButton
+                action="suspend"
                 variant="secondary"
-                label="Suspend"
+                label="Suspend connection"
                 onClick={() => handleOpenSuspend(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="terminate"
                 variant="destructive"
-                label="Terminate"
+                label="Terminate connection"
                 onClick={() => handleOpenTerminate(row)}
               />
             </HStack>
@@ -408,17 +409,17 @@ export function TechnicalLifecycleSection({
         }
         if (row.status === 'TemporarilyInactive') {
           return (
-            <HStack gap={2} hAlign="end" wrap="nowrap">
-              <Button
-                size="sm"
+            <HStack gap={1.5} hAlign="end" wrap="nowrap">
+              <ActionIconButton
+                action="powerOn"
                 variant="primary"
-                label="Reactivate"
+                label="Reactivate connection"
                 onClick={() => handleOpenReactivate(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="terminate"
                 variant="destructive"
-                label="Terminate"
+                label="Terminate connection"
                 onClick={() => handleOpenTerminate(row)}
               />
             </HStack>

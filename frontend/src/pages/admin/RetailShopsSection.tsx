@@ -24,6 +24,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -453,20 +454,20 @@ export function RetailShopsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(160),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="edit"
             variant="secondary"
-            label="Edit"
+            label="Edit retail outlet"
             onClick={() => openEditDialog(row)}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="delete"
             variant="ghost"
-            label="Delete"
+            label="Delete retail outlet"
             isDisabled={togglingId === row.id}
             onClick={() => setDeletingShop(row)}
           />

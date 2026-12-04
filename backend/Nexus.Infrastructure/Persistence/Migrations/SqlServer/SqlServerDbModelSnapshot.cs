@@ -838,6 +838,208 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.ToTable("OrderEvents");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderInstallation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActualCableMeters")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("AllocatedProductId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AllocatedSerialNumber")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("CustomerHandoverName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("EvidenceContentType")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("EvidenceFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("EvidenceImagePath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("InstallationNotes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("InstalledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("InstalledById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ReportCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("SignalTestResult")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AllocatedProductId");
+
+                    b.HasIndex("InstalledById");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique();
+
+                    b.HasIndex("ReportCode")
+                        .IsUnique();
+
+                    b.ToTable("OrderInstallations");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderSurvey", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AdditionalMaterialFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<int?>("AllocatedProductId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AllocatedSerialNumber")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("CableDistanceTier")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<decimal>("ConfirmedCableFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("ConfirmedCableTier")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("DistanceOk")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("EquipmentIssuedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("EstimatedCableMeters")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EvidenceContentType")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("EvidenceFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("EvidenceImagePath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsSiteSuitable")
+                        .HasColumnType("bit");
+
+                    b.Property<bool?>("LandlineFeasible")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NeedsExtraCable")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("ProposedCableFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("ReportCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ReviewStatus")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReviewedById")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("ServerAvailable")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("SurchargeTaxAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("SurchargeTotalAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("SurveyNotes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("SurveyedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SurveyedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AllocatedProductId");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique();
+
+                    b.HasIndex("ReportCode")
+                        .IsUnique();
+
+                    b.HasIndex("ReviewedById");
+
+                    b.HasIndex("SurveyedById");
+
+                    b.ToTable("OrderSurveys");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
                 {
                     b.Property<long>("Id")
@@ -1199,6 +1401,70 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Property<int>("Status")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
+
+                    b.Property<bool>("SurchargePaid")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime?>("SurchargePaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SurchargePaidById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SurchargePaymentMethod")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("SurchargePaymentReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("SurchargeSubtotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("SurchargeTaxAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("SurchargeTotalAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("UpfrontDepositAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<bool>("UpfrontPaid")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("UpfrontPaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpfrontPaidById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UpfrontPaymentMethod")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("UpfrontPaymentReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("UpfrontRentalAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("UpfrontTaxAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("UpfrontTotalAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
 
                     b.HasKey("Id");
 
@@ -1811,6 +2077,65 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("Actor");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderInstallation", b =>
+                {
+                    b.HasOne("Nexus.Domain.Product", "AllocatedProduct")
+                        .WithMany()
+                        .HasForeignKey("AllocatedProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "InstalledBy")
+                        .WithMany()
+                        .HasForeignKey("InstalledById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithOne("Installation")
+                        .HasForeignKey("Nexus.Domain.OrderInstallation", "OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AllocatedProduct");
+
+                    b.Navigation("InstalledBy");
+
+                    b.Navigation("Order");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderSurvey", b =>
+                {
+                    b.HasOne("Nexus.Domain.Product", "AllocatedProduct")
+                        .WithMany()
+                        .HasForeignKey("AllocatedProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithOne("Survey")
+                        .HasForeignKey("Nexus.Domain.OrderSurvey", "OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "ReviewedBy")
+                        .WithMany()
+                        .HasForeignKey("ReviewedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "SurveyedBy")
+                        .WithMany()
+                        .HasForeignKey("SurveyedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AllocatedProduct");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("ReviewedBy");
+
+                    b.Navigation("SurveyedBy");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
                 {
                     b.HasOne("Nexus.Domain.Invoice", "Invoice")
@@ -2053,6 +2378,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("Feedback");
 
                     b.Navigation("History");
+
+                    b.Navigation("Installation");
+
+                    b.Navigation("Survey");
                 });
 
             modelBuilder.Entity("Nexus.Domain.ServiceRequest", b =>

@@ -30,6 +30,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -621,19 +622,27 @@ export function DocumentsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(210),
+      width: pixel(138),
       align: 'end',
       renderCell: (row) => (
         <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
           {row.hasStoredFile && (
             <>
-              <Link href={getDocumentDownloadUrl(row.id)} download isStandalone>
-                Download
-              </Link>
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="download"
+                variant="ghost"
+                label="Download document"
+                onClick={() => {
+                  const link = document.createElement('a');
+                  link.href = getDocumentDownloadUrl(row.id);
+                  link.download = row.originalFileName || `document-${row.id}`;
+                  link.click();
+                }}
+              />
+              <ActionIconButton
+                action="reports"
                 variant="secondary"
-                label="Preview"
+                label="Preview document"
                 onClick={() =>
                   window.open(
                     getDocumentDownloadUrl(row.id, true),
@@ -644,10 +653,10 @@ export function DocumentsSection({
               />
             </>
           )}
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="view"
             variant={row.hasStoredFile ? 'ghost' : 'secondary'}
-            label="Inspect"
+            label="Inspect document metadata"
             onClick={() => setDetailTarget(row)}
           />
         </HStack>

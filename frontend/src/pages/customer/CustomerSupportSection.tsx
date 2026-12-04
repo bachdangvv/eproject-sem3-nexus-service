@@ -26,6 +26,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -585,11 +586,11 @@ export function CustomerSupportSection({
     {
       key: 'action',
       header: 'Action',
-      width: pixel(140),
+      width: pixel(80),
       align: 'end',
       renderCell: (o) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="rate"
           variant="secondary"
           label={submittedCodes[o.code] ? 'Rated' : 'Rate Order'}
           isDisabled={isSuspended || Boolean(submittedCodes[o.code])}

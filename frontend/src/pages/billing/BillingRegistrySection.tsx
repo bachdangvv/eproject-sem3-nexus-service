@@ -25,6 +25,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   BillingStatusPill,
@@ -418,19 +419,19 @@ export function BillingRegistrySection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(235),
+      width: pixel(110),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="view"
             variant="secondary"
-            label="View"
+            label="View account details"
             onClick={() => handleOpenDrawer(row)}
           />
           {row.status === 'NotBilled' ? (
-            <Button
-              size="sm"
+            <ActionIconButton
+              action="createBill"
               variant="primary"
               label="Create Bill"
               isLoading={busyAccountId === row.accountId}
@@ -438,8 +439,8 @@ export function BillingRegistrySection({
               onClick={() => void handleCreateBill(row.accountId)}
             />
           ) : row.status === 'Unpaid' || row.status === 'PartiallyPaid' ? (
-            <Button
-              size="sm"
+            <ActionIconButton
+              action="pay"
               variant="primary"
               label="Record Payment"
               isLoading={busyAccountId === row.accountId}

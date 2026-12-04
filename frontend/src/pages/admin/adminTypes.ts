@@ -150,6 +150,7 @@ export const STAFF_ROLE_OPTIONS: Array<{ value: StaffRole; label: string }> = [
   { value: 'Admin', label: 'Admin' },
   { value: 'Retail', label: 'Retail' },
   { value: 'Technical', label: 'Technical' },
+  { value: 'TechLead', label: 'Tech-Lead' },
   { value: 'Billing', label: 'Billing' },
 ];
 

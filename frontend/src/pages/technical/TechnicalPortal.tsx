@@ -19,12 +19,15 @@ import { TechnicalConnectionsSection } from './TechnicalConnectionsSection';
 import { TechnicalEquipmentSection } from './TechnicalEquipmentSection';
 import { TechnicalLifecycleSection } from './TechnicalLifecycleSection';
 import { TechnicalOrdersSection } from './TechnicalOrdersSection';
+import { TechnicalWorkflowSection } from './TechnicalWorkflowSection';
 import { TECHNICAL_SECTION_META, type TechnicalSection } from './technicalTypes';
 
 export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX.Element {
   const { navigate } = useRouter();
 
   const [prevSection, setPrevSection] = useState<TechnicalSection>(section);
+  const [surveyMode, setSurveyMode] = useState<'workflow' | 'legacy'>('workflow');
+  const [installMode, setInstallMode] = useState<'workflow' | 'legacy'>('workflow');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [itemCount, setItemCount] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -80,9 +83,17 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
 
     switch (section) {
       case 'assessments':
-        return <TechnicalAssessmentsSection key="assessments" {...sharedProps} />;
+        return surveyMode === 'workflow' ? (
+          <TechnicalWorkflowSection key="workflow-surveys" mode="surveys" {...sharedProps} />
+        ) : (
+          <TechnicalAssessmentsSection key="assessments" {...sharedProps} />
+        );
       case 'connections':
-        return <TechnicalConnectionsSection key="connections" {...sharedProps} />;
+        return installMode === 'workflow' ? (
+          <TechnicalWorkflowSection key="workflow-installations" mode="installations" {...sharedProps} />
+        ) : (
+          <TechnicalConnectionsSection key="connections" {...sharedProps} />
+        );
       case 'equipment':
         return <TechnicalEquipmentSection key="equipment" {...sharedProps} />;
       case 'lifecycle':
@@ -91,6 +102,8 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
         return <PlanChangesSection key="plan-changes" roleMode="technical" {...sharedProps} />;
       case 'orders':
         return <TechnicalOrdersSection key="orders" {...sharedProps} />;
+      case 'reports':
+        return <TechnicalWorkflowSection key="workflow-reports" mode="reports" {...sharedProps} />;
     }
   };
 
@@ -133,9 +146,19 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
               navigate(val === 'orders' ? RoutePath.TECHNICAL_ORDERS : RoutePath.TECHNICAL_ASSESSMENTS)
             }
           >
-            <SegmentedControlItem value="assessments" label="Pending Assessments" />
+            <SegmentedControlItem value="assessments" label="Site Surveys" />
             <SegmentedControlItem value="orders" label="All Orders & Search" />
           </SegmentedControl>
+          {section === 'assessments' && (
+            <SegmentedControl
+              label="Survey mode"
+              value={surveyMode}
+              onChange={(val) => setSurveyMode(val as 'workflow' | 'legacy')}
+            >
+              <SegmentedControlItem value="workflow" label="Photo Evidence + Cable Survey" />
+              <SegmentedControlItem value="legacy" label="Quick Legacy Assess" />
+            </SegmentedControl>
+          )}
         </HStack>
       )}
 
@@ -150,10 +173,20 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
               else navigate(RoutePath.TECHNICAL_CONNECTIONS);
             }}
           >
-            <SegmentedControlItem value="connections" label="Activation Queue" />
+            <SegmentedControlItem value="connections" label="Installations & Activation" />
             <SegmentedControlItem value="lifecycle" label="Active Lifecycle" />
             <SegmentedControlItem value="plan-changes" label="Plan Change Reviews" />
           </SegmentedControl>
+          {section === 'connections' && (
+            <SegmentedControl
+              label="Installation mode"
+              value={installMode}
+              onChange={(val) => setInstallMode(val as 'workflow' | 'legacy')}
+            >
+              <SegmentedControlItem value="workflow" label="Physical Install & Handover" />
+              <SegmentedControlItem value="legacy" label="Direct Legacy Activate" />
+            </SegmentedControl>
+          )}
         </HStack>
       )}
 

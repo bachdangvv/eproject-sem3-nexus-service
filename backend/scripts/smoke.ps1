@@ -130,7 +130,7 @@ try {
     $technical = SignIn 'Technical'
     $billing = SignIn 'Billing'
     $employees = @(Call $admin '/employees')
-    Check ($employees.Count -eq 5 -and (@($employees | Where-Object { $_.username -eq 'customer.demo' -and $_.role -eq 'Customer' -and $_.customerId -eq 1 }).Count -eq 1)) 'admin employee list includes seeded customer.demo'
+    Check ($employees.Count -eq 6 -and (@($employees | Where-Object { $_.username -eq 'customer.demo' -and $_.role -eq 'Customer' -and $_.customerId -eq 1 }).Count -eq 1) -and (@($employees | Where-Object { $_.username -eq 'techlead.demo' -and $_.role -eq 'TechLead' }).Count -eq 1)) 'admin employee list includes seeded customer.demo and techlead.demo'
     $adminRecord = @($employees | Where-Object username -eq 'admin.demo')[0]
     $createdEmployee = Call $admin '/employees' 'POST' @{username='retail.extra';displayName='Retail Extra';role='Retail';password='Nexus-New-2026!'} 201
     Check ($createdEmployee.role -eq 'Retail' -and $createdEmployee.active -eq $true -and !$createdEmployee.passwordHash) 'admin employee creation'
@@ -626,7 +626,8 @@ try {
                 $firstBulkBill.taxAmount -eq [Math]::Round($expectedRental * [decimal]0.1224, 2)) "bulk $($bulkPlan.type) $count lines: deposit-only discount and full rental tax base"
 
             $null = Call $billing "$bulkRoute/payment" 'POST'
-            $nextBulkBill = Call $billing $bulkRoute 'POST' @{periodStart='2027-01-01T00:00:00Z';periodEnd='2027-02-01T00:00:00Z'}
+            $bulkNextStart = [DateTime]::Parse($firstBulkBill.billingPeriodEnd).ToUniversalTime()
+            $nextBulkBill = Call $billing $bulkRoute 'POST' @{periodStart=$bulkNextStart.ToString('o');periodEnd=$bulkNextStart.AddMonths(1).ToString('o')}
             $storedFirst = @($nextBulkBill.invoices | Where-Object id -eq $firstBulkBill.invoiceId)[0]
             Check ($nextBulkBill.rentalAmount -eq $expectedRental -and $nextBulkBill.subtotal -eq $expectedRental -and
                 $nextBulkBill.depositAmount -eq 0 -and $nextBulkBill.discountAmount -eq 0 -and $nextBulkBill.discountPercent -eq 0 -and
@@ -642,7 +643,8 @@ try {
 
     # The last matrix account is Landline with 51 lines and an unpaid recurring bill of $7,155.30.
     # Usage/equipment are charged in full, and carried debt is not discounted or taxed again.
-    $usageBulkBill = Call $billing $bulkRoute 'POST' @{localMinutes=10;stdMinutes=2;mobileMinutes=3;equipmentFee=10.25;periodStart='2027-02-01T00:00:00Z';periodEnd='2027-03-01T00:00:00Z'}
+    $usageBulkStart = [DateTime]::Parse($nextBulkBill.billingPeriodEnd).ToUniversalTime()
+    $usageBulkBill = Call $billing $bulkRoute 'POST' @{localMinutes=10;stdMinutes=2;mobileMinutes=3;equipmentFee=10.25;periodStart=$usageBulkStart.ToString('o');periodEnd=$usageBulkStart.AddMonths(1).ToString('o')}
     Check ($usageBulkBill.callUsageAmount -eq 14.50 -and $usageBulkBill.equipmentFee -eq 10.25 -and
         $usageBulkBill.subtotal -eq 6399.75 -and $usageBulkBill.taxAmount -eq 783.33 -and
         $usageBulkBill.previousDueBalance -eq 7155.30 -and $usageBulkBill.totalAmount -eq 14338.38 -and
@@ -718,10 +720,127 @@ try {
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Employee Restored';category='General';question='Login active again'} 201
     Check $true 'reactivated customer employee login and self-service restored'
 
+    # 17. Isolated server3 ($Port + 2): Full Tech-Lead Survey, Photo Evidence, Cable Surcharge & Installation Handover Workflow
+    $data3 = Join-Path $project ('data/smoke-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -Path $data3 -ItemType Directory | Out-Null
+    $origin3 = "http://127.0.0.1:$($Port + 2)"
+    $env:ConnectionStrings__Demo = "Data Source=$(Join-Path $data3 'smoke.db');Foreign Keys=True"
+    $server3 = Start-Process -FilePath $dotnet -ArgumentList @("`"$dll`"", '--demo', '--urls', $origin3) `
+        -WorkingDirectory (Join-Path $project 'Nexus.Api') -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $data3 'server.log') -RedirectStandardError (Join-Path $data3 'error.log')
+    $ready3 = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if ($server3.HasExited) { throw "Server3 exited. See $data3." }
+        try {
+            $response3 = Invoke-WebRequest "$origin3/api/session" -TimeoutSec 1 -UseBasicParsing
+            if ($response3.StatusCode -eq 200) { $ready3 = $true; break }
+        } catch { Start-Sleep -Milliseconds 400 }
+    }
+    Check $ready3 'isolated server3 ready for Tech-Lead workflow test'
+    $origin = $origin3
+
+    Add-Type -AssemblyName System.Net.Http
+    function Post-Multipart($client, [string]$path, [hashtable]$fields, [string]$fileField, [string]$fileName, [byte[]]$fileBytes, [int]$expected = 200) {
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $handler.CookieContainer = New-Object System.Net.CookieContainer
+        foreach ($cookie in $client.Cookies.Cookies.GetCookies([Uri]$origin)) {
+            $handler.CookieContainer.Add([Uri]$origin, $cookie)
+        }
+        $http = New-Object System.Net.Http.HttpClient($handler)
+        try {
+            $mp = New-Object System.Net.Http.MultipartFormDataContent
+            foreach ($k in $fields.Keys) {
+                $sc = New-Object System.Net.Http.StringContent([string]$fields[$k], [System.Text.Encoding]::UTF8)
+                $mp.Add($sc, $k)
+            }
+            if ($null -ne $fileBytes) {
+                $fc = New-Object System.Net.Http.ByteArrayContent(,$fileBytes)
+                $fc.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('image/png')
+                $mp.Add($fc, $fileField, $fileName)
+            }
+            $reqMsg = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$origin/api$path")
+            $reqMsg.Content = $mp
+            if ($client.Token) { $reqMsg.Headers.Add('X-CSRF-Token', $client.Token) }
+            $resp = $http.SendAsync($reqMsg).GetAwaiter().GetResult()
+            $code = [int]$resp.StatusCode
+            $bodyText = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($code -ne $expected) {
+                throw "MULTIPART POST $path returned $code, expected $expected. $bodyText"
+            }
+            if ($bodyText) { return ConvertFrom-Json -InputObject $bodyText }
+        } finally {
+            $http.Dispose()
+            $handler.Dispose()
+        }
+    }
+
+    $wfAdmin = SignIn 'Admin'
+    $wfRetail = SignIn 'Retail'
+    $wfTech = SignIn 'Technical'
+    $wfLead = SignIn 'TechLead'
+    $wfBill = SignIn 'Billing'
+    $wfCust = Call $wfRetail '/customers' 'POST' @{name='Workflow Subscriber';phone='0900000199';address='199 TechLead Ave';cityCode='101'} 201
+    $wfPlan = (@(Call $wfAdmin '/plans') | Where-Object { $_.type -eq 'B' -and $_.active })[0]
+    $wfProdBefore = (@(Call $wfLead '/technical/equipment') | Where-Object { $_.active -and $_.quantityInStock -ge 1 })[0]
+    $wfReq = Call $wfRetail '/requests' 'POST' @{customerId=$wfCust.id;planId=$wfPlan.id;hasNexusLandline=$false;connectionCount=1} 201
+    $wfOrder = Call $wfRetail "/requests/$($wfReq.id)/confirm" 'POST' $null 201
+    Check ($wfOrder.status -eq 'Pending' -and $wfOrder.upfrontPaid -eq $false -and $wfOrder.upfrontTotalAmount -gt 0) 'workflow order starts Pending with unpaid upfront total'
+
+    $pngBytes = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+    $surveyFields = @{
+        distanceOk = 'true'; serverAvailable = 'true'; isSiteSuitable = 'true';
+        needsExtraCable = 'true'; cableDistanceTier = '51_TO_100M'; estimatedCableMeters = '75';
+        surveyNotes = 'Pole 75m from junction box, optical drop required.'
+    }
+    $null = Post-Multipart $wfTech "/technical/orders/$($wfOrder.code)/survey" $surveyFields 'evidence' 'site-check.png' $pngBytes 409
+    Check $true 'technical survey blocked (409) before Retail upfront payment'
+
+    $upfrontPaidOrder = Call $wfRetail "/orders/$($wfOrder.code)/upfront-payment" 'POST' @{method='Cash';reference="UPF-$($wfOrder.code)"}
+    Check ($upfrontPaidOrder.upfrontPaid -eq $true) 'retail upfront payment (Deposit + Rental + Tax) recorded'
+
+    $surveyed = Post-Multipart $wfTech "/technical/orders/$($wfOrder.code)/survey" $surveyFields 'evidence' 'site-check.png' $pngBytes 200
+    Check ($surveyed.status -eq 'SurveySubmitted' -and $surveyed.survey.reportCode -eq "SRV-$($wfOrder.code)" -and $surveyed.survey.proposedCableFee -eq 50.00) 'technical site survey with photo evidence & 51_TO_100M tier submitted'
+
+    $surveyImgResp = Invoke-WebRequest "$origin/api/orders/$($wfOrder.code)/survey/evidence" -WebSession $wfLead.Cookies -UseBasicParsing
+    Check ($surveyImgResp.StatusCode -eq 200) 'tech-lead can inspect survey evidence photo'
+
+    $reviewed = Call $wfLead "/techlead/orders/$($wfOrder.code)/review-survey" 'POST' @{
+        approved = $true; confirmedCableTier = '51_TO_100M'; additionalMaterialFee = 10.00;
+        productId = $wfProdBefore.id; serialNumber = 'SN-TL-SMOKE-001'; reviewNotes = 'Approved with outdoor splice box'
+    }
+    $wfProdAfterReview = (@(Call $wfLead '/technical/equipment') | Where-Object id -eq $wfProdBefore.id)[0]
+    Check ($reviewed.status -eq 'ApprovedForInstall' -and $reviewed.surchargeSubtotal -eq 60.00 -and $reviewed.surchargeTaxAmount -eq 7.34 -and $reviewed.surchargeTotalAmount -eq 67.34 -and $reviewed.surchargePaid -eq $false -and $wfProdAfterReview.quantityInStock -eq ($wfProdBefore.quantityInStock - 1)) 'tech-lead confirmed surcharge ($67.34 incl. tax) and issued hardware from stock'
+
+    $installFields = @{
+        actualCableMeters = '72'; signalTestResult = 'Optical RX -17.5 dBm PASS';
+        customerHandoverName = 'Workflow Subscriber'; installationNotes = 'Handed over ONT and tested fiber link.'
+    }
+    $installed = Post-Multipart $wfTech "/technical/orders/$($wfOrder.code)/installation" $installFields 'evidence' 'install-done.png' $pngBytes 200
+    Check ($installed.status -eq 'Installed' -and $installed.installation.reportCode -eq "INS-$($wfOrder.code)") 'technical recorded installation handover report'
+
+    $instImgResp = Invoke-WebRequest "$origin/api/orders/$($wfOrder.code)/installation/evidence" -WebSession $wfLead.Cookies -UseBasicParsing
+    Check ($instImgResp.StatusCode -eq 200) 'staff can view installation evidence photo'
+
+    $null = Call $wfLead "/techlead/orders/$($wfOrder.code)/activate" 'POST' $null 409
+    Check $true 'tech-lead activation blocked (409) until post-survey surcharge is paid at Billing'
+
+    $unpaidSurcharges = @(Call $wfBill '/billing/surcharges?paid=false')
+    Check (@($unpaidSurcharges | Where-Object code -eq $wfOrder.code).Count -eq 1) 'billing sees unpaid post-survey surcharge'
+    $surchargePaid = Call $wfBill "/billing/orders/$($wfOrder.code)/surcharge-payment" 'POST' @{method='BankTransfer';reference="SUR-$($wfOrder.code)"}
+    Check ($surchargePaid.surchargePaid -eq $true) 'billing collected post-survey surcharge'
+
+    $activatedWf = Call $wfLead "/techlead/orders/$($wfOrder.code)/activate" 'POST' $null 200
+    $wfProdAfterActivate = (@(Call $wfLead '/technical/equipment') | Where-Object id -eq $wfProdBefore.id)[0]
+    Check ($activatedWf.status -eq 'Connected' -and $activatedWf.accountId -match '^B101[0-9]{12}$' -and $wfProdAfterActivate.quantityInStock -eq $wfProdAfterReview.quantityInStock) 'tech-lead activated network after surcharge paid without double-deducting stock'
+
+    $wfBillRecord = Call $wfBill "/billing/accounts/$($activatedWf.accountId)"
+    $expectedInitTotal = [math]::Round($activatedWf.upfrontRentalAmount + $activatedWf.upfrontTaxAmount + $activatedWf.surchargeTotalAmount, 2)
+    Check ($wfBillRecord.status -eq 'Paid' -and $wfBillRecord.dueAmount -eq 0 -and $wfBillRecord.paidAmount -eq $expectedInitTotal -and $wfBillRecord.payments.Count -eq 2 -and $wfBillRecord.paymentHistoryGaps.Count -eq 0) "billing immediately records settled initial invoice ($expectedInitTotal) and 2 payments (upfront + surcharge) with zero gaps"
+
     $passed = $true
     Write-Host 'Smoke suite passed.'
 } catch {
-    Write-Host "Logs and isolated test data are in $data $(if ($data2) { "and $data2" })"
+    Write-Host "Logs and isolated test data are in $data $(if ($data2) { "and $data2" }) $(if ($data3) { "and $data3" })"
     throw
 } finally {
     $env:ConnectionStrings__Demo = $previousConnection
@@ -734,8 +853,13 @@ try {
         Stop-Process -Id $server2.Id -Force -ErrorAction SilentlyContinue
         $null = $server2.WaitForExit(3000)
     }
+    if ($server3 -and !$server3.HasExited) {
+        Stop-Process -Id $server3.Id -Force -ErrorAction SilentlyContinue
+        $null = $server3.WaitForExit(3000)
+    }
     if ($passed) {
         Remove-SmokeData $data
         Remove-SmokeData $data2
+        Remove-SmokeData $data3
     }
 }

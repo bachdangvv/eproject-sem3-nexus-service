@@ -23,6 +23,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -495,26 +496,26 @@ export function PlanChangesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: roleMode !== 'retail' ? pixel(210) : pixel(110),
+      width: roleMode !== 'retail' ? pixel(140) : pixel(84),
       align: 'end',
       renderCell: (row) => {
         if (roleMode !== 'retail') {
           if (row.status === 'Pending') {
             return (
               <HStack gap={1.5} hAlign="end" wrap="nowrap">
-                <Button
-                  size="sm"
+                <ActionIconButton
+                  action="approve"
                   variant="primary"
-                  label="Approve"
+                  label="Approve plan change"
                   onClick={() => {
                     setReviewError(null);
                     setApproveTarget(row);
                   }}
                 />
-                <Button
-                  size="sm"
+                <ActionIconButton
+                  action="reject"
                   variant="destructive"
-                  label="Reject"
+                  label="Reject plan change"
                   onClick={() => {
                     setReviewError(null);
                     setRejectNote('');
@@ -527,10 +528,10 @@ export function PlanChangesSection({
           return (
             <HStack gap={1.5} hAlign="end" wrap="nowrap">
               <Token size="sm" color="gray" label="Reviewed" />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="view"
                 variant="ghost"
-                label="Details"
+                label="View details"
                 onClick={() => setDetailTarget(row)}
               />
             </HStack>
@@ -538,10 +539,10 @@ export function PlanChangesSection({
         }
 
         return (
-          <Button
-            size="sm"
+          <ActionIconButton
+            action="view"
             variant="ghost"
-            label="Details"
+            label="View details"
             onClick={() => setDetailTarget(row)}
           />
         );

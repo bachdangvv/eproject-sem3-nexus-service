@@ -4,16 +4,22 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
+import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
 import { getBillingAccounts } from '../../services/billingApi';
 import { getCities } from '../../services/catalogApi';
+import { getBillingSurcharges } from '../../services/workflowApi';
 import { apiRequest } from '../../services/apiClient';
-import type { BillingView, DepositView } from '../../types/nexus';
-import { StatusLabel } from '../../components/StatusViews';
+import type { BillingView, DepositView, OrderWorkflowView } from '../../types/nexus';
+import { ActionIconButton } from '../../components/ActionIconButton';
+import { CopyableId, formatUsd, OrderStatusPill, StatusLabel } from '../../components/StatusViews';
+import { WorkflowReportsDialog } from '../../components/WorkflowReportsDialog';
 import { BillingRegistrySection } from './BillingRegistrySection';
+import { BillingSurchargesSection } from './BillingSurchargesSection';
 import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
 import { AdvancesSection } from '../shared/AdvancesSection';
 import { BILLING_SECTION_META, type BillingSection } from './billingTypes';
@@ -32,6 +38,8 @@ export function BillingPortal({
 
   const [records, setRecords] = useState<BillingView[]>([]);
   const [depositRecords, setDepositRecords] = useState<DepositView[]>([]);
+  const [surchargeRecords, setSurchargeRecords] = useState<OrderWorkflowView[]>([]);
+  const [reportOrderCode, setReportOrderCode] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [citiesByCode, setCitiesByCode] = useState<Record<string, string>>({});
 
@@ -92,10 +100,115 @@ export function BillingPortal({
       })
       .catch(() => {});
 
+    void Promise.resolve()
+      .then(() => getBillingSurcharges())
+      .then((data) => {
+        if (!cancelled && isMountedRef.current) {
+          setSurchargeRecords(data);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
   }, [refreshTrigger]);
+
+  const unpaidSurcharges = useMemo(
+    () => surchargeRecords.filter((s) => !s.surchargePaid),
+    [surchargeRecords],
+  );
+  const paidSurcharges = useMemo(
+    () => surchargeRecords.filter((s) => s.surchargePaid),
+    [surchargeRecords],
+  );
+
+  type SurchargeHistoryRow = OrderWorkflowView & Record<string, unknown>;
+  const surchargeHistoryColumns: TableColumn<SurchargeHistoryRow>[] = [
+    {
+      key: 'code',
+      header: 'Order ID',
+      width: pixel(170),
+      renderCell: (row) => <CopyableId value={row.code} label="Order ID" />,
+    },
+    {
+      key: 'accountId',
+      header: 'Account ID',
+      width: pixel(210),
+      renderCell: (row) =>
+        row.accountId ? (
+          <CopyableId value={row.accountId} label="Account ID" />
+        ) : (
+          <Token size="sm" color="orange" label="Awaiting Tech-Lead Activation" />
+        ),
+    },
+    {
+      key: 'customerName',
+      header: 'Customer & Plan',
+      width: proportional(1.4),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <Text weight="semibold">{row.customerName}</Text>
+          <Text type="supporting">{row.planName}</Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'surchargeTotalAmount',
+      header: 'Collected Surcharge',
+      width: proportional(1.2),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <Text weight="semibold" hasTabularNumbers>{formatUsd(row.surchargeTotalAmount)}</Text>
+          <Text type="supporting" hasTabularNumbers>
+            {formatUsd(row.surchargeSubtotal)} + Tax {formatUsd(row.surchargeTaxAmount)}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'method',
+      header: 'Method & Ref',
+      width: proportional(1.1),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <Text weight="semibold">{row.surchargePaymentMethod || 'Cash'}</Text>
+          <Text type="supporting">{row.surchargePaymentReference || '—'}</Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'paidAt',
+      header: 'Paid At (UTC)',
+      width: pixel(190),
+      renderCell: (row) =>
+        row.surchargePaidAt ? (
+          <Timestamp value={row.surchargePaidAt} format="date_time" timezoneID="UTC" isTimezoneShown />
+        ) : (
+          <Text type="supporting">—</Text>
+        ),
+    },
+    {
+      key: 'status',
+      header: 'Order Status',
+      width: pixel(155),
+      renderCell: (row) => <OrderStatusPill status={row.status} />,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(76),
+      align: 'end',
+      renderCell: (row) => (
+        <ActionIconButton
+          action="reports"
+          variant="secondary"
+          label="View & Print Reports"
+          onClick={() => setReportOrderCode(row.code)}
+        />
+      ),
+    },
+  ];
 
   const pendingDeposits = useMemo(
     () => depositRecords.filter((r) => needsDepositAction(r, 'Billing')),
@@ -227,6 +340,28 @@ export function BillingPortal({
         </Card>
       )}
 
+      {(section === 'accounts' || section === 'payments') && unpaidSurcharges.length > 0 && (
+        <Card variant="muted" padding={4}>
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <StatusLabel
+                variant="warning"
+                label={`${unpaidSurcharges.length} post-survey ${unpaidSurcharges.length === 1 ? 'surcharge' : 'surcharges'} awaiting payment`}
+              />
+              <Text type="supporting">
+                Confirmed by Tech-Lead and required before network activation.
+              </Text>
+            </HStack>
+            <Button
+              size="sm"
+              variant="primary"
+              label="Collect surcharges"
+              onClick={() => navigate(RoutePath.BILLING_SURCHARGES)}
+            />
+          </HStack>
+        </Card>
+      )}
+
       {(section === 'accounts' || section === 'payments') && (
         <BillingRegistrySection
           key={section}
@@ -234,12 +369,58 @@ export function BillingPortal({
           {...sharedProps}
         />
       )}
+
+      {(section === 'accounts' || section === 'payments') && paidSurcharges.length > 0 && (
+        <Card padding={6}>
+          <VStack gap={4}>
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+              <VStack gap={0.5}>
+                <Heading level={3}>Collected Post-Survey Surcharges (Billing History)</Heading>
+                <Text type="supporting">
+                  Surcharges already collected at Billing. Connected orders also include a settled initial invoice in the Billing Registry above.
+                </Text>
+              </VStack>
+              <HStack gap={2} vAlign="center">
+                <Badge variant="neutral" label={`${paidSurcharges.length} paid`} />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label="Open Surcharges"
+                  onClick={() => navigate(RoutePath.BILLING_SURCHARGES)}
+                />
+              </HStack>
+            </HStack>
+            <Table<SurchargeHistoryRow>
+              aria-label="Collected Post-Survey Surcharges History"
+              density="compact"
+              dividers="rows"
+              idKey="code"
+              columns={surchargeHistoryColumns}
+              data={paidSurcharges as SurchargeHistoryRow[]}
+            />
+          </VStack>
+        </Card>
+      )}
       {section === 'deposits' && (
         <DepositsSection role="Billing" refreshTrigger={refreshTrigger} onChanged={handleRefresh} />
       )}
       {section === 'advances' && (
         <AdvancesSection role="Billing" refreshTrigger={refreshTrigger + creditRefresh} onChanged={handleRefresh} />
       )}
+      {section === 'surcharges' && (
+        <BillingSurchargesSection
+          refreshTrigger={refreshTrigger}
+          onCountChange={sectionCallbacks.onCountChange}
+          onRefreshingChange={sectionCallbacks.onRefreshingChange}
+          onChanged={handleRefresh}
+        />
+      )}
+
+      <WorkflowReportsDialog
+        orderCode={reportOrderCode}
+        isOpen={reportOrderCode !== null}
+        onClose={() => setReportOrderCode(null)}
+      />
     </VStack>
   );
 }

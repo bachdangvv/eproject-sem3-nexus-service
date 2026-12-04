@@ -5,8 +5,8 @@ using Nexus.Domain;
 
 namespace Nexus.Infrastructure.Persistence;
 
-/// <summary>EF Core repository implementation serving catalog, operations, staff, billing, inventory, and customer portal stores.</summary>
-public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperationsStore, IStaffStore, IBillingStore, IInventoryStore, ICustomerPortalStore, IDepositStore
+/// <summary>EF Core repository implementation serving catalog, operations, staff, billing, inventory, workflow, and customer portal stores.</summary>
+public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperationsStore, IStaffStore, IBillingStore, IInventoryStore, ICustomerPortalStore, IDepositStore, IWorkflowStore
 {
     public Task<Employee?> FindEmployeeAsync(string username) =>
         db.Employees.AsNoTracking().Include(employee => employee.Customer)
@@ -954,6 +954,49 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         db.Invoices.AsNoTracking()
             .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ConnectionId == connectionId);
 
+    public void Add(OrderSurvey survey) => db.OrderSurveys.Add(survey);
+    public void Add(OrderInstallation installation) => db.OrderInstallations.Add(installation);
+
+    public Task<bool> HasInvoicesForConnectionAsync(long connectionId) =>
+        db.Invoices.AnyAsync(i => i.ConnectionId == connectionId);
+
+    public async Task<IReadOnlyList<ServiceOrder>> ListWorkflowOrdersAsync(string? status, string? q)
+    {
+        var query = Orders().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(status) && !status.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Enum.TryParse<OrderStatus>(status.Trim(), true, out var parsed) && Enum.IsDefined(parsed))
+                query = query.Where(o => o.Status == parsed);
+            else
+                return Array.Empty<ServiceOrder>();
+        }
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            var upper = term.ToUpperInvariant();
+            if (OrderNumber.Parse(term) is { } num)
+                query = query.Where(o => o.Id == num.Serial && o.Request.Type == num.Type);
+            else if (upper.StartsWith("CUS-", StringComparison.Ordinal) && int.TryParse(upper.AsSpan(4), out var cid))
+                query = query.Where(o => o.Request.CustomerId == cid);
+            else
+                query = query.Where(o =>
+                    o.Request.Customer.SearchName.Contains(upper) ||
+                    o.Request.Customer.Phone.Contains(term));
+        }
+        return await query.OrderByDescending(o => o.Id).Take(150).ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<ServiceOrder>> ListSurchargeOrdersAsync(bool? paid)
+    {
+        var query = Orders().AsNoTracking().Where(o => o.SurchargeTotalAmount > 0m);
+        if (paid.HasValue)
+            query = query.Where(o => o.SurchargePaid == paid.Value);
+        return await query.OrderByDescending(o => o.Id).Take(150).ToListAsync();
+    }
+
+    public Task<ServiceOrder?> FindWorkflowOrderAsync(OrderNumber number) =>
+        Orders().SingleOrDefaultAsync(order => order.Id == number.Serial && order.Request.Type == number.Type);
+
     public async Task SaveChangesAsync()
     {
         try { await db.SaveChangesAsync(); }
@@ -968,5 +1011,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             .Include(order => order.Request).ThenInclude(request => request.Plan)
             .Include(order => order.Connection)
             .Include(order => order.Advance)
-            .Include(order => order.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor);
+            .Include(order => order.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor)
+            .Include(order => order.Survey)!.ThenInclude(s => s!.SurveyedBy)
+            .Include(order => order.Survey)!.ThenInclude(s => s!.ReviewedBy)
+            .Include(order => order.Survey)!.ThenInclude(s => s!.AllocatedProduct)
+            .Include(order => order.Installation)!.ThenInclude(i => i.InstalledBy)
+            .Include(order => order.Installation)!.ThenInclude(i => i.AllocatedProduct);
 }

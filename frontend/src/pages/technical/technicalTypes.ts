@@ -14,7 +14,8 @@ export type TechnicalSection =
   | 'equipment'
   | 'orders'
   | 'lifecycle'
-  | 'plan-changes';
+  | 'plan-changes'
+  | 'reports';
 
 export type OrderRow = OrderView & Record<string, unknown>;
 
@@ -67,6 +68,13 @@ export const TECHNICAL_SECTION_META: Record<TechnicalSection, TechnicalSectionMe
     subtitle:
       'Review, approve, or reject subscriber service plan migration requests and update active line tariffs.',
     countLabel: 'requests',
+  },
+  reports: {
+    title: 'Site Survey & Installation Reports',
+    tokenLabel: 'Reports',
+    subtitle:
+      'View and print official Biên bản Khảo sát (Site Survey) and Biên bản Lắp đặt (Installation Handover) reports.',
+    countLabel: 'reports',
   },
 };
 

@@ -20,6 +20,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -236,13 +237,13 @@ export function CitiesSection({
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(110),
+      width: pixel(76),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="edit"
           variant="secondary"
-          label="Edit"
+          label="Edit city"
           onClick={() => {
             setEditingCity(row);
             setEditName(row.name);

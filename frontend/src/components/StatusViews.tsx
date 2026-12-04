@@ -155,6 +155,12 @@ export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
   switch (status) {
     case 'Pending':
       return <StatusLabel variant="warning" label="Pending" />;
+    case 'SurveySubmitted':
+      return <StatusLabel variant="accent" label="Survey Submitted" />;
+    case 'ApprovedForInstall':
+      return <StatusLabel variant="accent" label="Approved for Install" />;
+    case 'Installed':
+      return <StatusLabel variant="warning" label="Installed (Ready Active)" />;
     case 'Feasible':
       return <StatusLabel variant="accent" label="Feasible" />;
     case 'NotFeasible':

@@ -23,6 +23,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -46,6 +47,7 @@ const ROLE_TOKEN_COLOR: Record<UserRole, TokenColor> = {
   Admin: 'purple',
   Retail: 'blue',
   Technical: 'teal',
+  TechLead: 'gray',
   Billing: 'green',
   Customer: 'orange',
 };
@@ -393,14 +395,14 @@ export function EmployeesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(190),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="edit"
             variant="secondary"
-            label="Edit"
+            label="Edit employee"
             onClick={() => {
               setEditingEmployee(row);
               setEditDisplayName(row.displayName);
@@ -409,10 +411,10 @@ export function EmployeesSection({
               setEditError(null);
             }}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action={row.active !== false ? 'deactivate' : 'reactivate'}
             variant="ghost"
-            label={row.active !== false ? 'Deactivate' : 'Reactivate'}
+            label={row.active !== false ? 'Deactivate employee' : 'Reactivate employee'}
             isLoading={togglingEmployeeId === row.id}
             isDisabled={togglingEmployeeId !== null}
             onClick={() => void handleToggleEmployeeActive(row)}

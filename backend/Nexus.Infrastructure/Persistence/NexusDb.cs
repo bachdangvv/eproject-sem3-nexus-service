@@ -33,6 +33,8 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
     public DbSet<AdvanceTransaction> AdvanceTransactions => Set<AdvanceTransaction>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<EquipmentAssignment> EquipmentAssignments => Set<EquipmentAssignment>();
+    public DbSet<OrderSurvey> OrderSurveys => Set<OrderSurvey>();
+    public DbSet<OrderInstallation> OrderInstallations => Set<OrderInstallation>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -76,6 +78,43 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
             .HasForeignKey(entry => entry.OrderId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<ServiceOrder>().HasMany(order => order.Feedback).WithOne()
             .HasForeignKey(entry => entry.OrderId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<ServiceOrder>(order =>
+        {
+            order.Property(o => o.UpfrontRentalAmount).HasPrecision(12, 2);
+            order.Property(o => o.UpfrontTaxAmount).HasPrecision(12, 2);
+            order.Property(o => o.UpfrontDepositAmount).HasPrecision(12, 2);
+            order.Property(o => o.UpfrontTotalAmount).HasPrecision(12, 2);
+            order.Property(o => o.SurchargeSubtotal).HasPrecision(12, 2);
+            order.Property(o => o.SurchargeTaxAmount).HasPrecision(12, 2);
+            order.Property(o => o.SurchargeTotalAmount).HasPrecision(12, 2);
+            order.Property(o => o.SurchargePaid).HasDefaultValue(true);
+            order.HasOne(o => o.Survey).WithOne(s => s.Order)
+                .HasForeignKey<OrderSurvey>(s => s.OrderId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Installation).WithOne(i => i.Order)
+                .HasForeignKey<OrderInstallation>(i => i.OrderId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<OrderSurvey>(survey =>
+        {
+            survey.HasKey(s => s.Id);
+            survey.HasIndex(s => s.OrderId).IsUnique();
+            survey.HasIndex(s => s.ReportCode).IsUnique();
+            survey.Property(s => s.ProposedCableFee).HasPrecision(12, 2);
+            survey.Property(s => s.ConfirmedCableFee).HasPrecision(12, 2);
+            survey.Property(s => s.AdditionalMaterialFee).HasPrecision(12, 2);
+            survey.Property(s => s.SurchargeTaxAmount).HasPrecision(12, 2);
+            survey.Property(s => s.SurchargeTotalAmount).HasPrecision(12, 2);
+            survey.HasOne(s => s.SurveyedBy).WithMany().HasForeignKey(s => s.SurveyedById).OnDelete(DeleteBehavior.Restrict);
+            survey.HasOne(s => s.ReviewedBy).WithMany().HasForeignKey(s => s.ReviewedById).OnDelete(DeleteBehavior.Restrict);
+            survey.HasOne(s => s.AllocatedProduct).WithMany().HasForeignKey(s => s.AllocatedProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<OrderInstallation>(inst =>
+        {
+            inst.HasKey(i => i.Id);
+            inst.HasIndex(i => i.OrderId).IsUnique();
+            inst.HasIndex(i => i.ReportCode).IsUnique();
+            inst.HasOne(i => i.InstalledBy).WithMany().HasForeignKey(i => i.InstalledById).OnDelete(DeleteBehavior.Restrict);
+            inst.HasOne(i => i.AllocatedProduct).WithMany().HasForeignKey(i => i.AllocatedProductId).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<OrderEvent>().HasOne(entry => entry.Actor).WithMany()
             .HasForeignKey(entry => entry.ActorId).OnDelete(DeleteBehavior.Restrict);
         // Numeric keys serve as globally unique serials. Constraints preserve both public ID widths.

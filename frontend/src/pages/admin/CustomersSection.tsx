@@ -21,6 +21,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, CustomerStatusPill } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -235,20 +236,20 @@ export function CustomersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(190),
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <ActionIconButton
+            action="view"
             variant="secondary"
-            label="View"
+            label="View customer"
             onClick={() => setSelectedCustomer(row)}
           />
-          <Button
-            size="sm"
+          <ActionIconButton
+            action={row.status === 'ACTIVE' ? 'suspend' : 'reactivate'}
             variant="ghost"
-            label={row.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
+            label={row.status === 'ACTIVE' ? 'Suspend customer' : 'Reactivate customer'}
             isLoading={togglingCustomerId === row.id}
             isDisabled={togglingCustomerId !== null}
             onClick={() => void handleToggleCustomerStatus(row)}

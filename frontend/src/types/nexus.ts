@@ -3,7 +3,7 @@
  * for the Nexus Service Marketing System frontend.
  */
 
-export type StaffRole = 'Admin' | 'Retail' | 'Technical' | 'Billing';
+export type StaffRole = 'Admin' | 'Retail' | 'Technical' | 'TechLead' | 'Billing';
 
 export type UserRole = StaffRole | 'Customer';
 
@@ -11,7 +11,15 @@ export type ServiceTypeCode = 'D' | 'B' | 'T';
 
 export type PublicServiceType = 'DIAL_UP' | 'BROADBAND' | 'LANDLINE';
 
-export type OrderStatus = 'Pending' | 'Feasible' | 'NotFeasible' | 'Connected' | 'Cancelled';
+export type OrderStatus =
+  | 'Pending'
+  | 'Feasible'
+  | 'NotFeasible'
+  | 'Connected'
+  | 'Cancelled'
+  | 'SurveySubmitted'
+  | 'ApprovedForInstall'
+  | 'Installed';
 
 export interface DepositTransactionView {
   id: number;
@@ -178,6 +186,125 @@ export interface OrderView {
   accountId: string | null;
   activatedAt: string | null;
   assignedProductId?: number | null;
+  upfrontTotalAmount?: number;
+  upfrontPaid?: boolean;
+  surchargeTotalAmount?: number;
+  surchargePaid?: boolean;
+  hasSurveyReport?: boolean;
+  hasInstallationReport?: boolean;
+}
+
+export type CableDistanceTier = 'NONE' | 'UP_TO_50M' | '51_TO_100M' | '101_TO_200M' | 'OVER_200M';
+
+export const CABLE_DISTANCE_TIERS: Array<{ value: CableDistanceTier; label: string; fee: number }> = [
+  { value: 'NONE', label: 'No extra cable needed (0m)', fee: 0 },
+  { value: 'UP_TO_50M', label: '1 – 50m extra cable (+$25.00)', fee: 25 },
+  { value: '51_TO_100M', label: '51 – 100m extra cable (+$50.00)', fee: 50 },
+  { value: '101_TO_200M', label: '101 – 200m extra cable (+$95.00)', fee: 95 },
+  { value: 'OVER_200M', label: 'Over 200m extra cable (+$150.00)', fee: 150 },
+];
+
+export interface OrderSurveyView {
+  id: number;
+  reportCode: string;
+  surveyedBy: string;
+  surveyedAt: string;
+  distanceOk: boolean;
+  serverAvailable: boolean;
+  landlineFeasible: boolean | null;
+  isSiteSuitable: boolean;
+  needsExtraCable: boolean;
+  cableDistanceTier: CableDistanceTier | string;
+  estimatedCableMeters: number;
+  proposedCableFee: number;
+  hasEvidenceImage: boolean;
+  evidenceFileName: string | null;
+  surveyNotes: string;
+  reviewStatus: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNotes: string | null;
+  confirmedCableTier: string | null;
+  confirmedCableFee: number;
+  additionalMaterialFee: number;
+  surchargeTaxAmount: number;
+  surchargeTotalAmount: number;
+  allocatedProductId: number | null;
+  allocatedProductName: string | null;
+  allocatedSerialNumber: string | null;
+  equipmentIssuedAt: string | null;
+}
+
+export interface OrderInstallationView {
+  id: number;
+  reportCode: string;
+  installedBy: string;
+  installedAt: string;
+  actualCableMeters: number;
+  allocatedProductId: number | null;
+  allocatedProductName: string | null;
+  allocatedSerialNumber: string | null;
+  signalTestResult: string;
+  customerHandoverName: string;
+  installationNotes: string;
+  hasEvidenceImage: boolean;
+  evidenceFileName: string | null;
+}
+
+export interface OrderWorkflowView {
+  code: string;
+  status: OrderStatus;
+  customerId: number;
+  customerCode: string;
+  customerName: string;
+  customerPhone: string;
+  cityCode: string;
+  address: string;
+  serviceType: ServiceTypeCode;
+  planName: string;
+  connectionCount: number;
+  hasNexusLandline: boolean;
+  createdAt: string;
+  accountId: string | null;
+  activatedAt: string | null;
+  upfrontRentalAmount: number;
+  upfrontTaxAmount: number;
+  upfrontDepositAmount: number;
+  upfrontTotalAmount: number;
+  upfrontPaid: boolean;
+  upfrontPaidAt: string | null;
+  upfrontPaymentMethod: string | null;
+  upfrontPaymentReference: string | null;
+  surchargeSubtotal: number;
+  surchargeTaxAmount: number;
+  surchargeTotalAmount: number;
+  surchargePaid: boolean;
+  surchargePaidAt: string | null;
+  surchargePaymentMethod: string | null;
+  surchargePaymentReference: string | null;
+  survey: OrderSurveyView | null;
+  installation: OrderInstallationView | null;
+}
+
+export interface UpfrontPaymentInput {
+  method: string;
+  reference?: string;
+  note?: string;
+}
+
+export interface ReviewSurveyInput {
+  approved: boolean;
+  confirmedCableTier?: string;
+  additionalMaterialFee: number;
+  productId?: number | null;
+  serialNumber?: string | null;
+  reviewNotes?: string;
+}
+
+export interface SurchargePaymentInput {
+  method: string;
+  reference?: string;
+  note?: string;
 }
 
 export interface OrderHistoryView {

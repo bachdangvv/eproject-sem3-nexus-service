@@ -117,7 +117,8 @@ internal static class AdvanceChecks
             Check(check.SecurityDeposits.Single(d => d.OrderId == OrderNumber.Parse(code)!.Value.Serial).CollectedAmount == 3750,
                 "A08 invoice allocation cannot spend security deposit money");
         }
-        var nextBill = await Bill(account, new CreateInvoiceInput(PeriodStart: new DateTime(2027, 1, 1), PeriodEnd: new DateTime(2027, 2, 1)));
+        var nextStart = firstBill.BillingPeriodEnd!.Value;
+        var nextBill = await Bill(account, new CreateInvoiceInput(PeriodStart: nextStart, PeriodEnd: nextStart.AddMonths(1)));
         await Reject(async () => { await Allocate(code, Allocation(firstBill.InvoiceId.Value, 50)); }, "A09 cannot allocate to a rolled-over invoice");
         await Allocate(code, Allocation(nextBill.InvoiceId!.Value, 250));
         using (var check = createContext())

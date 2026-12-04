@@ -11,7 +11,7 @@ public static class InventoryEndpoints
     public static void MapInventory(this RouteGroupBuilder api)
     {
         var admin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin));
-        var technicalOrAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical, Roles.Admin));
+        var technicalOrAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical, Roles.TechLead, Roles.Admin));
         var technical = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical));
 
         // Retail shops lookup (authenticated for staff)

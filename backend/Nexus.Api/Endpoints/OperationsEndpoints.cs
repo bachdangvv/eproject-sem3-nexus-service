@@ -17,9 +17,9 @@ public static class OperationsEndpoints
         var retail = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail));
         var customers = api.MapGroup("/customers")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
-        var operations = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical));
+        var operations = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead));
         var technical = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical));
-        var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.Admin));
+        var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead, Roles.Admin));
         var staffRetailAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
         var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical));
 
