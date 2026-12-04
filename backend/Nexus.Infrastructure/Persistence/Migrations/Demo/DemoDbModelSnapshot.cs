@@ -647,6 +647,131 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.ToTable("EquipmentIncidents");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.InstallationMaterialItem", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("InstallationReportId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstallationReportId");
+
+                    b.ToTable("InstallationMaterialItems");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.InstallationReport", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AssignedProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AttachmentDocumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CustomerAccepted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CustomerRepresentative")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Decision")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EquipmentQuantity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("HandoverNote")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("InstalledAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("InstalledById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("MeasuredSpeedKbps")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PortOrLineCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ReviewedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SerialNumber")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SignalNote")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("SignalTestPassed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedProductId");
+
+                    b.HasIndex("AttachmentDocumentId");
+
+                    b.HasIndex("InstalledById");
+
+                    b.HasIndex("ReviewedById");
+
+                    b.HasIndex("OrderId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("InstallationReports");
+                });
+
             modelBuilder.Entity("Nexus.Domain.Invoice", b =>
                 {
                     b.Property<long>("Id")
@@ -807,6 +932,105 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.HasIndex("OrderId");
 
                     b.ToTable("OrderEvents");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderStagePayment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ConfirmedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RefundNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RefundReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("RefundedAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RefundedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RefundedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RetailShopId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SubmittedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SubmittedById")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConfirmedById");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("RefundedById");
+
+                    b.HasIndex("RetailShopId");
+
+                    b.HasIndex("SubmittedById");
+
+                    b.HasIndex("OrderId", "Stage", "Status");
+
+                    b.ToTable("OrderStagePayments");
                 });
 
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
@@ -1146,6 +1370,26 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<decimal>("AdditionalChargePaid")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AdditionalChargeRefunded")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AdditionalChargeSubtotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AdditionalChargeTax")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AdditionalChargeTotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -1273,6 +1517,9 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("RequestedProductId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("RetailShopId")
                         .HasColumnType("INTEGER");
 
@@ -1309,6 +1556,8 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.HasIndex("CustomerId");
 
                     b.HasIndex("PlanId");
+
+                    b.HasIndex("RequestedProductId");
 
                     b.HasIndex("RetailShopId");
 
@@ -1366,6 +1615,162 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.HasIndex("ProductId", "CreatedAt");
 
                     b.ToTable("StockMovements");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.SurveyMaterialItem", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("ApprovedQuantity")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ApprovedUnitPrice")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SurveyReportId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SurveyReportId");
+
+                    b.ToTable("SurveyMaterialItems");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.SurveyReport", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("ApprovedAdditionalTotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ApprovedEquipmentFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ApprovedInstallationFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ApprovedMaterialFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ApprovedSubtotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("AttachmentDocumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Decision")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("DistanceMeters")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DistanceOk")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("LandlineFeasible")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("ProposedEquipmentFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ProposedInstallationFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RecommendedProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ReviewedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ServerAvailable")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SiteNotes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SurveyedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SurveyedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("TaxRate")
+                        .HasPrecision(6, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttachmentDocumentId");
+
+                    b.HasIndex("RecommendedProductId");
+
+                    b.HasIndex("ReviewedById");
+
+                    b.HasIndex("SurveyedById");
+
+                    b.HasIndex("OrderId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("SurveyReports");
                 });
 
             modelBuilder.Entity("Nexus.Domain.Vendor", b =>
@@ -1715,6 +2120,57 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("RecordedBy");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.InstallationMaterialItem", b =>
+                {
+                    b.HasOne("Nexus.Domain.InstallationReport", "InstallationReport")
+                        .WithMany("Materials")
+                        .HasForeignKey("InstallationReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("InstallationReport");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.InstallationReport", b =>
+                {
+                    b.HasOne("Nexus.Domain.Product", "AssignedProduct")
+                        .WithMany()
+                        .HasForeignKey("AssignedProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.CustomerDocument", "AttachmentDocument")
+                        .WithMany()
+                        .HasForeignKey("AttachmentDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "InstalledBy")
+                        .WithMany()
+                        .HasForeignKey("InstalledById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithMany("InstallationReports")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "ReviewedBy")
+                        .WithMany()
+                        .HasForeignKey("ReviewedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("AssignedProduct");
+
+                    b.Navigation("AttachmentDocument");
+
+                    b.Navigation("InstalledBy");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("ReviewedBy");
+                });
+
             modelBuilder.Entity("Nexus.Domain.Invoice", b =>
                 {
                     b.HasOne("Nexus.Domain.Connection", "Connection")
@@ -1755,6 +2211,46 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .IsRequired();
 
                     b.Navigation("Actor");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderStagePayment", b =>
+                {
+                    b.HasOne("Nexus.Domain.Employee", "ConfirmedBy")
+                        .WithMany()
+                        .HasForeignKey("ConfirmedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithMany("StagePayments")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "RefundedBy")
+                        .WithMany()
+                        .HasForeignKey("RefundedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.RetailShop", "RetailShop")
+                        .WithMany()
+                        .HasForeignKey("RetailShopId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "SubmittedBy")
+                        .WithMany()
+                        .HasForeignKey("SubmittedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ConfirmedBy");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RefundedBy");
+
+                    b.Navigation("RetailShop");
+
+                    b.Navigation("SubmittedBy");
                 });
 
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
@@ -1912,6 +2408,11 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Nexus.Domain.Product", "RequestedProduct")
+                        .WithMany()
+                        .HasForeignKey("RequestedProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Nexus.Domain.RetailShop", "RetailShop")
                         .WithMany()
                         .HasForeignKey("RetailShopId")
@@ -1920,6 +2421,8 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("Customer");
 
                     b.Navigation("Plan");
+
+                    b.Navigation("RequestedProduct");
 
                     b.Navigation("RetailShop");
                 });
@@ -1940,6 +2443,57 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("Actor");
 
                     b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.SurveyMaterialItem", b =>
+                {
+                    b.HasOne("Nexus.Domain.SurveyReport", "SurveyReport")
+                        .WithMany("Materials")
+                        .HasForeignKey("SurveyReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SurveyReport");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.SurveyReport", b =>
+                {
+                    b.HasOne("Nexus.Domain.CustomerDocument", "AttachmentDocument")
+                        .WithMany()
+                        .HasForeignKey("AttachmentDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithMany("SurveyReports")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Product", "RecommendedProduct")
+                        .WithMany()
+                        .HasForeignKey("RecommendedProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "ReviewedBy")
+                        .WithMany()
+                        .HasForeignKey("ReviewedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "SurveyedBy")
+                        .WithMany()
+                        .HasForeignKey("SurveyedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AttachmentDocument");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RecommendedProduct");
+
+                    b.Navigation("ReviewedBy");
+
+                    b.Navigation("SurveyedBy");
                 });
 
             modelBuilder.Entity("Nexus.Domain.VendorPayment", b =>
@@ -1973,6 +2527,11 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("Invoices");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.InstallationReport", b =>
+                {
+                    b.Navigation("Materials");
+                });
+
             modelBuilder.Entity("Nexus.Domain.Invoice", b =>
                 {
                     b.Navigation("Payments");
@@ -1999,11 +2558,22 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("Feedback");
 
                     b.Navigation("History");
+
+                    b.Navigation("InstallationReports");
+
+                    b.Navigation("StagePayments");
+
+                    b.Navigation("SurveyReports");
                 });
 
             modelBuilder.Entity("Nexus.Domain.ServiceRequest", b =>
                 {
                     b.Navigation("Order");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.SurveyReport", b =>
+                {
+                    b.Navigation("Materials");
                 });
 #pragma warning restore 612, 618
         }

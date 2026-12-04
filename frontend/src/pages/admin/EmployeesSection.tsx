@@ -46,6 +46,7 @@ const ROLE_TOKEN_COLOR: Record<UserRole, TokenColor> = {
   Admin: 'purple',
   Retail: 'blue',
   Technical: 'teal',
+  TechLead: 'purple',
   Billing: 'green',
   Customer: 'orange',
 };

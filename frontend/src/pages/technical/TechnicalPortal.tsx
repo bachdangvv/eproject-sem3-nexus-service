@@ -9,7 +9,6 @@ import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
@@ -96,18 +95,14 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
 
   return (
     <VStack gap={6}>
-      <Card padding={5}>
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={4}>
-          <VStack gap={1}>
-            <HStack gap={2} vAlign="center">
-              <Token size="sm" color="blue" label="Technical" />
-              <Token size="sm" color="teal" label={meta.tokenLabel} />
-            </HStack>
+      <Card padding={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Token size="sm" color="blue" label="Technical" />
             <Heading level={1}>{meta.title}</Heading>
-            <Text type="supporting">{meta.subtitle}</Text>
-          </VStack>
+          </HStack>
 
-          <HStack gap={3} vAlign="center">
+          <HStack gap={2} vAlign="center">
             <Badge
               variant="neutral"
               label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}
@@ -133,7 +128,7 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
               navigate(val === 'orders' ? RoutePath.TECHNICAL_ORDERS : RoutePath.TECHNICAL_ASSESSMENTS)
             }
           >
-            <SegmentedControlItem value="assessments" label="Pending Assessments" />
+            <SegmentedControlItem value="assessments" label="Step 4 · Field Surveys" />
             <SegmentedControlItem value="orders" label="All Orders & Search" />
           </SegmentedControl>
         </HStack>
@@ -150,7 +145,7 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
               else navigate(RoutePath.TECHNICAL_CONNECTIONS);
             }}
           >
-            <SegmentedControlItem value="connections" label="Activation Queue" />
+            <SegmentedControlItem value="connections" label="Step 7 · Installations" />
             <SegmentedControlItem value="lifecycle" label="Active Lifecycle" />
             <SegmentedControlItem value="plan-changes" label="Plan Change Reviews" />
           </SegmentedControl>

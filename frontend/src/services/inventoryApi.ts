@@ -4,6 +4,7 @@
 import type {
   ConnectOrderInput,
   EquipmentAssignmentView,
+  EquipmentDemandView,
   EquipmentIncidentInput,
   EquipmentIncidentView,
   EquipmentInventorySummaryView,
@@ -162,6 +163,10 @@ export function getTechnicalEquipment(): Promise<EquipmentStockView[]> {
 
 export function getTechnicalEquipmentSummary(): Promise<EquipmentInventorySummaryView> {
   return apiRequest<EquipmentInventorySummaryView>('/technical/equipment/summary');
+}
+
+export function getEquipmentDemand(): Promise<EquipmentDemandView[]> {
+  return apiRequest<EquipmentDemandView[]>('/admin/equipment-demand');
 }
 
 export function getEquipmentIncidents(settled?: boolean): Promise<EquipmentIncidentView[]> {

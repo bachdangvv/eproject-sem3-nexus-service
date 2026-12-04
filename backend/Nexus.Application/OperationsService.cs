@@ -7,9 +7,11 @@ namespace Nexus.Application;
 public sealed record CustomerView(int Id, string Code, string Name, string Phone, string Address, string CityCode,
     string? TaxId, string? Email, string? ContactPerson, string? CustomerType, string Status);
 public sealed record RequestView(int Id, int CustomerId, string CustomerName, int PlanId, string PlanName,
-    string Type, string CityCode, string Address, bool HasNexusLandline, decimal Price, DateTime CreatedAt, int ConnectionCount = 1, string? CustomerPhone = null);
+    string Type, string CityCode, string Address, bool HasNexusLandline, decimal Price, DateTime CreatedAt, int ConnectionCount = 1, string? CustomerPhone = null,
+    int? RequestedProductId = null, string? RequestedProductName = null);
 public sealed record OrderView(string Code, int RequestId, string Status, RequestView Request, DateTime CreatedAt,
-    string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null)
+    string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null,
+    decimal AdditionalChargeTotal = 0m, decimal AdditionalChargePaid = 0m)
 {
     public string CustomerName => Request.CustomerName;
     public string Type => Request.Type;
@@ -43,7 +45,9 @@ public sealed record ConnectionLifecycleView(
     string CustomerPhone,
     string PlanName,
     DateTime ActivatedAt,
-    DepositView? Deposit = null);
+    DepositView? Deposit = null,
+    bool IsOverdue = false,
+    decimal OverdueAmount = 0m);
 
 public sealed record DocumentUploadRequest(
     int CustomerId,
@@ -190,6 +194,14 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         if (plan is null || !plan.Active)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active service plan.");
 
+        Product? requestedProduct = null;
+        if (input.RequestedProductId.HasValue)
+        {
+            requestedProduct = await catalog.FindProductAsync(input.RequestedProductId.Value);
+            if (requestedProduct is null || !requestedProduct.Active)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active equipment product.");
+        }
+
         var count = Math.Max(1, input.ConnectionCount ?? 1);
         var request = new ServiceRequest
         {
@@ -201,7 +213,9 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             SnapshotLocalCallRate = plan.LocalCallRate,
             SnapshotStdCallRate = plan.StdCallRate,
             SnapshotMobileMsgRate = plan.MobileMsgRate,
-            ConnectionCount = count
+            ConnectionCount = count,
+            RequestedProductId = requestedProduct?.Id,
+            RequestedProduct = requestedProduct
         };
         operations.Add(request);
         await operations.SaveChangesAsync();
@@ -365,7 +379,8 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         string? fromDate = null,
         string? toDate = null,
         string? status = null,
-        string? cityCode = null)
+        string? cityCode = null,
+        bool? overdueOnly = null)
     {
         if (q?.Length > 120 || code?.Length > 120 || customerName?.Length > 120 || phone?.Length > 120)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Search text is too long.");
@@ -396,7 +411,9 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         var orders = await operations.ListConnectionsAsync(
             q, code, customerName, normalizedServiceType, phone,
             fromUtc, toExclusiveUtc, normalizedStatus, normalizedCityCode);
-        return orders.Select(ToLifecycleView).ToArray();
+        var views = orders.Select(ToLifecycleView);
+        if (overdueOnly == true) views = views.Where(v => v.IsOverdue);
+        return views.ToArray();
     }
 
     private static string? NormalizeServiceType(string? serviceType)
@@ -1123,6 +1140,10 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
     {
         var conn = order.Connection!;
         var refund = DepositService.RefundSummary(order);
+        var nowUtc = DateTime.UtcNow;
+        var overdueAmount = (conn.Invoices ?? [])
+            .Where(i => i.Status is "Unpaid" or "PartiallyPaid" && i.DueAmount > 0m && i.DueDate.HasValue && i.DueDate.Value < nowUtc)
+            .Sum(i => i.DueAmount);
         return new ConnectionLifecycleView(
             conn.Id,
             conn.AccountId,
@@ -1139,7 +1160,9 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             order.Request.Customer.Phone,
             order.Request.PlanName,
             AsUtc(conn.ActivatedAt),
-            order.Deposit is null ? null : DepositService.ToView(order)
+            order.Deposit is null ? null : DepositService.ToView(order),
+            overdueAmount > 0m,
+            overdueAmount
         );
     }
 
@@ -1165,12 +1188,14 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         new(request.Id, request.CustomerId, request.Customer.Name, request.PlanId, request.PlanName,
             request.Type, request.CityCode, request.Address, request.HasNexusLandline,
             request.SnapshotPrice > 0 ? request.SnapshotPrice : request.Plan.Price, AsUtc(request.CreatedAt),
-            request.ConnectionCount >= 1 ? request.ConnectionCount : 1, request.Customer?.Phone);
+            request.ConnectionCount >= 1 ? request.ConnectionCount : 1, request.Customer?.Phone,
+            request.RequestedProductId, request.RequestedProduct?.Name);
 
     internal static OrderView ToView(ServiceOrder order) =>
         new(order.Code, order.RequestId, order.Status.ToString(), ToView(order.Request), AsUtc(order.CreatedAt),
             order.Connection?.AccountId, order.Connection is null ? null : AsUtc(order.Connection.ActivatedAt),
-            order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order));
+            order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order),
+            order.AdditionalChargeTotal, order.AdditionalChargePaid);
 
     internal static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

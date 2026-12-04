@@ -159,6 +159,14 @@ public sealed class CustomerPortalService(
         if (!await catalog.CityExistsAsync(cityCode))
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an existing city.");
 
+        Product? requestedProduct = null;
+        if (input.RequestedProductId.HasValue)
+        {
+            requestedProduct = await catalog.FindProductAsync(input.RequestedProductId.Value);
+            if (requestedProduct is null || !requestedProduct.Active)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active equipment product.");
+        }
+
         var address = string.IsNullOrWhiteSpace(input.Address) ? customer.Address : input.Address.Trim();
         var count = Math.Max(1, input.ConnectionCount ?? 1);
 
@@ -180,7 +188,9 @@ public sealed class CustomerPortalService(
             SnapshotLocalCallRate = plan.LocalCallRate,
             SnapshotStdCallRate = plan.StdCallRate,
             SnapshotMobileMsgRate = plan.MobileMsgRate,
-            ConnectionCount = count
+            ConnectionCount = count,
+            RequestedProductId = requestedProduct?.Id,
+            RequestedProduct = requestedProduct
         };
 
         portal.Add(request);

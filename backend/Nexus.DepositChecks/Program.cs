@@ -196,7 +196,8 @@ var excessRefund = await deposits.PostAsync(multipleOrder.Code,
 Check(excessRefund.Balance == 0 && excessRefund.RefundedAmount == 1000, "L13 historical excess cash can be returned without permitting new over-collection");
 await AdvanceChecks.RunAsync(CreateContext, actor.Id, customer.Id);
 await BillingSafetyChecks.RunAsync(CreateContext, actor.Id, customer.Id);
-Console.WriteLine($"Legacy deposit, advance and payment-history checks passed. Isolated database: {(sqlServer ? databaseName : path)}");
+await TechLeadWorkflowChecks.RunAsync(CreateContext, actor.Id, customer.Id);
+Console.WriteLine($"Legacy deposit, advance, billing-safety, and 8-step TechLead workflow checks passed. Isolated database: {(sqlServer ? databaseName : path)}");
 
 static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
 {

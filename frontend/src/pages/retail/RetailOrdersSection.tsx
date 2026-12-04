@@ -2,7 +2,6 @@
  * Retail service order directory, 5-criteria advanced search, and customer feedback section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -14,6 +13,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -23,9 +23,11 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
+  formatUsd,
   OrderDetailDrawer,
   OrderStatusPill,
   ServiceTypeToken,
@@ -38,6 +40,8 @@ import {
   searchOrders,
   submitFeedback,
 } from '../../services/operationsApi';
+import { submitFinalPayment, submitInitialPayment } from '../../services/orderWorkflowApi';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
   type OrderAdvancedSearchFilters,
@@ -86,6 +90,19 @@ export function RetailOrdersSection({
   const [feedbackFieldErrors, setFeedbackFieldErrors] = useState<FeedbackFieldErrors>({});
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+
+  // 8-step Workflow Drawer & Stage 1/Stage 2 payment submission state
+  const [workflowCode, setWorkflowCode] = useState<string | null>(null);
+  const [stagePayTarget, setStagePayTarget] = useState<{
+    order: OrderView;
+    stage: 'initial' | 'final';
+    amountDue: number;
+  } | null>(null);
+  const [stagePayMethod, setStagePayMethod] = useState('Cash');
+  const [stagePayReference, setStagePayReference] = useState('');
+  const [stagePayNote, setStagePayNote] = useState('');
+  const [stagePayError, setStagePayError] = useState<string | null>(null);
+  const [stagePaySubmitting, setStagePaySubmitting] = useState(false);
 
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [isAdvancedSearchActive, setIsAdvancedSearchActive] = useState(false);
@@ -368,14 +385,19 @@ export function RetailOrdersSection({
   const columns: TableColumn<OrderRow>[] = [
     {
       key: 'code',
-      header: 'Order ID',
-      width: pixel(205),
-      renderCell: (row) => <CopyableId value={row.code} label="Order ID" />,
+      header: 'Order / Account',
+      width: proportional(1.4, { minWidth: 165 }),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <CopyableId value={row.code} label="Order ID" />
+          {row.accountId && <CopyableId value={row.accountId} label="Account ID" />}
+        </VStack>
+      ),
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.5, { minWidth: 120 }),
+      width: proportional(1.2, { minWidth: 115 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.request.customerName}</Text>
@@ -385,10 +407,10 @@ export function RetailOrdersSection({
     },
     {
       key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.3, { minWidth: 120 }),
+      header: 'Plan',
+      width: proportional(1.1, { minWidth: 115 }),
       renderCell: (row) => (
-        <VStack gap={1}>
+        <VStack gap={0.5}>
           <Text type="body">{row.request.planName}</Text>
           <ServiceTypeToken type={row.request.type} />
         </VStack>
@@ -397,61 +419,79 @@ export function RetailOrdersSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(122),
+      width: pixel(155),
       renderCell: (row) => <OrderStatusPill status={row.status} />,
-    },
-    {
-      key: 'accountId',
-      header: 'Account ID',
-      width: pixel(245),
-      renderCell: (row) =>
-        row.accountId ? (
-          <CopyableId value={row.accountId} label="Account ID" />
-        ) : (
-          <Text type="supporting">Pending activation</Text>
-        ),
     },
     {
       key: 'createdAt',
       header: 'Placed',
-      width: pixel(148),
+      width: pixel(128),
       renderCell: (row) => <Timestamp value={row.createdAt} format="date_time" />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(180),
+      width: pixel(135),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View"
-            onClick={() => void handleOpenDetail(row.code)}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Feedback"
-            isDisabled={row.status !== 'Connected'}
-            tooltip={
-              row.status !== 'Connected'
-                ? 'Feedback can only be recorded after the order is Connected.'
-                : undefined
-            }
-            onClick={() => openFeedbackDialog(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const depositRemaining = Math.max(0, row.deposit?.remainingToCollect ?? 0);
+        const stage2Remaining = Math.max(
+          0,
+          (row.additionalChargeTotal ?? 0) - (row.additionalChargePaid ?? 0),
+        );
+        return (
+          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+            {row.status === 'Pending' && (
+              <ActionIconButton
+                action="pay"
+                variant="primary"
+                label={depositRemaining === 0 ? 'Submit Bulk Waiver' : 'Submit Stage 1 Deposit'}
+                onClick={() => {
+                  setStagePayTarget({ order: row, stage: 'initial', amountDue: depositRemaining });
+                  setStagePayMethod(depositRemaining === 0 ? 'Waiver' : 'Cash');
+                  setStagePayReference(depositRemaining === 0 ? `WAIVER-${row.code}` : '');
+                  setStagePayNote('');
+                  setStagePayError(null);
+                }}
+              />
+            )}
+            {row.status === 'PendingFinalBilling' && stage2Remaining > 0 && (
+              <ActionIconButton
+                action="pay"
+                variant="primary"
+                label="Submit Stage 2 Payment"
+                onClick={() => {
+                  setStagePayTarget({ order: row, stage: 'final', amountDue: stage2Remaining });
+                  setStagePayMethod('Cash');
+                  setStagePayReference('');
+                  setStagePayNote('');
+                  setStagePayError(null);
+                }}
+              />
+            )}
+            <ActionIconButton
+              action="reports"
+              label="Workflow & Reports"
+              onClick={() => setWorkflowCode(row.code)}
+            />
+            {row.status === 'Connected' && (
+              <ActionIconButton
+                action="feedback"
+                label="Record Feedback"
+                onClick={() => openFeedbackDialog(row)}
+              />
+            )}
+          </HStack>
+        );
+      },
     },
   ];
 
   return (
-    <Card padding={6}>
-      <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="center" wrap="wrap">
+    <Card padding={5}>
+      <VStack gap={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <SegmentedControl
               label="Filter orders by status"
               value={statusFilter}
@@ -465,24 +505,23 @@ export function RetailOrdersSection({
                 />
               ))}
             </SegmentedControl>
-            <Badge variant="neutral" label={`${filteredOrders.length} total`} />
           </HStack>
 
-          <HStack gap={2} vAlign="end" wrap="wrap">
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <Button
               variant={isAdvancedSearchOpen ? 'secondary' : 'ghost'}
-              label={isAdvancedSearchOpen ? 'Simple Search' : 'Advanced Search'}
+              label={isAdvancedSearchOpen ? 'Simple' : 'Advanced'}
               icon={<Icon icon="funnel" />}
               onClick={() => setIsAdvancedSearchOpen((prev) => !prev)}
             />
             <TextInput
               type="search"
               label="Search Orders"
-              placeholder="Filter by Order ID, customer, plan, or Account ID..."
-              description="Partial text filters loaded orders; full 11-char Order ID (e.g. B0000000001) queries exact match."
+              isLabelHidden
+              placeholder="Search Order ID, customer, or Account ID..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={360}
+              width={290}
               value={searchInput}
               onChange={(value) => {
                 setSearchInput(value);
@@ -693,6 +732,128 @@ export function RetailOrdersSection({
           }
         />
       </Dialog>
+
+      {/* Step 2 / Step 6 Stage Payment Submission Dialog */}
+      <Dialog
+        isOpen={Boolean(stagePayTarget)}
+        onOpenChange={(open) => {
+          if (!open && !stagePaySubmitting) setStagePayTarget(null);
+        }}
+        width={480}
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title={
+                stagePayTarget?.stage === 'initial'
+                  ? `Stage 1 Deposit · ${stagePayTarget.order.code}`
+                  : `Stage 2 Post-Survey Payment · ${stagePayTarget?.order.code ?? ''}`
+              }
+              subtitle={
+                stagePayTarget
+                  ? `Amount to submit for Billing confirmation: ${formatUsd(stagePayTarget.amountDue)}`
+                  : undefined
+              }
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Payment submission failed"
+                  error={stagePayError}
+                  onDismiss={() => setStagePayError(null)}
+                />
+                <FormLayout>
+                  <Selector
+                    label="Payment Method"
+                    options={
+                      stagePayTarget?.amountDue === 0
+                        ? [{ value: 'Waiver', label: '100% Bulk Waiver ($0)' }]
+                        : [
+                            { value: 'Cash', label: 'Cash' },
+                            { value: 'BankTransfer', label: 'Bank Transfer' },
+                            { value: 'Cheque', label: 'Cheque' },
+                          ]
+                    }
+                    value={stagePayMethod}
+                    onChange={setStagePayMethod}
+                  />
+                  <TextInput
+                    label="Receipt Reference"
+                    value={stagePayReference}
+                    onChange={setStagePayReference}
+                    placeholder="e.g. RCP-101-0001"
+                    isRequired
+                  />
+                  <TextArea
+                    label="Note (optional)"
+                    value={stagePayNote}
+                    onChange={setStagePayNote}
+                    placeholder="Outlet counter receipt notes..."
+                  />
+                </FormLayout>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={stagePaySubmitting}
+                  onClick={() => setStagePayTarget(null)}
+                />
+                <Button
+                  variant="primary"
+                  label="Submit to Billing"
+                  isLoading={stagePaySubmitting}
+                  isDisabled={stagePaySubmitting || !stagePayReference.trim()}
+                  onClick={async () => {
+                    if (!stagePayTarget) return;
+                    setStagePaySubmitting(true);
+                    setStagePayError(null);
+                    try {
+                      if (stagePayTarget.stage === 'initial') {
+                        await submitInitialPayment(stagePayTarget.order.code, {
+                          amount: stagePayTarget.amountDue,
+                          method: stagePayMethod,
+                          reference: stagePayReference,
+                          note: stagePayNote,
+                        });
+                        toast({
+                          body: `Submitted Stage 1 deposit for ${stagePayTarget.order.code} to Billing for confirmation.`,
+                        });
+                      } else {
+                        await submitFinalPayment(stagePayTarget.order.code, {
+                          amount: stagePayTarget.amountDue,
+                          method: stagePayMethod,
+                          reference: stagePayReference,
+                          note: stagePayNote,
+                        });
+                        toast({
+                          body: `Submitted Stage 2 payment for ${stagePayTarget.order.code} to Billing for confirmation.`,
+                        });
+                      }
+                      setStagePayTarget(null);
+                      void fetchOrders(statusFilter, exactServerCode, true);
+                    } catch (err) {
+                      setStagePayError(
+                        err instanceof Error ? err.message : 'Unable to submit payment.',
+                      );
+                    } finally {
+                      setStagePaySubmitting(false);
+                    }
+                  }}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
+
+      <OrderWorkflowDrawer orderCode={workflowCode} onClose={() => setWorkflowCode(null)} />
     </Card>
   );
 }

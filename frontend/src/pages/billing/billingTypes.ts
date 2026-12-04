@@ -8,7 +8,7 @@ import {
   type ServiceTypeCode,
 } from '../../types/nexus';
 
-export type BillingSection = 'accounts' | 'payments' | 'deposits' | 'advances';
+export type BillingSection = 'accounts' | 'payments' | 'confirmations' | 'deposits' | 'advances';
 
 export type BillingRow = BillingView & Record<string, unknown>;
 
@@ -33,6 +33,12 @@ export const BILLING_SECTION_META: Record<BillingSection, BillingSectionMeta> = 
     tokenLabel: 'Unpaid',
     subtitle: 'Manage connected customer accounts, generate service bills, and record payments.',
     countLabel: 'accounts',
+  },
+  confirmations: {
+    title: 'Order Payment Confirmations',
+    tokenLabel: 'Step 3 & 6',
+    subtitle: 'Confirm Stage 1 security deposit receipts to dispatch Technical surveys, and confirm Stage 2 post-survey charges to dispatch installation.',
+    countLabel: 'pending',
   },
   deposits: {
     title: 'Security Deposits',

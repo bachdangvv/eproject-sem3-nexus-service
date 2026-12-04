@@ -63,6 +63,8 @@ const DOCUMENT_TYPE_LABELS: Record<CustomerDocumentType, string> = {
   AddressProof: 'Address Proof',
   RegistrationForm: 'Registration Form',
   PaymentReceipt: 'Payment Receipt',
+  SurveyReport: 'Survey Report',
+  InstallationReport: 'Installation Report',
   Other: 'Other',
 };
 
@@ -70,6 +72,8 @@ const DOCUMENT_TYPE_COLORS: Record<CustomerDocumentType, TokenColor> = {
   AddressProof: 'blue',
   RegistrationForm: 'purple',
   PaymentReceipt: 'green',
+  SurveyReport: 'teal',
+  InstallationReport: 'orange',
   Other: 'gray',
 };
 
@@ -78,6 +82,8 @@ const DOCUMENT_TYPE_FILTER_OPTIONS = [
   { value: 'AddressProof', label: 'Address Proof' },
   { value: 'RegistrationForm', label: 'Registration Form' },
   { value: 'PaymentReceipt', label: 'Payment Receipt' },
+  { value: 'SurveyReport', label: 'Survey Report' },
+  { value: 'InstallationReport', label: 'Installation Report' },
   { value: 'Other', label: 'Other' },
 ];
 

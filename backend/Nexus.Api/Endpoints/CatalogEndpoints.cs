@@ -11,7 +11,7 @@ public static class CatalogEndpoints
     public static void MapCatalog(this RouteGroupBuilder api)
     {
         var admin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin));
-        var technicalOrAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical));
+        var technicalOrAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical, Roles.TechLead));
         api.MapGet("/cities", (CatalogService service) => service.CitiesAsync()).RequireAuthorization();
         api.MapGet("/plans", (CatalogService service, ClaimsPrincipal user) =>
             service.PlansAsync(user.IsInRole(Roles.Admin))).RequireAuthorization();

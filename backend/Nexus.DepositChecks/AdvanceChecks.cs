@@ -117,7 +117,8 @@ internal static class AdvanceChecks
             Check(check.SecurityDeposits.Single(d => d.OrderId == OrderNumber.Parse(code)!.Value.Serial).CollectedAmount == 3750,
                 "A08 invoice allocation cannot spend security deposit money");
         }
-        var nextBill = await Bill(account, new CreateInvoiceInput(PeriodStart: new DateTime(2027, 1, 1), PeriodEnd: new DateTime(2027, 2, 1)));
+        var nextStart = firstBill.BillingPeriodEnd!.Value;
+        var nextBill = await Bill(account, new CreateInvoiceInput(PeriodStart: nextStart, PeriodEnd: nextStart.AddMonths(1)));
         await Reject(async () => { await Allocate(code, Allocation(firstBill.InvoiceId.Value, 50)); }, "A09 cannot allocate to a rolled-over invoice");
         await Allocate(code, Allocation(nextBill.InvoiceId!.Value, 250));
         using (var check = createContext())
@@ -200,7 +201,8 @@ internal static class AdvanceChecks
         Check(retailPayment.RetailShopId == shopId && retailPayment.RetailShopName == "History Check Outlet" &&
             retailPayment.PaidByDisplayName == "History Cashier" && retailPayment.ReceiptCode == $"PAY-{retailPayment.Id:D10}",
             "H02 history shows persisted collector, outlet and an internal code derived from the real payment ID");
-        var thirdBill = await Bill(account, new CreateInvoiceInput(PeriodStart: new DateTime(2027, 3, 1), PeriodEnd: new DateTime(2027, 4, 1)));
+        var thirdStart = nextBill.BillingPeriodEnd!.Value;
+        var thirdBill = await Bill(account, new CreateInvoiceInput(PeriodStart: thirdStart, PeriodEnd: thirdStart.AddMonths(1)));
         Check(thirdBill.PaidAmount == 0 && thirdBill.DueAmount == 6786.20m && thirdBill.Payments!.Count == 3 &&
             originalIds.All(id => thirdBill.Payments.Any(p => p.Id == id)),
             "H03 another rollover preserves original transaction IDs and carries only unpaid debt");

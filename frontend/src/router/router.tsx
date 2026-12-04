@@ -63,8 +63,16 @@ export const RoutePath = {
   TECHNICAL_LIFECYCLE: '/technical/lifecycle',
   TECHNICAL_PLAN_CHANGES: '/technical/plan-changes',
 
+  TECH_LEAD: '/tech-lead',
+  TECH_LEAD_SURVEYS: '/tech-lead/surveys',
+  TECH_LEAD_ACTIVATIONS: '/tech-lead/activations',
+  TECH_LEAD_LIFECYCLE: '/tech-lead/lifecycle',
+  TECH_LEAD_ORDERS: '/tech-lead/orders',
+  TECH_LEAD_PLAN_CHANGES: '/tech-lead/plan-changes',
+
   BILLING: '/billing',
   BILLING_ACCOUNTS: '/billing/accounts',
+  BILLING_CONFIRMATIONS: '/billing/confirmations',
   BILLING_PAYMENTS: '/billing/payments',
   BILLING_REGISTRY: '/billing/registry',
   BILLING_DEPOSITS: '/billing/deposits',
@@ -89,6 +97,8 @@ export function getDefaultRouteForRole(role: UserRole): string {
       return RoutePath.RETAIL_CUSTOMERS;
     case 'Technical':
       return RoutePath.TECHNICAL_ASSESSMENTS;
+    case 'TechLead':
+      return RoutePath.TECH_LEAD_SURVEYS;
     case 'Billing':
       return RoutePath.BILLING_ACCOUNTS;
     case 'Customer':

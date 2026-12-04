@@ -2,7 +2,6 @@
  * Technical service order pipeline directory and 5-criteria advanced search section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -17,22 +16,22 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { VStack } from '@astryxdesign/core/VStack';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
-  OrderDetailDrawer,
   OrderStatusPill,
   ServiceTypeToken,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { getOrderDetail, getOrders, searchOrders } from '../../services/operationsApi';
+import { getOrders, searchOrders } from '../../services/operationsApi';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
   type OrderAdvancedSearchFilters,
-  type OrderDetailView,
   type OrderView,
 } from '../../types/nexus';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import {
   extractErrorMessage,
   isValidOrderCode,
@@ -54,11 +53,7 @@ export function TechnicalOrdersSection({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [workflowCode, setWorkflowCode] = useState<string | null>(null);
 
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [isAdvancedSearchActive, setIsAdvancedSearchActive] = useState(false);
@@ -69,7 +64,6 @@ export function TechnicalOrdersSection({
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
-  const detailSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
 
   useEffect(() => {
@@ -243,48 +237,22 @@ export function TechnicalOrdersSection({
     resetKey: `${statusFilter}::${trimmedSearch.toLowerCase()}::${searchExecutionId}`,
   });
 
-  const handleOpenDetail = async (code: string) => {
-    const normalized = code.trim().toUpperCase();
-    if (!normalized) return;
-
-    const seq = ++detailSeqRef.current;
-    setDetailOpen(true);
-    setOrderDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    try {
-      const detail = await getOrderDetail(normalized);
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setOrderDetail(detail);
-    } catch (err) {
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setDetailError(extractErrorMessage(err, `Could not load details for order ${normalized}.`));
-    } finally {
-      if (isMountedRef.current && seq === detailSeqRef.current) {
-        setDetailLoading(false);
-      }
-    }
-  };
-
-  const handleDetailOpenChange = (open: boolean) => {
-    setDetailOpen(open);
-    if (!open) {
-      detailSeqRef.current += 1;
-      setDetailLoading(false);
-    }
-  };
-
   const columns: TableColumn<OrderRow>[] = [
     {
       key: 'code',
-      header: 'Order ID',
-      width: pixel(205),
-      renderCell: (row) => <CopyableId value={row.code} label="Order ID" />,
+      header: 'Order / Account',
+      width: proportional(1.4, { minWidth: 165 }),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <CopyableId value={row.code} label="Order ID" />
+          {row.accountId && <CopyableId value={row.accountId} label="Account ID" />}
+        </VStack>
+      ),
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.5, { minWidth: 130 }),
+      width: proportional(1.2, { minWidth: 120 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.request.customerName}</Text>
@@ -294,10 +262,10 @@ export function TechnicalOrdersSection({
     },
     {
       key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.3, { minWidth: 125 }),
+      header: 'Plan',
+      width: proportional(1.1, { minWidth: 120 }),
       renderCell: (row) => (
-        <VStack gap={1}>
+        <VStack gap={0.5}>
           <Text type="body">{row.request.planName}</Text>
           <ServiceTypeToken type={row.request.type} />
         </VStack>
@@ -306,82 +274,68 @@ export function TechnicalOrdersSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(122),
+      width: pixel(155),
       renderCell: (row) => <OrderStatusPill status={row.status} />,
-    },
-    {
-      key: 'accountId',
-      header: 'Account ID',
-      width: pixel(245),
-      renderCell: (row) =>
-        row.accountId ? (
-          <CopyableId value={row.accountId} label="Account ID" />
-        ) : (
-          <Text type="supporting">Pending activation</Text>
-        ),
     },
     {
       key: 'createdAt',
       header: 'Placed',
-      width: pixel(150),
+      width: pixel(115),
       renderCell: (row) => <Timestamp value={row.createdAt} format="date_time" />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(100),
+      width: pixel(80),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
-          variant="secondary"
-          label="View"
-          onClick={() => void handleOpenDetail(row.code)}
+        <ActionIconButton
+          action="reports"
+          label="Workflow & Reports"
+          onClick={() => setWorkflowCode(row.code)}
         />
       ),
     },
   ];
 
   return (
-    <Card padding={6}>
-      <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="end" wrap="wrap">
+    <Card padding={5}>
+      <VStack gap={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <Selector
               label="Status"
+              isLabelHidden
               options={ORDER_STATUS_FILTER_ITEMS}
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as OrderStatusFilter)}
-              width={200}
+              width={190}
             />
-            <Badge variant="neutral" label={`${filteredOrders.length} total`} />
-          </HStack>
-
-          <HStack gap={2} vAlign="end" wrap="wrap">
             <Button
               variant={isAdvancedSearchOpen ? 'secondary' : 'ghost'}
-              label={isAdvancedSearchOpen ? 'Simple Search' : 'Advanced Search'}
+              label={isAdvancedSearchOpen ? 'Simple' : 'Advanced'}
               icon={<Icon icon="funnel" />}
               onClick={() => setIsAdvancedSearchOpen((prev) => !prev)}
             />
-            <TextInput
-              type="search"
-              label="Search Orders"
-              placeholder="Filter by Order ID, customer, address, plan, or Account ID..."
-              description="Partial text filters loaded orders; full 11-char Order ID (e.g. B0000000001) queries exact match."
-              startIcon={<Icon icon="search" />}
-              hasClear
-              width={360}
-              value={searchInput}
-              onChange={(value) => {
-                setSearchInput(value);
-                if (value === '') {
-                  setDebouncedSearch('');
-                }
-              }}
-              onEnter={() => setDebouncedSearch(trimmedSearch)}
-            />
           </HStack>
+
+          <TextInput
+            type="search"
+            label="Search Orders"
+            isLabelHidden
+            placeholder="Search Order ID, customer, or Account ID..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={300}
+            value={searchInput}
+            onChange={(value) => {
+              setSearchInput(value);
+              if (value === '') {
+                setDebouncedSearch('');
+              }
+            }}
+            onEnter={() => setDebouncedSearch(trimmedSearch)}
+          />
         </HStack>
 
         {isAdvancedSearchOpen && (
@@ -465,12 +419,9 @@ export function TechnicalOrdersSection({
         )}
       </VStack>
 
-      <OrderDetailDrawer
-        detail={orderDetail}
-        isOpen={detailOpen}
-        onOpenChange={handleDetailOpenChange}
-        isLoading={detailLoading}
-        error={detailError}
+      <OrderWorkflowDrawer
+        orderCode={workflowCode}
+        onClose={() => setWorkflowCode(null)}
       />
     </Card>
   );

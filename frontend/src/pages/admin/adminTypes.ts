@@ -72,7 +72,7 @@ export const ADMIN_SECTION_META: Record<AdminSection, AdminSectionMeta> = {
   employees: {
     title: 'Staff Accounts & Roles',
     tokenLabel: 'Employees',
-    subtitle: 'Inspect the staff roster and register department accounts for Admin, Retail, Technical, and Billing.',
+    subtitle: 'Manage Admin, Retail, Technical, TechLead, and Billing accounts.',
     countLabel: 'staff',
   },
   customers: {
@@ -150,6 +150,7 @@ export const STAFF_ROLE_OPTIONS: Array<{ value: StaffRole; label: string }> = [
   { value: 'Admin', label: 'Admin' },
   { value: 'Retail', label: 'Retail' },
   { value: 'Technical', label: 'Technical' },
+  { value: 'TechLead', label: 'Tech Lead' },
   { value: 'Billing', label: 'Billing' },
 ];
 

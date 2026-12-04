@@ -1,0 +1,88 @@
+# End-to-end HTTP smoke tests for TechLead role, 8-step order workflow, Survey/Installation reports,
+# Equipment Demand vs Stock, Overdue filtering, and strict RBAC enforcement.
+
+$techLead = SignIn 'TechLead'
+Check ($techLead.Token.Length -gt 0) 'TL01 techlead.demo signs in with cookie session and CSRF token'
+
+# Create a dedicated SKU to verify demand vs stock & activation stock deduction
+$tlProd = Call $admin '/products' 'POST' @{name='TechLead Workflow ONT';description='8-step smoke hardware';active=$true;quantityInStock=2;replacementPrice=80} 201
+$pubEquip = @(Call $guest '/public/equipment')
+Check (@($pubEquip | Where-Object id -eq $tlProd.id).Count -eq 1) 'TL02 /api/public/equipment exposes active hardware for order selection'
+
+# Step 1: Retail places request with selected equipment & confirms order
+$tlReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1;requestedProductId=$tlProd.id} 201
+Check ($tlReq.requestedProductId -eq $tlProd.id) 'TL03 Retail request snapshots requested equipment product'
+$tlOrder = Call $retail "/requests/$($tlReq.id)/confirm" 'POST' $null 201
+$tlCode = $tlOrder.code
+Check ($tlOrder.status -eq 'Pending') 'TL04 confirmed order starts in Pending awaiting Stage 1 deposit'
+
+# Verify Admin Equipment Demand reflects committed order
+$demandBefore = @((Call $admin '/admin/equipment-demand') | Where-Object productId -eq $tlProd.id)[0]
+Check ($demandBefore.committedQuantity -eq 1 -and $demandBefore.shortage -eq 0) 'TL05 /admin/equipment-demand tracks pre-activation hardware demand'
+
+# RBAC check: Technical cannot submit survey before Billing confirms Stage 1
+$null = Call $technical "/orders/$tlCode/survey-report" 'POST' @{distanceMeters=100;distanceOk=$true;serverAvailable=$true;proposedEquipmentFee=0;proposedInstallationFee=0;siteNotes='Too early'} 409
+
+# Step 2: Retail submits Stage 1 security deposit ($500 Broadband)
+$st1 = Call $retail "/orders/$tlCode/initial-payment" 'POST' @{amount=500;operationId="smoke-tl-s1-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='Cash';reference="TL-DEP-$tlCode";note='Counter deposit'}
+Check ($st1.order.status -eq 'PendingInitialBilling') 'TL06 Step 2 Retail deposit moves order to PendingInitialBilling'
+
+# RBAC check: TechLead & Technical cannot confirm Billing Stage 1
+$null = Call $techLead "/orders/$tlCode/initial-payment/confirm" 'POST' @{} 403
+$null = Call $technical "/orders/$tlCode/initial-payment/confirm" 'POST' @{} 403
+
+# Step 3: Billing confirms Stage 1 deposit -> SurveyPending
+$st3 = Call $billing "/orders/$tlCode/initial-payment/confirm" 'POST' @{note='Verified deposit in bank'}
+Check ($st3.order.status -eq 'SurveyPending' -and $st3.depositCollected -eq 500) 'TL07 Step 3 Billing confirms Stage 1 deposit and dispatches Technical survey'
+
+# Zero-PII public tracking exposes intermediate status without customer PII
+$pubTrack = Call $guest "/public/track/order/$tlCode"
+Check ($pubTrack.status -eq 'SurveyPending' -and $null -eq $pubTrack.customerName) 'TL08 public tracking reflects SurveyPending with Zero-PII'
+
+# Step 4: Technical submits Survey Report with materials
+$st4 = Call $technical "/orders/$tlCode/survey-report" 'POST' @{
+    distanceMeters=140; distanceOk=$true; serverAvailable=$true; recommendedProductId=$tlProd.id;
+    proposedEquipmentFee=20; proposedInstallationFee=30; siteNotes='Clean duct route';
+    materials=@(@{itemName='Fiber Drop Cable';unit='m';quantity=50;unitPrice=1.00;note='50m outdoor drop'})
+} 201
+Check ($st4.order.status -eq 'SurveySubmitted' -and $st4.surveyReports.Count -eq 1) 'TL09 Step 4 Technical submits Survey Report'
+$surveyMatId = $st4.surveyReports[0].materials[0].id
+
+# RBAC check: Technical cannot self-approve survey report
+$null = Call $technical "/orders/$tlCode/survey-report/review" 'POST' @{decision='Approved';approvedEquipmentFee=20;approvedInstallationFee=30} 403
+
+# Step 5: Tech Lead approves survey & locks repriced surcharges ($25 equip + $25 install + $50 materials = $100 + 12.24% tax = $112.24)
+$st5 = Call $techLead "/orders/$tlCode/survey-report/review" 'POST' @{
+    decision='Approved'; approvedEquipmentFee=25; approvedInstallationFee=25; reviewNote='Approved with repricing';
+    materials=@(@{id=$surveyMatId;approvedQuantity=50;approvedUnitPrice=1.00})
+}
+Check ($st5.order.status -eq 'PendingFinalBilling' -and $st5.additionalChargeSubtotal -eq 100 -and $st5.additionalChargeTax -eq 12.24 -and $st5.additionalChargeTotal -eq 112.24) 'TL10 Step 5 Tech Lead reprices surcharges with 12.24% service tax ($112.24)'
+
+# Step 6: Retail submits Stage 2 payment & Billing confirms -> ReadyForInstallation
+$null = Call $retail "/orders/$tlCode/final-payment" 'POST' @{amount=112.24;operationId="smoke-tl-s2-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='BankTransfer';reference="TL-STG2-$tlCode";note='Paid Stage 2 adjustment'}
+$st6 = Call $billing "/orders/$tlCode/final-payment/confirm" 'POST' @{note='Stage 2 verified'}
+Check ($st6.order.status -eq 'ReadyForInstallation' -and $st6.additionalChargePaid -eq 112.24) 'TL11 Step 6 Billing confirms Stage 2 payment and dispatches installation'
+
+# Step 7: Technical submits Installation Report with serial & delivered materials
+$tlSerial = "SN-SMOKE-$tlCode"
+$st7 = Call $technical "/orders/$tlCode/installation-report" 'POST' @{
+    assignedProductId=$tlProd.id; serialNumber=$tlSerial; equipmentQuantity=1; portOrLineCode='OLT-101-P09';
+    signalTestPassed=$true; measuredSpeedKbps=128; signalNote='-18 dBm verified';
+    customerRepresentative='Smoke Customer Rep'; customerAccepted=$true; handoverNote='Handed over cleanly';
+    materials=@(@{itemName='Fiber Drop Cable';unit='m';quantity=50;note='Installed & tested'})
+} 201
+Check ($st7.order.status -eq 'InstallationSubmitted' -and $st7.installationReports.Count -eq 1) 'TL12 Step 7 Technical submits Installation Report'
+
+# RBAC check: Technical cannot self-activate installation
+$null = Call $technical "/orders/$tlCode/installation-report/review" 'POST' @{decision='Approved';reviewNote='Unauthorized'} 403
+
+# Step 8: Tech Lead approves Installation Report & Activates -> Connected + 16-char Account ID + Stock deducted
+$st8 = Call $techLead "/orders/$tlCode/installation-report/review" 'POST' @{decision='Approved';reviewNote='Verified handover & activated'}
+Check ($st8.order.status -eq 'Connected' -and $st8.order.accountId.Length -eq 16) 'TL13 Step 8 Tech Lead activates connection with 16-char Account ID'
+$tlProdAfter = @((Call $admin '/products') | Where-Object id -eq $tlProd.id)[0]
+Check ($tlProdAfter.quantityInStock -eq 1) 'TL14 Tech Lead activation deducts hardware stock atomically'
+
+# Verify Tech Lead Overdue lifecycle filtering
+$null = Call $billing "/billing/accounts/$($st8.order.accountId)" 'POST' @{periodStart='2026-09-01T00:00:00Z';periodEnd='2026-10-01T00:00:00Z';dueDate='2026-10-15T00:00:00Z'}
+$overdueList = @(Call $techLead "/connections?code=$($st8.order.accountId)&overdueOnly=true")
+Check ($overdueList.Count -eq 1 -and $overdueList[0].isOverdue -eq $true -and $overdueList[0].overdueAmount -gt 0) 'TL15 Tech Lead overdueOnly filter flags past-due subscriber accounts'

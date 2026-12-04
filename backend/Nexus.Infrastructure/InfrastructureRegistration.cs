@@ -33,6 +33,7 @@ public static class InfrastructureRegistration
         services.AddScoped<ICustomerPortalStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IDepositStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IAdvanceStore>(provider => provider.GetRequiredService<EfNexusStore>());
+        services.AddScoped<IOrderWorkflowStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
         services.AddScoped<IPasswordService, IdentityPasswordService>();
         return services;

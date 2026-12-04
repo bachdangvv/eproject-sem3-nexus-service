@@ -58,7 +58,7 @@ public sealed class AdvanceService(IAdvanceStore store, IOperationsStore operati
         {
             // An optional quote must remain usable after activation; it never adds an activation prerequisite.
             if (!advance.PerConnectionAmount.HasValue || DepositService.IsClosed(order) ||
-                order.Status is not (OrderStatus.Feasible or OrderStatus.Connected))
+                order.Status is not (OrderStatus.Feasible or OrderStatus.PendingFinalBilling or OrderStatus.ReadyForInstallation or OrderStatus.InstallationSubmitted or OrderStatus.Connected))
                 throw new UseCaseException(UseCaseFailure.Conflict, "Collect only under a configured advance quote after feasibility and before closure.");
             if (input.Amount > advance.QuotedAmount - advance.ReceivedAmount)
                 throw new UseCaseException(UseCaseFailure.Conflict, "Collection exceeds the remaining advance quote.");

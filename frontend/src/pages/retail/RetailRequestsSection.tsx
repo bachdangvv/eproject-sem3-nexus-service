@@ -28,6 +28,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -44,6 +45,7 @@ import {
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
 import { getCities, getPlans } from '../../services/catalogApi';
+import { getPublicEquipment } from '../../services/publicApi';
 import {
   confirmRequest,
   createRequest,
@@ -55,6 +57,7 @@ import type {
   CustomerView,
   OrderView,
   PlanView,
+  PublicEquipmentOption,
   RequestView,
   ServiceTypeCode,
 } from '../../types/nexus';
@@ -87,6 +90,7 @@ export function RetailRequestsSection({
   const [customers, setCustomers] = useState<CustomerView[]>([]);
   const [plans, setPlans] = useState<PlanView[]>([]);
   const [cities, setCities] = useState<CityView[]>([]);
+  const [equipmentOptions, setEquipmentOptions] = useState<PublicEquipmentOption[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -97,6 +101,7 @@ export function RetailRequestsSection({
   const [customerLookupQuery, setCustomerLookupQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [selectedEquipmentId, setSelectedEquipmentId] = useState('');
   const [connectionCount, setConnectionCount] = useState('1');
   const [hasNexusLandline, setHasNexusLandline] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<RequestFieldErrors>({});
@@ -129,15 +134,17 @@ export function RetailRequestsSection({
     if (!isMountedRef.current) return;
     const seq = ++catalogSeqRef.current;
     try {
-      const [customerList, planList, cityList] = await Promise.all([
+      const [customerList, planList, cityList, equipList] = await Promise.all([
         getCustomers(),
         getPlans(),
         getCities(),
+        getPublicEquipment().catch(() => [] as PublicEquipmentOption[]),
       ]);
       if (!isMountedRef.current || seq !== catalogSeqRef.current) return;
       setCustomers(customerList);
       setPlans(planList.filter((p) => p.active));
       setCities(cityList);
+      setEquipmentOptions(equipList);
       setCatalogLoaded(true);
     } catch {
       if (!isMountedRef.current || seq !== catalogSeqRef.current) return;
@@ -299,6 +306,7 @@ export function RetailRequestsSection({
     setCustomerLookupQuery('');
     setSelectedCustomerId('');
     setSelectedPlanId('');
+    setSelectedEquipmentId('');
     setConnectionCount('1');
     setHasNexusLandline(false);
     setFieldErrors({});
@@ -341,11 +349,13 @@ export function RetailRequestsSection({
         planId: parsedPlanId,
         hasNexusLandline: isDialUpPlan ? hasNexusLandline : false,
         connectionCount: rawCount,
+        requestedProductId: selectedEquipmentId ? Number(selectedEquipmentId) : null,
       });
       if (!isMountedRef.current) return;
       setIsCreateOpen(false);
       setSelectedCustomerId('');
       setSelectedPlanId('');
+      setSelectedEquipmentId('');
       setConnectionCount('1');
       setHasNexusLandline(false);
       setFieldErrors({});
@@ -386,7 +396,7 @@ export function RetailRequestsSection({
       setConfirmTarget(null);
       setLastConfirmedOrder(order);
       toast({
-        body: `Confirmed order ${order.code} (Pending Technical feasibility assessment).`,
+        body: `Confirmed order ${order.code}. Ready for Stage 1 deposit.`,
       });
       confirmingRef.current = false;
       setConfirmingId(null);
@@ -474,13 +484,13 @@ export function RetailRequestsSection({
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(125),
+      width: pixel(80),
       align: 'end',
       renderCell: (row) => (
-        <Button
-          size="sm"
+        <ActionIconButton
+          action="confirm"
           variant="primary"
-          label="Confirm"
+          label="Confirm Order"
           isLoading={confirmingId === row.id}
           isDisabled={confirmingId !== null}
           onClick={() => {
@@ -493,16 +503,10 @@ export function RetailRequestsSection({
   ];
 
   return (
-    <Card padding={6}>
-      <VStack gap={5}>
+    <Card padding={5}>
+      <VStack gap={4}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <Badge variant="neutral" label={`${requests.length} awaiting confirmation`} />
-            <Text type="supporting">
-              Confirming a request assigns an 11-character Order ID in Pending status for Technical
-              feasibility assessment.
-            </Text>
-          </HStack>
+          <Badge variant="neutral" label={`${requests.length} awaiting confirmation`} />
 
           <HStack gap={2} vAlign="center" wrap="wrap">
             <Button
@@ -657,22 +661,20 @@ export function RetailRequestsSection({
                   <FormLayout>
                     <TextInput
                       type="search"
-                      label="Lookup Customer in Server Directory"
-                      placeholder="Type CUS code, name, or phone to search all customers..."
+                      label="Search Customer"
+                      placeholder="Name, phone, or CUS code..."
                       startIcon={<Icon icon="search" />}
                       hasClear
                       value={customerLookupQuery}
                       onChange={setCustomerLookupQuery}
-                      description="Queries the server customer directory (/api/customers?q=...) beyond the latest 100 profiles."
                     />
 
                     <Selector
-                      label="Active Customer"
-                      placeholder="Select an active customer..."
+                      label="Customer"
+                      placeholder="Select active customer..."
                       hasSearch
                       searchPlaceholder="Search CUS code, name, or phone..."
                       emptyText="No active customers found"
-                      description="Only ACTIVE subscribers are eligible for new connection requests."
                       isRequired
                       options={customerOptions}
                       value={selectedCustomerId}
@@ -688,10 +690,10 @@ export function RetailRequestsSection({
                     />
 
                     <Selector
-                      label="Active Service Plan"
-                      placeholder="Select a service plan..."
+                      label="Service Plan"
+                      placeholder="Select service plan..."
                       hasSearch
-                      searchPlaceholder="Search plan name or service type..."
+                      searchPlaceholder="Search plan..."
                       emptyText="No active plans available"
                       isRequired
                       options={planOptions}
@@ -712,24 +714,14 @@ export function RetailRequestsSection({
                     />
 
                     <CheckboxInput
-                      label="Customer has an existing Nexus landline"
-                      description={
-                        isDialUpPlan
-                          ? 'If checked, Technical evaluates internet feasibility only; if unchecked, Technical evaluates both landline and internet feasibility.'
-                          : 'Applicable only to Dial-Up (D) service plans.'
-                      }
+                      label="Existing Nexus landline (Dial-Up only)"
                       value={isDialUpPlan ? hasNexusLandline : false}
                       isDisabled={!isDialUpPlan}
-                      disabledMessage={
-                        !isDialUpPlan
-                          ? 'Existing Nexus landline applies only to Dial-Up (D) plans.'
-                          : undefined
-                      }
                       onChange={(checked) => setHasNexusLandline(checked)}
                     />
 
                     <TextInput
-                      label="Number of Connections (Lines)"
+                      label="Connections (Lines)"
                       placeholder="1"
                       inputMode="numeric"
                       value={connectionCount}
@@ -737,12 +729,26 @@ export function RetailRequestsSection({
                         setConnectionCount(value);
                         setFieldErrors((prev) => ({ ...prev, connectionCount: undefined }));
                       }}
-                      description="Security deposit discount per order: 10–14 lines: 25%; 15–24: 50%; 25–50: 75%; 51+: 100%. Plan rental remains payable in full."
+                      description="Bulk deposit waiver: 10–14 (25%), 15–24 (50%), 25–50 (75%), 51+ (100%)."
                       status={
                         fieldErrors.connectionCount
                           ? { type: 'error', message: fieldErrors.connectionCount }
                           : undefined
                       }
+                    />
+
+                    <Selector
+                      label="Equipment (Optional)"
+                      placeholder="None"
+                      options={[
+                        { value: '', label: 'None' },
+                        ...equipmentOptions.map((eq) => ({
+                          value: String(eq.id),
+                          label: `${eq.name} (${formatUsd(eq.replacementPrice)})`,
+                        })),
+                      ]}
+                      value={selectedEquipmentId}
+                      onChange={setSelectedEquipmentId}
                     />
                   </FormLayout>
                 </form>
@@ -894,7 +900,7 @@ export function RetailRequestsSection({
                   ? `Confirm Request #${confirmTarget.id}`
                   : 'Confirm Service Request'
               }
-              subtitle="Generate an 11-character Order ID and send to Technical assessment."
+              subtitle="Generate an Order ID and move to Stage 1 deposit."
               onOpenChange={(open) => {
                 if (!open && confirmingId === null) {
                   setConfirmTarget(null);
@@ -913,48 +919,39 @@ export function RetailRequestsSection({
                 />
 
                 {confirmTarget ? (
-                  <>
-                    <Text type="body">
-                      Confirming this request creates a Pending service order with a unique
-                      11-character Order ID and routes it to the Technical queue for feasibility
-                      evaluation.
-                    </Text>
-                    <Card variant="muted" padding={4}>
-                      <MetadataList columns={2}>
-                        <MetadataListItem label="Customer">
-                          {confirmTarget.customerName}
+                  <Card variant="muted" padding={4}>
+                    <MetadataList columns={2}>
+                      <MetadataListItem label="Customer">
+                        {confirmTarget.customerName}
+                      </MetadataListItem>
+                      <MetadataListItem label="Service Plan">
+                        <HStack gap={2} vAlign="center" wrap="wrap">
+                          <Text weight="semibold">{confirmTarget.planName}</Text>
+                          <ServiceTypeToken type={confirmTarget.type} />
+                        </HStack>
+                      </MetadataListItem>
+                      <MetadataListItem label="City">
+                        {formatCityDisplay(confirmTarget.cityCode)}
+                      </MetadataListItem>
+                      <MetadataListItem label="Rate">
+                        {formatPlanPriceWithCycle(
+                          confirmTarget.price,
+                          plansById.get(confirmTarget.planId)?.validityMonths,
+                        )}
+                      </MetadataListItem>
+                      <MetadataListItem label="Address">
+                        {confirmTarget.address}
+                      </MetadataListItem>
+                      <MetadataListItem label="Lines">
+                        {`${confirmTarget.connectionCount ?? 1} ${(confirmTarget.connectionCount ?? 1) > 1 ? 'lines' : 'line'}`}
+                      </MetadataListItem>
+                      {confirmTarget.requestedProductName && (
+                        <MetadataListItem label="Equipment">
+                          {confirmTarget.requestedProductName}
                         </MetadataListItem>
-                        <MetadataListItem label="Service Plan">
-                          <HStack gap={2} vAlign="center" wrap="wrap">
-                            <Text weight="semibold">{confirmTarget.planName}</Text>
-                            <ServiceTypeToken type={confirmTarget.type} />
-                          </HStack>
-                        </MetadataListItem>
-                        <MetadataListItem label="City Territory">
-                          {formatCityDisplay(confirmTarget.cityCode)}
-                        </MetadataListItem>
-                        <MetadataListItem label="Cycle Rate">
-                          {formatPlanPriceWithCycle(
-                            confirmTarget.price,
-                            plansById.get(confirmTarget.planId)?.validityMonths,
-                          )}
-                        </MetadataListItem>
-                        <MetadataListItem label="Installation Address">
-                          {confirmTarget.address}
-                        </MetadataListItem>
-                        <MetadataListItem label="Connections">
-                          {`${confirmTarget.connectionCount ?? 1} ${(confirmTarget.connectionCount ?? 1) > 1 ? 'lines (Bulk Order)' : 'line'}`}
-                        </MetadataListItem>
-                        <MetadataListItem label="Dial-Up Landline">
-                          {confirmTarget.type === 'D'
-                            ? confirmTarget.hasNexusLandline
-                              ? 'Existing Nexus landline'
-                              : 'Requires landline check'
-                            : 'Not applicable'}
-                        </MetadataListItem>
-                      </MetadataList>
-                    </Card>
-                  </>
+                      )}
+                    </MetadataList>
+                  </Card>
                 ) : null}
               </VStack>
             </LayoutContent>

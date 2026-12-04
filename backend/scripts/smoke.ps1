@@ -130,7 +130,7 @@ try {
     $technical = SignIn 'Technical'
     $billing = SignIn 'Billing'
     $employees = @(Call $admin '/employees')
-    Check ($employees.Count -eq 5 -and (@($employees | Where-Object { $_.username -eq 'customer.demo' -and $_.role -eq 'Customer' -and $_.customerId -eq 1 }).Count -eq 1)) 'admin employee list includes seeded customer.demo'
+    Check ($employees.Count -eq 6 -and (@($employees | Where-Object { $_.username -eq 'customer.demo' -and $_.role -eq 'Customer' -and $_.customerId -eq 1 }).Count -eq 1) -and (@($employees | Where-Object { $_.username -eq 'techlead.demo' -and $_.role -eq 'TechLead' }).Count -eq 1)) 'admin employee list includes seeded techlead.demo and customer.demo'
     $adminRecord = @($employees | Where-Object username -eq 'admin.demo')[0]
     $createdEmployee = Call $admin '/employees' 'POST' @{username='retail.extra';displayName='Retail Extra';role='Retail';password='Nexus-New-2026!'} 201
     Check ($createdEmployee.role -eq 'Retail' -and $createdEmployee.active -eq $true -and !$createdEmployee.passwordHash) 'admin employee creation'
@@ -626,7 +626,9 @@ try {
                 $firstBulkBill.taxAmount -eq [Math]::Round($expectedRental * [decimal]0.1224, 2)) "bulk $($bulkPlan.type) $count lines: deposit-only discount and full rental tax base"
 
             $null = Call $billing "$bulkRoute/payment" 'POST'
-            $nextBulkBill = Call $billing $bulkRoute 'POST' @{periodStart='2027-01-01T00:00:00Z';periodEnd='2027-02-01T00:00:00Z'}
+            $nextBulkStart = ([DateTimeOffset]::Parse($firstBulkBill.billingPeriodEnd)).UtcDateTime
+            $nextBulkEnd = $nextBulkStart.AddMonths(1)
+            $nextBulkBill = Call $billing $bulkRoute 'POST' @{periodStart=$nextBulkStart.ToString('o');periodEnd=$nextBulkEnd.ToString('o')}
             $storedFirst = @($nextBulkBill.invoices | Where-Object id -eq $firstBulkBill.invoiceId)[0]
             Check ($nextBulkBill.rentalAmount -eq $expectedRental -and $nextBulkBill.subtotal -eq $expectedRental -and
                 $nextBulkBill.depositAmount -eq 0 -and $nextBulkBill.discountAmount -eq 0 -and $nextBulkBill.discountPercent -eq 0 -and
@@ -642,7 +644,9 @@ try {
 
     # The last matrix account is Landline with 51 lines and an unpaid recurring bill of $7,155.30.
     # Usage/equipment are charged in full, and carried debt is not discounted or taxed again.
-    $usageBulkBill = Call $billing $bulkRoute 'POST' @{localMinutes=10;stdMinutes=2;mobileMinutes=3;equipmentFee=10.25;periodStart='2027-02-01T00:00:00Z';periodEnd='2027-03-01T00:00:00Z'}
+    $usageBulkStart = ([DateTimeOffset]::Parse($nextBulkBill.billingPeriodEnd)).UtcDateTime
+    $usageBulkEnd = $usageBulkStart.AddMonths(1)
+    $usageBulkBill = Call $billing $bulkRoute 'POST' @{localMinutes=10;stdMinutes=2;mobileMinutes=3;equipmentFee=10.25;periodStart=$usageBulkStart.ToString('o');periodEnd=$usageBulkEnd.ToString('o')}
     Check ($usageBulkBill.callUsageAmount -eq 14.50 -and $usageBulkBill.equipmentFee -eq 10.25 -and
         $usageBulkBill.subtotal -eq 6399.75 -and $usageBulkBill.taxAmount -eq 783.33 -and
         $usageBulkBill.previousDueBalance -eq 7155.30 -and $usageBulkBill.totalAmount -eq 14338.38 -and
@@ -718,10 +722,38 @@ try {
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Employee Restored';category='General';question='Login active again'} 201
     Check $true 'reactivated customer employee login and self-service restored'
 
+    # 17. TechLead 8-step order workflow, reports, equipment demand & overdue filter (on isolated server3)
+    $data3 = Join-Path $project ('data/smoke-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -Path $data3 -ItemType Directory | Out-Null
+    $origin3 = "http://127.0.0.1:$($Port + 2)"
+    $env:ConnectionStrings__Demo = "Data Source=$(Join-Path $data3 'smoke.db');Foreign Keys=True"
+    $server3 = Start-Process -FilePath $dotnet -ArgumentList @("`"$dll`"", '--demo', '--urls', $origin3) `
+        -WorkingDirectory (Join-Path $project 'Nexus.Api') -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $data3 'server.log') -RedirectStandardError (Join-Path $data3 'error.log')
+    $ready3 = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if ($server3.HasExited) { throw "Server3 exited. See $data3." }
+        try {
+            $response3 = Invoke-WebRequest "$origin3/api/session" -TimeoutSec 1 -UseBasicParsing
+            if ($response3.StatusCode -eq 200) { $ready3 = $true; break }
+        } catch { Start-Sleep -Milliseconds 400 }
+    }
+    Check $ready3 'isolated server3 ready for TechLead 8-step workflow tests'
+    $origin = $origin3
+    $admin = SignIn 'Admin'
+    $retail = SignIn 'Retail'
+    $technical = SignIn 'Technical'
+    $billing = SignIn 'Billing'
+    $guest = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
+    $guest.Token = (Call $guest '/session').csrfToken
+    $customer = (@(Call $retail '/customers') | Select-Object -First 1)
+    $bb = @((Call $retail '/plans') | Where-Object name -eq 'BB Basic')[0]
+    . (Join-Path $PSScriptRoot 'techlead-workflow-scenarios.ps1')
+
     $passed = $true
     Write-Host 'Smoke suite passed.'
 } catch {
-    Write-Host "Logs and isolated test data are in $data $(if ($data2) { "and $data2" })"
+    Write-Host "Logs and isolated test data are in $data $(if ($data2) { "and $data2" }) $(if ($data3) { "and $data3" })"
     throw
 } finally {
     $env:ConnectionStrings__Demo = $previousConnection
@@ -734,8 +766,13 @@ try {
         Stop-Process -Id $server2.Id -Force -ErrorAction SilentlyContinue
         $null = $server2.WaitForExit(3000)
     }
+    if ($server3 -and !$server3.HasExited) {
+        Stop-Process -Id $server3.Id -Force -ErrorAction SilentlyContinue
+        $null = $server3.WaitForExit(3000)
+    }
     if ($passed) {
         Remove-SmokeData $data
         Remove-SmokeData $data2
+        Remove-SmokeData $data3
     }
 }

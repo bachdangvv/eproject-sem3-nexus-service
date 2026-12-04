@@ -66,10 +66,13 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     public async Task<IReadOnlyList<ServiceRequest>> ListPendingRequestsAsync() =>
         await db.Requests.AsNoTracking().Where(request => !request.Confirmed)
             .Include(request => request.Customer).Include(request => request.Plan)
+            .Include(request => request.RequestedProduct)
             .OrderByDescending(request => request.Id).Take(100).ToListAsync();
 
     public Task<ServiceRequest?> FindRequestForConfirmationAsync(int id) =>
-        db.Requests.Include(request => request.Customer).Include(request => request.Plan).Include(request => request.Order)
+        db.Requests.Include(request => request.Customer).Include(request => request.Plan)
+            .Include(request => request.RequestedProduct)
+            .Include(request => request.Order)
             .ThenInclude(order => order!.Connection).SingleOrDefaultAsync(request => request.Id == id);
 
     public async Task<IReadOnlyList<ServiceOrder>> ListOrdersAsync(OrderNumber? number, OrderStatus? status) =>
@@ -130,10 +133,10 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         string? status,
         string? cityCode)
     {
-        var query = db.Orders.AsNoTracking()
+        var query = db.Orders.AsNoTracking().AsSplitQuery()
             .Include(o => o.Request).ThenInclude(r => r.Customer)
             .Include(o => o.Request).ThenInclude(r => r.Plan)
-            .Include(o => o.Connection)
+            .Include(o => o.Connection)!.ThenInclude(c => c!.Invoices)
             .Include(o => o.Deposit)
             .Where(o => o.Connection != null);
 
@@ -769,7 +772,25 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         await db.Products.AsNoTracking().OrderBy(p => p.Name).ToListAsync();
 
     public Task<int> CountPendingFeasibleOrdersNeedingConnectionAsync() =>
-        db.Orders.CountAsync(o => o.Status == OrderStatus.Feasible && o.Connection == null);
+        db.Orders.CountAsync(o =>
+            o.Connection == null &&
+            (o.Status == OrderStatus.Feasible ||
+             o.Status == OrderStatus.SurveyPending ||
+             o.Status == OrderStatus.SurveySubmitted ||
+             o.Status == OrderStatus.PendingFinalBilling ||
+             o.Status == OrderStatus.ReadyForInstallation ||
+             o.Status == OrderStatus.InstallationSubmitted));
+
+    public async Task<IReadOnlyList<ServiceOrder>> ListActivePreConnectionOrdersWithEquipmentAsync() =>
+        await db.Orders.AsNoTracking().AsSplitQuery()
+            .Include(o => o.Request)
+            .Include(o => o.SurveyReports)
+            .Where(o =>
+                o.Connection == null &&
+                o.Status != OrderStatus.Connected &&
+                o.Status != OrderStatus.NotFeasible &&
+                o.Status != OrderStatus.Cancelled)
+            .ToListAsync();
 
     public async Task<Dictionary<int, int>> GetProductAllocatedCountsAsync() =>
         await db.Connections.Where(c => c.AssignedProductId != null)
@@ -966,6 +987,7 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     private IQueryable<ServiceOrder> Orders() =>
         db.Orders.AsSplitQuery().Include(order => order.Request).ThenInclude(request => request.Customer)
             .Include(order => order.Request).ThenInclude(request => request.Plan)
+            .Include(order => order.Request).ThenInclude(request => request.RequestedProduct)
             .Include(order => order.Connection)
             .Include(order => order.Advance)
             .Include(order => order.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor);

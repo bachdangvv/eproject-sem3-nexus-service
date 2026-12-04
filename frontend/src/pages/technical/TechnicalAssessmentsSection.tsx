@@ -1,55 +1,47 @@
 /**
- * Technical site feasibility assessment queue and evaluation modal section.
+ * Step 4 (Technical): Field Survey Queue (SurveyPending) and structured Survey Report submission
+ * with proposed materials, recommended hardware, and optional file attachment archived in CustomerDocuments.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
+import { useCallback, useEffect, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { Center } from '@astryxdesign/core/Center';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
-import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
   ApiErrorBanner,
   CopyableId,
-  OrderDetailDrawer,
   OrderStatusPill,
   ServiceTypeToken,
+  formatUsd,
 } from '../../components/StatusViews';
-import { TablePaginationFooter } from '../../components/TablePagination';
-import { useClientPagination } from '../../hooks/useClientPagination';
-import { RoutePath, useRouter } from '../../router/router';
-import { assessOrder, getOrderDetail, getOrders } from '../../services/operationsApi';
-import { ApiError, type OrderDetailView, type OrderView } from '../../types/nexus';
-import {
-  extractErrorMessage,
-  extractFieldErrors,
-  MAX_ASSESSMENT_NOTE_LENGTH,
-  requiresLandlineCheck,
-  type OrderRow,
-  type TechnicalSectionProps,
-} from './technicalTypes';
+import { getTechnicalEquipment } from '../../services/inventoryApi';
+import { getTechnicalWorkflowQueue, submitSurveyReport } from '../../services/orderWorkflowApi';
+import type { EquipmentStockView, OrderWorkflowView } from '../../types/nexus';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import type { TechnicalSectionProps } from './technicalTypes';
 
-interface AssessmentFieldErrors {
-  distanceOk?: string;
-  serverAvailable?: string;
-  landlineFeasible?: string;
-  note?: string;
+interface MaterialDraft {
+  itemName: string;
+  unit: string;
+  quantity: string;
+  unitPrice: string;
+  note: string;
 }
 
 export function TechnicalAssessmentsSection({
@@ -58,621 +50,365 @@ export function TechnicalAssessmentsSection({
   onRefreshingChange,
 }: TechnicalSectionProps): JSX.Element {
   const toast = useToast();
-  const { navigate } = useRouter();
-
-  const [orders, setOrders] = useState<OrderView[]>([]);
-  const [searchInput, setSearchInput] = useState('');
+  const [queue, setQueue] = useState<OrderWorkflowView[]>([]);
+  const [products, setProducts] = useState<EquipmentStockView[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [lastAssessedOrder, setLastAssessedOrder] = useState<OrderView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drawerCode, setDrawerCode] = useState<string | null>(null);
 
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-
-  const [assessTarget, setAssessTarget] = useState<OrderView | null>(null);
-  const [distanceOk, setDistanceOk] = useState(false);
-  const [serverAvailable, setServerAvailable] = useState(false);
-  const [landlineFeasible, setLandlineFeasible] = useState(false);
-  const [note, setNote] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<AssessmentFieldErrors>({});
-  const [assessError, setAssessError] = useState<string | null>(null);
+  const [activeOrder, setActiveOrder] = useState<OrderWorkflowView | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState('120');
+  const [distanceOk, setDistanceOk] = useState(true);
+  const [serverAvailable, setServerAvailable] = useState(true);
+  const [landlineFeasible, setLandlineFeasible] = useState(true);
+  const [recommendedProductId, setRecommendedProductId] = useState<string>('');
+  const [proposedEquipmentFee, setProposedEquipmentFee] = useState('0');
+  const [proposedInstallationFee, setProposedInstallationFee] = useState('0');
+  const [siteNotes, setSiteNotes] = useState('');
+  const [materials, setMaterials] = useState<MaterialDraft[]>([]);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const isMountedRef = useRef(true);
-  const requestSeqRef = useRef(0);
-  const detailSeqRef = useRef(0);
-  const hasLoadedOnceRef = useRef(false);
-  const assessingRef = useRef(false);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  const loadPendingOrders = useCallback(
-    async (silent = false) => {
-      if (!isMountedRef.current) return;
-      const seq = ++requestSeqRef.current;
-      if (silent) {
-        onRefreshingChange(true);
-      } else {
-        setLoading(true);
-      }
-      setLoadError(null);
-      try {
-        const data = await getOrders({ status: 'Pending' });
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-        setOrders(data);
-        onCountChange(data.length);
-      } catch (err) {
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-        setLoadError(extractErrorMessage(err, 'Failed to load pending assessment queue.'));
-      } finally {
-        if (isMountedRef.current && seq === requestSeqRef.current) {
-          setLoading(false);
-          onRefreshingChange(false);
-        }
-      }
-    },
-    [onCountChange, onRefreshingChange],
-  );
-
-  useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
-    hasLoadedOnceRef.current = true;
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled && isMountedRef.current) {
-        return loadPendingOrders(isSilent);
-      }
-      return undefined;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadPendingOrders, refreshTrigger]);
-
-  const filteredOrders = useMemo<OrderRow[]>(() => {
-    const needle = searchInput.trim().toLowerCase();
-    return orders
-      .filter((order) => {
-        if (!needle) return true;
-        return (
-          order.code.toLowerCase().includes(needle) ||
-          order.request.customerName.toLowerCase().includes(needle) ||
-          order.request.cityCode.toLowerCase().includes(needle) ||
-          order.request.address.toLowerCase().includes(needle) ||
-          order.request.planName.toLowerCase().includes(needle)
-        );
-      })
-      .map((order) => ({ ...order }));
-  }, [orders, searchInput]);
-
-  const pagination = useClientPagination(filteredOrders, {
-    resetKey: searchInput.trim().toLowerCase(),
-  });
-
-  const handleOpenDetail = async (code: string) => {
-    const normalized = code.trim().toUpperCase();
-    if (!normalized) return;
-
-    const seq = ++detailSeqRef.current;
-    setDetailOpen(true);
-    setOrderDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
+  const load = useCallback(async () => {
+    setLoading(true);
+    onRefreshingChange(true);
+    setError(null);
     try {
-      const detail = await getOrderDetail(normalized);
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setOrderDetail(detail);
+      const [ordersData, equipData] = await Promise.all([
+        getTechnicalWorkflowQueue('survey'),
+        getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
+      ]);
+      setQueue(ordersData);
+      setProducts(equipData.filter((p) => p.active));
+      onCountChange(ordersData.length);
     } catch (err) {
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setDetailError(extractErrorMessage(err, `Could not load details for order ${normalized}.`));
+      setError(err instanceof Error ? err.message : 'Unable to load field survey queue.');
     } finally {
-      if (isMountedRef.current && seq === detailSeqRef.current) {
-        setDetailLoading(false);
-      }
+      setLoading(false);
+      onRefreshingChange(false);
     }
+  }, [onCountChange, onRefreshingChange]);
+
+  useEffect(() => {
+    void load();
+  }, [load, refreshTrigger]);
+
+  const openSurveyModal = (wf: OrderWorkflowView) => {
+    setActiveOrder(wf);
+    setDistanceMeters('120');
+    setDistanceOk(true);
+    setServerAvailable(true);
+    setLandlineFeasible(true);
+    setRecommendedProductId(wf.requestedProductId ? String(wf.requestedProductId) : '');
+    setProposedEquipmentFee('0');
+    setProposedInstallationFee('0');
+    setSiteNotes('');
+    setMaterials([]);
+    setAttachmentFile(null);
+    setSubmitError(null);
   };
 
-  const handleDetailOpenChange = (open: boolean) => {
-    setDetailOpen(open);
-    if (!open) {
-      detailSeqRef.current += 1;
-      setDetailLoading(false);
-    }
+  const addMaterialRow = () => {
+    setMaterials((prev) => [
+      ...prev,
+      { itemName: '', unit: 'm', quantity: '10', unitPrice: '1.50', note: '' },
+    ]);
   };
 
-  const openAssessDialog = (order: OrderView) => {
-    if (order.status !== 'Pending') return;
-    setAssessTarget(order);
-    setDistanceOk(false);
-    setServerAvailable(false);
-    setLandlineFeasible(false);
-    setNote('');
-    setFieldErrors({});
-    setAssessError(null);
+  const updateMaterialRow = (index: number, patch: Partial<MaterialDraft>) => {
+    setMaterials((prev) => prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
   };
 
-  const closeAssessDialog = () => {
-    if (submitting) return;
-    setAssessTarget(null);
-    setFieldErrors({});
-    setAssessError(null);
+  const removeMaterialRow = (index: number) => {
+    setMaterials((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const needsLandline = assessTarget ? requiresLandlineCheck(assessTarget) : false;
-  const willBeFeasible =
-    distanceOk && serverAvailable && (!needsLandline || landlineFeasible);
-
-  const handleAssessSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (assessingRef.current || submitting || !assessTarget) return;
-
-    const errors: AssessmentFieldErrors = {};
-    const trimmedNote = note.trim();
-
-    if (!willBeFeasible && trimmedNote.length === 0) {
-      errors.note = 'Enter the reason the order is not feasible.';
-    } else if (trimmedNote.length > MAX_ASSESSMENT_NOTE_LENGTH) {
-      errors.note = `Assessment note must be ${MAX_ASSESSMENT_NOTE_LENGTH} characters or fewer.`;
-    }
-
-    setFieldErrors(errors);
-    setAssessError(null);
-    if (Object.keys(errors).length > 0) {
-      return;
-    }
-
-    const targetCode = assessTarget.code;
-    assessingRef.current = true;
+  const handleSubmit = async () => {
+    if (!activeOrder) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      const updated = await assessOrder(targetCode, {
-        distanceOk,
-        serverAvailable,
-        landlineFeasible: needsLandline ? landlineFeasible : null,
-        note: trimmedNote.length > 0 ? trimmedNote : null,
-      });
-      if (!isMountedRef.current) return;
-      setAssessTarget(null);
-      setLastAssessedOrder(updated);
-      const outcomeLabel = updated.status === 'NotFeasible' ? 'Not Feasible' : updated.status;
+      const needsLandline =
+        activeOrder.order.request.type === 'D' && !activeOrder.order.request.hasNexusLandline;
+      const cleanedMaterials = materials
+        .filter((m) => m.itemName.trim().length > 0)
+        .map((m) => ({
+          itemName: m.itemName.trim(),
+          unit: m.unit.trim() || 'unit',
+          quantity: Number(m.quantity) || 1,
+          unitPrice: Number(m.unitPrice) || 0,
+          note: m.note.trim() || null,
+        }));
+
+      await submitSurveyReport(
+        activeOrder.order.code,
+        {
+          distanceMeters: distanceMeters.trim() ? Number(distanceMeters) : null,
+          distanceOk,
+          serverAvailable,
+          landlineFeasible: needsLandline ? landlineFeasible : null,
+          recommendedProductId: recommendedProductId ? Number(recommendedProductId) : null,
+          proposedEquipmentFee: Math.max(0, Number(proposedEquipmentFee) || 0),
+          proposedInstallationFee: Math.max(0, Number(proposedInstallationFee) || 0),
+          siteNotes: siteNotes.trim(),
+          materials: cleanedMaterials,
+        },
+        attachmentFile,
+      );
       toast({
-        body: `Assessed order ${updated.code}: ${outcomeLabel}.`,
+        body: `Submitted Survey Report for ${activeOrder.order.code}. Sent to Tech Lead for review & repricing.`,
       });
-      assessingRef.current = false;
-      setSubmitting(false);
-      void loadPendingOrders(true);
-      if (detailOpen && orderDetail?.order.code === updated.code) {
-        void handleOpenDetail(updated.code);
-      }
+      setActiveOrder(null);
+      await load();
     } catch (err) {
-      if (!isMountedRef.current) return;
-      const serverFields = extractFieldErrors(err);
-      setFieldErrors((prev) => ({
-        ...prev,
-        distanceOk: serverFields.distanceok ?? prev.distanceOk,
-        serverAvailable: serverFields.serveravailable ?? prev.serverAvailable,
-        landlineFeasible: serverFields.landlinefeasible ?? prev.landlineFeasible,
-        note: serverFields.note ?? prev.note,
-      }));
-      setAssessError(extractErrorMessage(err, `Could not submit assessment for ${targetCode}.`));
-      if (err instanceof ApiError && err.status === 409) {
-        void loadPendingOrders(true);
-      }
+      setSubmitError(err instanceof Error ? err.message : 'Unable to submit survey report.');
     } finally {
-      assessingRef.current = false;
-      if (isMountedRef.current) {
-        setSubmitting(false);
-      }
+      setSubmitting(false);
     }
   };
-
-  const columns: TableColumn<OrderRow>[] = [
-    {
-      key: 'code',
-      header: 'Order ID',
-      width: pixel(205),
-      renderCell: (row) => <CopyableId value={row.code} label="Order ID" />,
-    },
-    {
-      key: 'customer',
-      header: 'Customer & Site',
-      width: proportional(1.8, { minWidth: 210 }),
-      renderCell: (row) => (
-        <VStack gap={0.5}>
-          <Text weight="semibold">{row.request.customerName}</Text>
-          <Text type="supporting">
-            City {row.request.cityCode} - {row.request.address}
-          </Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.3, { minWidth: 155 }),
-      renderCell: (row) => (
-        <VStack gap={1}>
-          <Text type="body">{row.request.planName}</Text>
-          <ServiceTypeToken type={row.request.type} />
-        </VStack>
-      ),
-    },
-    {
-      key: 'landlineRequirement',
-      header: 'Landline Requirement',
-      width: proportional(1.4, { minWidth: 190 }),
-      renderCell: (row) =>
-        row.request.type === 'D' ? (
-          row.request.hasNexusLandline ? (
-            <VStack gap={0.5}>
-              <Token size="sm" color="teal" label="Existing Landline" />
-              <Text type="supporting">Internet check only</Text>
-            </VStack>
-          ) : (
-            <VStack gap={0.5}>
-              <Token size="sm" color="purple" label="Landline Check Required" />
-              <Text type="supporting">Landline + Internet check</Text>
-            </VStack>
-          )
-        ) : (
-          <Text type="supporting">Not applicable</Text>
-        ),
-    },
-    {
-      key: 'createdAt',
-      header: 'Placed',
-      width: pixel(160),
-      renderCell: (row) => <Timestamp value={row.createdAt} format="date_time" />,
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      width: pixel(175),
-      align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View"
-            onClick={() => void handleOpenDetail(row.code)}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Assess"
-            onClick={() => openAssessDialog(row)}
-          />
-        </HStack>
-      ),
-    },
-  ];
 
   return (
-    <Card padding={6}>
-      <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <Badge variant="neutral" label={`${filteredOrders.length} total`} />
-            <Text type="supporting">
-              Evaluate distance and server capacity for every Pending order before connection
-              activation.
-            </Text>
-          </HStack>
+    <VStack gap={4}>
+      <ApiErrorBanner title="Survey queue error" error={error} onDismiss={() => setError(null)} />
 
-          <TextInput
-            type="search"
-            label="Filter Pending Queue"
-            placeholder="Filter by Order ID, customer, city, address, or plan..."
-            startIcon={<Icon icon="search" />}
-            hasClear
-            width={340}
-            value={searchInput}
-            onChange={setSearchInput}
-          />
+      {loading ? (
+        <HStack gap={2} vAlign="center">
+          <Spinner size="md" label="Loading..." />
+          <Text type="supporting">Loading...</Text>
         </HStack>
-
-        {lastAssessedOrder ? (
-          <Banner
-            status={lastAssessedOrder.status === 'Feasible' ? 'success' : 'info'}
-            container="card"
-            collapsible={false}
-            isDismissable
-            onDismiss={() => setLastAssessedOrder(null)}
-            title={`Order ${lastAssessedOrder.code} Assessed`}
-            description={
-              lastAssessedOrder.status === 'Feasible'
-                ? `Marked Feasible for ${lastAssessedOrder.request.customerName}. Ready for connection activation.`
-                : `Marked Not Feasible for ${lastAssessedOrder.request.customerName}.`
-            }
-            endContent={
-              lastAssessedOrder.status === 'Feasible' ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Go to Connections"
-                  onClick={() => navigate(RoutePath.TECHNICAL_CONNECTIONS)}
-                />
-              ) : undefined
-            }
-          />
-        ) : null}
-
-        <ApiErrorBanner
-          title="Assessment queue error"
-          error={loadError}
-          onDismiss={() => setLoadError(null)}
-        />
-
-        {loading && orders.length === 0 ? (
-          <Center padding={8}>
-            <VStack gap={3} hAlign="center">
-              <Spinner size="lg" label="Loading pending orders..." />
-              <Text type="supporting">Loading Pending orders awaiting feasibility assessment...</Text>
-            </VStack>
-          </Center>
-        ) : (
-          <>
-            <Table<OrderRow>
-              aria-label="Pending Feasibility Assessments"
-              density="compact"
-              dividers="rows"
-              hasHover
-              idKey="code"
-              columns={columns}
-              data={pagination.paginatedItems}
-              rowIndexStart={pagination.rowIndexStart}
-              rowCount={pagination.totalItems}
-              emptyState={
-                <EmptyState
-                  title={
-                    searchInput.trim()
-                      ? 'No matching pending orders'
-                      : 'No pending orders to assess'
-                  }
-                  description={
-                    searchInput.trim()
-                      ? 'Try clearing the queue filter to view all Pending orders.'
-                      : 'All confirmed orders have already been assessed. New Retail confirmations will appear here.'
-                  }
-                  icon={<Icon icon="check" />}
-                  actions={
-                    searchInput.trim() ? (
+      ) : queue.length === 0 ? (
+        <Card padding={6}>
+          <EmptyState title="No pending surveys" icon={<Icon icon="info" />} />
+        </Card>
+      ) : (
+        <VStack gap={3}>
+          {queue.map((wf) => {
+            const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+            return (
+              <Card key={wf.order.code} padding={4}>
+                <VStack gap={3}>
+                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <CopyableId value={wf.order.code} label="Order Code" />
+                      <ServiceTypeToken type={wf.order.request.type} />
+                      <OrderStatusPill status={wf.order.status} />
+                      {lastSurvey?.decision === 'RejectedForResurvey' && (
+                        <Token size="sm" color="red" label="Re-Survey Requested" />
+                      )}
+                    </HStack>
+                    <HStack gap={2} wrap="wrap">
                       <Button
+                        size="sm"
                         variant="secondary"
-                        label="Clear Filter"
-                        onClick={() => setSearchInput('')}
+                        label="Workflow"
+                        onClick={() => setDrawerCode(wf.order.code)}
                       />
-                    ) : undefined
-                  }
-                />
-              }
-            />
-            <TablePaginationFooter
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              totalItems={pagination.totalItems}
-              onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
-              label="Pending assessments pagination"
-            />
-          </>
-        )}
-      </VStack>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        label="Submit Survey"
+                        onClick={() => openSurveyModal(wf)}
+                      />
+                    </HStack>
+                  </HStack>
 
-      <OrderDetailDrawer
-        detail={orderDetail}
-        isOpen={detailOpen}
-        onOpenChange={handleDetailOpenChange}
-        isLoading={detailLoading}
-        error={detailError}
-      />
+                  <MetadataList columns={2}>
+                    <MetadataListItem label="Customer & Address">
+                      {`${wf.order.request.customerName} · ${wf.order.request.address} (City ${wf.order.request.cityCode})`}
+                    </MetadataListItem>
+                    <MetadataListItem label="Plan & Requested Equipment">
+                      {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1} · Equipment: ${wf.requestedProductName || 'None'} · Deposit Confirmed: ${formatUsd(wf.depositCollected)}`}
+                    </MetadataListItem>
+                    {lastSurvey?.reviewNote && (
+                      <MetadataListItem label="Tech Lead Re-Survey Note">
+                        {lastSurvey.reviewNote}
+                      </MetadataListItem>
+                    )}
+                  </MetadataList>
+                </VStack>
+              </Card>
+            );
+          })}
+        </VStack>
+      )}
 
+      {/* Step 4 Survey Report Dialog */}
       <Dialog
-        isOpen={assessTarget !== null}
+        isOpen={Boolean(activeOrder)}
         onOpenChange={(open) => {
-          if (!open) closeAssessDialog();
+          if (!open && !submitting) setActiveOrder(null);
         }}
-        purpose="form"
-        width={540}
+        width={720}
       >
         <Layout
           header={
             <DialogHeader
-              title={assessTarget ? `Assess Feasibility - ${assessTarget.code}` : 'Assess Order'}
-              subtitle={
-                assessTarget
-                  ? `${assessTarget.request.customerName} - ${assessTarget.request.planName}`
-                  : 'Complete site feasibility criteria.'
-              }
+              title={`Field Survey Report · ${activeOrder?.order.code ?? ''}`}
               onOpenChange={(open) => {
-                if (!open) closeAssessDialog();
+                if (!open && !submitting) setActiveOrder(null);
               }}
             />
           }
           content={
             <LayoutContent>
-              <VStack gap={4}>
-                <ApiErrorBanner
-                  title="Assessment submission failed"
-                  error={assessError}
-                  onDismiss={() => setAssessError(null)}
-                />
+              {activeOrder && (
+                <VStack gap={4}>
+                  <ApiErrorBanner
+                    title="Submission failed"
+                    error={submitError}
+                    onDismiss={() => setSubmitError(null)}
+                  />
 
-                {assessTarget ? (
-                  <Card variant="muted" padding={4}>
-                    <MetadataList columns={2}>
-                      <MetadataListItem label="Order ID">
-                        <CopyableId value={assessTarget.code} label="Order ID" />
-                      </MetadataListItem>
-                      <MetadataListItem label="Customer">
-                        {assessTarget.request.customerName}
-                      </MetadataListItem>
-                      <MetadataListItem label="Service Plan">
-                        <HStack gap={2} vAlign="center" wrap="wrap">
-                          <Text weight="semibold">{assessTarget.request.planName}</Text>
-                          <ServiceTypeToken type={assessTarget.request.type} />
-                        </HStack>
-                      </MetadataListItem>
-                      <MetadataListItem label="Territory">
-                        City {assessTarget.request.cityCode}
-                      </MetadataListItem>
-                      <MetadataListItem label="Installation Address">
-                        {assessTarget.request.address}
-                      </MetadataListItem>
-                      <MetadataListItem label="Service Scope">
-                        {assessTarget.request.type === 'D'
-                          ? assessTarget.request.hasNexusLandline
-                            ? 'Existing Nexus PSTN (Internet check only)'
-                            : 'Dial-Up + New PSTN check required'
-                          : 'Standard distance and server check'}
-                      </MetadataListItem>
-                    </MetadataList>
-                  </Card>
-                ) : null}
-
-                <form id="assess-order-form" onSubmit={(e) => void handleAssessSubmit(e)}>
                   <FormLayout>
-                    <CheckboxInput
-                      label="Distance OK (within service loop limits)"
-                      value={distanceOk}
-                      onChange={(checked) => {
-                        setDistanceOk(checked);
-                        const nextFeasible =
-                          checked && serverAvailable && (!needsLandline || landlineFeasible);
-                        setFieldErrors((prev) => ({
-                          ...prev,
-                          distanceOk: undefined,
-                          note: nextFeasible ? undefined : prev.note,
-                        }));
-                      }}
-                      status={
-                        fieldErrors.distanceOk
-                          ? { type: 'error', message: fieldErrors.distanceOk }
-                          : undefined
-                      }
-                    />
-
-                    <CheckboxInput
-                      label="Server Available (port and capacity available)"
-                      value={serverAvailable}
-                      onChange={(checked) => {
-                        setServerAvailable(checked);
-                        const nextFeasible =
-                          distanceOk && checked && (!needsLandline || landlineFeasible);
-                        setFieldErrors((prev) => ({
-                          ...prev,
-                          serverAvailable: undefined,
-                          note: nextFeasible ? undefined : prev.note,
-                        }));
-                      }}
-                      status={
-                        fieldErrors.serverAvailable
-                          ? { type: 'error', message: fieldErrors.serverAvailable }
-                          : undefined
-                      }
-                    />
-
-                    {needsLandline ? (
-                      <CheckboxInput
-                        label="Landline Feasible (Nexus PSTN line feasible)"
-                        value={landlineFeasible}
-                        onChange={(checked) => {
-                          setLandlineFeasible(checked);
-                          const nextFeasible = distanceOk && serverAvailable && checked;
-                          setFieldErrors((prev) => ({
-                            ...prev,
-                            landlineFeasible: undefined,
-                            note: nextFeasible ? undefined : prev.note,
-                          }));
-                        }}
-                        status={
-                          fieldErrors.landlineFeasible
-                            ? { type: 'error', message: fieldErrors.landlineFeasible }
-                            : undefined
-                        }
+                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Loop / Cable Distance (meters)"
+                        inputMode="decimal"
+                        value={distanceMeters}
+                        onChange={setDistanceMeters}
                       />
-                    ) : assessTarget ? (
-                      <Text type="supporting">
-                        {assessTarget.request.type === 'D'
-                          ? 'Existing Nexus PSTN service verified. Only internet distance and server checks apply.'
-                          : 'PSTN feasibility check is not required for Broadband or Landline-only orders.'}
-                      </Text>
-                    ) : null}
+                      <Selector
+                        label="Recommended Equipment (Modem / Router)"
+                        value={recommendedProductId}
+                        onChange={setRecommendedProductId}
+                        options={[
+                          { value: '', label: 'No equipment required' },
+                          ...products.map((p) => ({
+                            value: String(p.id),
+                            label: `${p.name} (Stock: ${p.quantityInStock})`,
+                          })),
+                        ]}
+                      />
+                    </Grid>
 
-                    <Card variant="muted" padding={3}>
-                      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                        <Text weight="semibold">Computed Feasibility Outcome</Text>
-                        <OrderStatusPill status={willBeFeasible ? 'Feasible' : 'NotFeasible'} />
-                      </HStack>
-                    </Card>
+                    <VStack gap={2}>
+                      <CheckboxInput
+                        label="Distance within feasible threshold"
+                        value={distanceOk}
+                        onChange={setDistanceOk}
+                      />
+                      <CheckboxInput
+                        label="Server / distribution port available"
+                        value={serverAvailable}
+                        onChange={setServerAvailable}
+                      />
+                      {activeOrder.order.request.type === 'D' &&
+                        !activeOrder.order.request.hasNexusLandline && (
+                          <CheckboxInput
+                            label="Landline pair feasible (required for Dial-Up)"
+                            value={landlineFeasible}
+                            onChange={setLandlineFeasible}
+                          />
+                        )}
+                    </VStack>
+
+                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Proposed Equipment Surcharge (USD)"
+                        inputMode="decimal"
+                        value={proposedEquipmentFee}
+                        onChange={setProposedEquipmentFee}
+                      />
+                      <TextInput
+                        label="Proposed Installation Fee (USD)"
+                        inputMode="decimal"
+                        value={proposedInstallationFee}
+                        onChange={setProposedInstallationFee}
+                      />
+                    </Grid>
+
+                    <Divider />
+                    <HStack hAlign="between" vAlign="center">
+                      <Text type="eyebrow">PROPOSED MATERIALS & EXTRA HARDWARE</Text>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        label="+ Add Material"
+                        onClick={addMaterialRow}
+                      />
+                    </HStack>
+
+                    {materials.map((m, idx) => (
+                      <VStack key={idx} gap={2}>
+                        <Grid columns={{ minWidth: 160, max: 2 }} gap={2} align="end">
+                          <TextInput
+                            label="Material Name"
+                            placeholder="e.g. Drop Fiber Cable"
+                            value={m.itemName}
+                            onChange={(v) => updateMaterialRow(idx, { itemName: v })}
+                          />
+                          <Grid columns={{ minWidth: 70, max: 4 }} gap={2} align="end">
+                            <TextInput
+                              label="Unit"
+                              value={m.unit}
+                              onChange={(v) => updateMaterialRow(idx, { unit: v })}
+                            />
+                            <TextInput
+                              label="Qty"
+                              inputMode="decimal"
+                              value={m.quantity}
+                              onChange={(v) => updateMaterialRow(idx, { quantity: v })}
+                            />
+                            <TextInput
+                              label="Price ($)"
+                              inputMode="decimal"
+                              value={m.unitPrice}
+                              onChange={(v) => updateMaterialRow(idx, { unitPrice: v })}
+                            />
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label="Remove"
+                              onClick={() => removeMaterialRow(idx)}
+                            />
+                          </Grid>
+                        </Grid>
+                      </VStack>
+                    ))}
 
                     <TextArea
-                      label="Assessment Note"
-                      placeholder={
-                        willBeFeasible
-                          ? 'Optional engineering survey remarks...'
-                          : 'Required: explain why the order is Not Feasible...'
-                      }
-                      description={
-                        willBeFeasible
-                          ? 'Optional when Feasible (up to 500 characters).'
-                          : 'Required when Not Feasible (up to 500 characters).'
-                      }
-                      isRequired={!willBeFeasible}
-                      isOptional={willBeFeasible}
-                      rows={4}
-                      maxLength={MAX_ASSESSMENT_NOTE_LENGTH}
-                      value={note}
-                      onChange={(value) => {
-                        setNote(value);
-                        setFieldErrors((prev) => ({ ...prev, note: undefined }));
-                      }}
-                      status={
-                        fieldErrors.note
-                          ? { type: 'error', message: fieldErrors.note }
-                          : note.trim().length > MAX_ASSESSMENT_NOTE_LENGTH
-                            ? {
-                              type: 'error',
-                              message: `Assessment note must be ${MAX_ASSESSMENT_NOTE_LENGTH} characters or fewer.`,
-                            }
-                            : undefined
-                      }
+                      label="Site Notes"
+                      value={siteNotes}
+                      onChange={setSiteNotes}
+                      placeholder="Cable routing, junction box, or site notes..."
                     />
+
+                    <VStack gap={1}>
+                      <Text type="supporting">Attachment (Photo / PDF)</Text>
+                      <input
+                        type="file"
+                        accept=".pdf,image/jpeg,image/png,image/webp"
+                        onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
+                      />
+                    </VStack>
                   </FormLayout>
-                </form>
-              </VStack>
+                </VStack>
+              )}
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   label="Cancel"
                   isDisabled={submitting}
-                  onClick={closeAssessDialog}
+                  onClick={() => setActiveOrder(null)}
                 />
                 <Button
-                  type="submit"
-                  form="assess-order-form"
                   variant="primary"
-                  label="Submit Assessment"
+                  label="Submit Survey Report"
                   isLoading={submitting}
-                  isDisabled={submitting}
+                  onClick={() => void handleSubmit()}
                 />
               </HStack>
             </LayoutFooter>
           }
         />
       </Dialog>
-    </Card>
+
+      <OrderWorkflowDrawer orderCode={drawerCode} onClose={() => setDrawerCode(null)} />
+    </VStack>
   );
 }

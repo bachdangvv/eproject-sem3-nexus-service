@@ -64,6 +64,17 @@ public sealed record EquipmentStockView(
 
 public sealed record EquipmentInventorySummaryView(int PendingFeasibleOrders);
 
+/// <summary>Stock vs. active order demand projection for Admin procurement planning (spec: order equipment based on orders received).</summary>
+public sealed record EquipmentDemandView(
+    int ProductId,
+    string ProductName,
+    int QuantityInStock,
+    int CommittedOrdersCount,
+    int CommittedQuantity,
+    int IncomingPurchaseOrderQty,
+    int Shortage,
+    decimal ReplacementPrice);
+
 public sealed record EquipmentIncidentView(
     int Id,
     long ConnectionId,
@@ -431,6 +442,54 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
 
     public async Task<EquipmentInventorySummaryView> EquipmentSummaryAsync() =>
         new(await store.CountPendingFeasibleOrdersNeedingConnectionAsync());
+
+    /// <summary>Computes per-SKU equipment demand from active pre-activation orders against current stock and open Purchase Orders.</summary>
+    public async Task<IReadOnlyList<EquipmentDemandView>> EquipmentDemandAsync()
+    {
+        var products = await store.ListEquipmentProductsAsync();
+        var activeOrders = await store.ListActivePreConnectionOrdersWithEquipmentAsync();
+        var openPos = await store.ListPurchaseOrdersAsync("Ordered");
+
+        var committedQtyByProduct = new Dictionary<int, int>();
+        var committedOrdersByProduct = new Dictionary<int, int>();
+
+        foreach (var order in activeOrders)
+        {
+            var approvedSurveyProduct = order.SurveyReports
+                .Where(r => r.Decision == "Approved" && r.RecommendedProductId.HasValue)
+                .OrderByDescending(r => r.Version)
+                .Select(r => r.RecommendedProductId)
+                .FirstOrDefault();
+
+            var productId = approvedSurveyProduct ?? order.Request.RequestedProductId;
+            if (!productId.HasValue) continue;
+
+            var qty = Math.Max(1, order.Request.ConnectionCount);
+            committedQtyByProduct[productId.Value] = committedQtyByProduct.GetValueOrDefault(productId.Value, 0) + qty;
+            committedOrdersByProduct[productId.Value] = committedOrdersByProduct.GetValueOrDefault(productId.Value, 0) + 1;
+        }
+
+        var incomingByProduct = openPos
+            .GroupBy(po => po.ProductId)
+            .ToDictionary(g => g.Key, g => g.Sum(po => po.Quantity));
+
+        return products.Where(p => p.Active).Select(p =>
+        {
+            var committed = committedQtyByProduct.GetValueOrDefault(p.Id, 0);
+            var orderCount = committedOrdersByProduct.GetValueOrDefault(p.Id, 0);
+            var incoming = incomingByProduct.GetValueOrDefault(p.Id, 0);
+            var shortage = Math.Max(0, committed - p.QuantityInStock);
+            return new EquipmentDemandView(
+                p.Id,
+                p.Name,
+                p.QuantityInStock,
+                orderCount,
+                committed,
+                incoming,
+                shortage,
+                p.ReplacementPrice);
+        }).OrderByDescending(x => x.Shortage).ThenByDescending(x => x.CommittedQuantity).ThenBy(x => x.ProductName).ToArray();
+    }
 
     public async Task<IReadOnlyList<EquipmentIncidentView>> IncidentsAsync(bool? settled)
     {

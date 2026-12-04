@@ -6,10 +6,11 @@ public static class Roles
     public const string Admin = "Admin";
     public const string Retail = "Retail";
     public const string Technical = "Technical";
+    public const string TechLead = "TechLead";
     public const string Billing = "Billing";
     public const string Customer = "Customer";
-    public static readonly string[] Staff = [Admin, Retail, Technical, Billing];
-    public static readonly string[] All = [Admin, Retail, Technical, Billing, Customer];
+    public static readonly string[] Staff = [Admin, Retail, Technical, TechLead, Billing];
+    public static readonly string[] All = [Admin, Retail, Technical, TechLead, Billing, Customer];
 }
 
 /// <summary>User account with role assignment and optional retail shop or customer affiliation.</summary>
@@ -98,6 +99,9 @@ public sealed class ServiceRequest
     public decimal SnapshotStdCallRate { get; set; }
     public decimal SnapshotMobileMsgRate { get; set; }
     public int ConnectionCount { get; set; } = 1;
+    /// <summary>Optional modem/router selected when the request is placed (Broadband / Dial-Up).</summary>
+    public int? RequestedProductId { get; set; }
+    public Product? RequestedProduct { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public int CreatedById { get; set; }
     public int? RetailShopId { get; set; }
@@ -116,13 +120,30 @@ public sealed class ServiceRequest
         };
         order.History.Add(new OrderEvent
         {
-            Status = OrderStatus.Pending, ActorId = actorId, Note = "Retail confirmed the request."
+            Status = OrderStatus.Pending, ActorId = actorId, Note = "Retail confirmed the request. Awaiting initial security deposit submission."
         });
         return order;
     }
 }
 
-public enum OrderStatus { Pending, Feasible, NotFeasible, Connected, Cancelled }
+/// <summary>
+/// 8-step service order workflow states. Numeric values 0..4 are preserved for backward compatibility
+/// with existing database rows; new workflow states start at 5.
+/// </summary>
+public enum OrderStatus
+{
+    Pending = 0,
+    Feasible = 1,
+    NotFeasible = 2,
+    Connected = 3,
+    Cancelled = 4,
+    PendingInitialBilling = 5,
+    SurveyPending = 6,
+    SurveySubmitted = 7,
+    PendingFinalBilling = 8,
+    ReadyForInstallation = 9,
+    InstallationSubmitted = 10
+}
 
 public sealed class ServiceOrder
 {
@@ -132,13 +153,292 @@ public sealed class ServiceOrder
     public string Code => new OrderNumber(Request.Type, Id).ToString();
     public OrderStatus Status { get; private set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    // Post-survey additional charge summary approved by Tech Lead (Step 5) and settled in Step 6.
+    public decimal AdditionalChargeSubtotal { get; set; }
+    public decimal AdditionalChargeTax { get; set; }
+    public decimal AdditionalChargeTotal { get; set; }
+    public decimal AdditionalChargePaid { get; set; }
+    public decimal AdditionalChargeRefunded { get; set; }
+
     public Connection? Connection { get; set; }
     public SecurityDeposit? Deposit { get; set; }
     public AdvanceAccount? Advance { get; set; }
     public List<OrderEvent> History { get; set; } = [];
     public List<ServiceFeedback> Feedback { get; set; } = [];
+    public List<OrderStagePayment> StagePayments { get; set; } = [];
+    public List<SurveyReport> SurveyReports { get; set; } = [];
+    public List<InstallationReport> InstallationReports { get; set; } = [];
 
-    /// <summary>Evaluates technical feasibility (including landline availability for Dial-Up) and logs audit history.</summary>
+    /// <summary>Step 2: Retail submits initial deposit receipt (or 0 USD waiver declaration) for Billing confirmation.</summary>
+    public void SubmitInitialPayment(int actorId, string note)
+    {
+        if (Status != OrderStatus.Pending)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Initial payment can only be submitted while the order is Pending.");
+
+        Status = OrderStatus.PendingInitialBilling;
+        if (Deposit is not null) Deposit.Version++;
+        History.Add(new OrderEvent
+        {
+            Status = Status, ActorId = actorId, Note = string.IsNullOrWhiteSpace(note)
+                ? "Retail submitted initial security deposit payment for Billing confirmation."
+                : note.Trim()
+        });
+    }
+
+    /// <summary>Step 3 (Approve): Billing confirms initial deposit and dispatches order to Technical for field survey.</summary>
+    public void ConfirmInitialPayment(int actorId, string note)
+    {
+        if (Status != OrderStatus.PendingInitialBilling)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in PendingInitialBilling can be confirmed by Billing.");
+
+        Status = OrderStatus.SurveyPending;
+        if (Deposit is not null) Deposit.Version++;
+        History.Add(new OrderEvent
+        {
+            Status = Status, ActorId = actorId, Note = string.IsNullOrWhiteSpace(note)
+                ? "Billing confirmed initial deposit payment. Dispatched to Technical for field survey."
+                : note.Trim()
+        });
+    }
+
+    /// <summary>Step 3 (Reject): Billing rejects the submitted Stage 1 receipt and returns the order to Retail.</summary>
+    public void RejectInitialPayment(int actorId, string reason)
+    {
+        if (Status != OrderStatus.PendingInitialBilling)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in PendingInitialBilling can be rejected.");
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Enter the rejection reason.");
+
+        Status = OrderStatus.Pending;
+        if (Deposit is not null) Deposit.Version++;
+        History.Add(new OrderEvent
+        {
+            Status = Status, ActorId = actorId, Note = $"Billing rejected initial payment: {reason.Trim()}"
+        });
+    }
+
+    /// <summary>Step 4: Technical submits a structured field survey report for Tech Lead review.</summary>
+    public void SubmitSurveyReport(SurveyReport report, int actorId)
+    {
+        if (Status != OrderStatus.SurveyPending)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "A survey report can only be submitted when the order is in SurveyPending.");
+
+        var needsLandline = Request.Type == "D" && !Request.HasNexusLandline;
+        if (needsLandline && report.LandlineFeasible is null)
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Check landline feasibility for this Dial-Up order.");
+
+        SurveyReports.Add(report);
+        Status = OrderStatus.SurveySubmitted;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = string.IsNullOrWhiteSpace(report.SiteNotes)
+                ? $"Technical submitted Survey Report v{report.Version}."
+                : $"Technical submitted Survey Report v{report.Version}: {report.SiteNotes.Trim()}",
+            DistanceOk = report.DistanceOk,
+            ServerAvailable = report.ServerAvailable,
+            LandlineFeasible = needsLandline ? report.LandlineFeasible : null
+        });
+    }
+
+    /// <summary>Step 5: Tech Lead reviews the latest SurveyReport, decides feasibility, and locks post-survey additional charges (with 12.24% tax).</summary>
+    public void ReviewSurveyReport(
+        SurveyReport report,
+        string decision,
+        decimal approvedEquipmentFee,
+        decimal approvedMaterialFee,
+        decimal approvedInstallationFee,
+        string? reviewNote,
+        int actorId)
+    {
+        if (Status != OrderStatus.SurveySubmitted)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in SurveySubmitted can be reviewed by Tech Lead.");
+
+        if (decision == "RejectedForResurvey")
+        {
+            if (string.IsNullOrWhiteSpace(reviewNote))
+                throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Enter instructions explaining why a re-survey is required.");
+
+            report.Decision = "RejectedForResurvey";
+            report.ReviewedById = actorId;
+            report.ReviewedAt = DateTime.UtcNow;
+            report.ReviewNote = reviewNote.Trim();
+            Status = OrderStatus.SurveyPending;
+            History.Add(new OrderEvent
+            {
+                Status = Status, ActorId = actorId, Note = $"Tech Lead requested re-survey (v{report.Version}): {reviewNote.Trim()}"
+            });
+            return;
+        }
+
+        if (decision == "NotFeasible")
+        {
+            if (string.IsNullOrWhiteSpace(reviewNote))
+                throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Enter the reason the order is not feasible.");
+
+            report.Decision = "NotFeasible";
+            report.ReviewedById = actorId;
+            report.ReviewedAt = DateTime.UtcNow;
+            report.ReviewNote = reviewNote.Trim();
+            Status = OrderStatus.NotFeasible;
+            if (Deposit is not null) Deposit.Version++;
+            if (Advance is not null) Advance.Version++;
+            History.Add(new OrderEvent
+            {
+                Status = Status,
+                ActorId = actorId,
+                Note = $"Tech Lead marked Not Feasible (Survey v{report.Version}): {reviewNote.Trim()}",
+                DistanceOk = report.DistanceOk,
+                ServerAvailable = report.ServerAvailable,
+                LandlineFeasible = report.LandlineFeasible
+            });
+            return;
+        }
+
+        if (decision != "Approved")
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Decision must be Approved, RejectedForResurvey, or NotFeasible.");
+
+        var needsLandline = Request.Type == "D" && !Request.HasNexusLandline;
+        if (!report.DistanceOk || !report.ServerAvailable || (needsLandline && report.LandlineFeasible != true))
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Cannot approve feasibility when distance, server, or required Dial-Up landline check failed.");
+
+        if (approvedEquipmentFee < 0 || approvedMaterialFee < 0 || approvedInstallationFee < 0)
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Approved fees cannot be negative.");
+
+        var subtotal = decimal.Round(approvedEquipmentFee + approvedMaterialFee + approvedInstallationFee, 2);
+        var taxAmount = decimal.Round(subtotal * FinancialConstants.ServiceTaxRate, 2);
+        var total = subtotal + taxAmount;
+
+        report.Decision = "Approved";
+        report.ReviewedById = actorId;
+        report.ReviewedAt = DateTime.UtcNow;
+        report.ReviewNote = reviewNote?.Trim();
+        report.ApprovedEquipmentFee = decimal.Round(approvedEquipmentFee, 2);
+        report.ApprovedMaterialFee = decimal.Round(approvedMaterialFee, 2);
+        report.ApprovedInstallationFee = decimal.Round(approvedInstallationFee, 2);
+        report.ApprovedSubtotal = subtotal;
+        report.TaxRate = FinancialConstants.ServiceTaxRate;
+        report.TaxAmount = taxAmount;
+        report.ApprovedAdditionalTotal = total;
+
+        AdditionalChargeSubtotal = subtotal;
+        AdditionalChargeTax = taxAmount;
+        AdditionalChargeTotal = total;
+
+        Status = OrderStatus.PendingFinalBilling;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = $"Tech Lead approved Survey v{report.Version} and locked post-survey charges (${total:0.00} incl. 12.24% tax)." +
+                   (string.IsNullOrWhiteSpace(reviewNote) ? "" : $" {reviewNote.Trim()}"),
+            DistanceOk = report.DistanceOk,
+            ServerAvailable = report.ServerAvailable,
+            LandlineFeasible = needsLandline ? report.LandlineFeasible : null
+        });
+    }
+
+    /// <summary>Step 6: Billing confirms final post-survey payment (or $0 confirmation) and dispatches Technical to install.</summary>
+    public void ConfirmFinalPayment(int actorId, decimal confirmedAmount, string note)
+    {
+        if (Status != OrderStatus.PendingFinalBilling)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Final payment can only be confirmed when the order is in PendingFinalBilling.");
+
+        if (AdditionalChargePaid + confirmedAmount < AdditionalChargeTotal)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Confirmed final payment does not cover the approved post-survey total.");
+
+        AdditionalChargePaid = decimal.Round(AdditionalChargePaid + confirmedAmount, 2);
+        Status = OrderStatus.ReadyForInstallation;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = string.IsNullOrWhiteSpace(note)
+                ? $"Billing confirmed Stage 2 payment (${confirmedAmount:0.00}). Dispatched to Technical for installation."
+                : note.Trim()
+        });
+    }
+
+    /// <summary>Step 7: Technical submits a structured installation and handover report for Tech Lead acceptance.</summary>
+    public void SubmitInstallationReport(InstallationReport report, int actorId)
+    {
+        if (Status != OrderStatus.ReadyForInstallation)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "An installation report can only be submitted when the order is ReadyForInstallation.");
+        if (!report.SignalTestPassed)
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Signal test must pass before submitting the installation report.");
+        if (!report.CustomerAccepted)
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Customer handover acceptance is required before submitting the installation report.");
+
+        InstallationReports.Add(report);
+        Status = OrderStatus.InstallationSubmitted;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = string.IsNullOrWhiteSpace(report.HandoverNote)
+                ? $"Technical submitted Installation Report v{report.Version}."
+                : $"Technical submitted Installation Report v{report.Version}: {report.HandoverNote.Trim()}"
+        });
+    }
+
+    /// <summary>Step 8 (Reject): Tech Lead rejects the installation report and sends it back to Technical for rework.</summary>
+    public void RejectInstallationReport(InstallationReport report, string reason, int actorId)
+    {
+        if (Status != OrderStatus.InstallationSubmitted)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in InstallationSubmitted can be rejected for rework.");
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new DomainRuleException(DomainRuleFailure.InvalidInput, "Enter the rework reason.");
+
+        report.Decision = "RejectedForRework";
+        report.ReviewedById = actorId;
+        report.ReviewedAt = DateTime.UtcNow;
+        report.ReviewNote = reason.Trim();
+        Status = OrderStatus.ReadyForInstallation;
+        History.Add(new OrderEvent
+        {
+            Status = Status, ActorId = actorId, Note = $"Tech Lead returned installation v{report.Version} for rework: {reason.Trim()}"
+        });
+    }
+
+    /// <summary>Step 8 (Approve & Activate): Tech Lead accepts the installation report and activates the Connection (generating the 16-char Account ID).</summary>
+    public void ApproveInstallationAndActivate(InstallationReport report, string? reviewNote, int actorId)
+    {
+        if (Status != OrderStatus.InstallationSubmitted)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in InstallationSubmitted can be activated by Tech Lead.");
+
+        if (Deposit is null || Deposit.NeedsReconciliation || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Full security deposit must be confirmed by Billing before activation.");
+        if (AdditionalChargePaid < AdditionalChargeTotal)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Approved post-survey charges must be confirmed by Billing before activation.");
+
+        Deposit.Version++;
+        if (Advance is not null) Advance.Version++;
+
+        report.Decision = "Approved";
+        report.ReviewedById = actorId;
+        report.ReviewedAt = DateTime.UtcNow;
+        report.ReviewNote = reviewNote?.Trim();
+
+        Connection = new Connection
+        {
+            Type = Request.Type,
+            CityCode = Request.CityCode,
+            AssignedProductId = report.AssignedProductId
+        };
+        Status = OrderStatus.Connected;
+        History.Add(new OrderEvent
+        {
+            Status = Status,
+            ActorId = actorId,
+            Note = report.AssignedProductId.HasValue
+                ? $"Tech Lead approved Installation Report v{report.Version} and activated the connection with equipment #{report.AssignedProductId.Value}."
+                : $"Tech Lead approved Installation Report v{report.Version} and activated the connection."
+        });
+    }
+
+    /// <summary>Legacy assessment transition kept only for migration/unit verification of historical Feasible orders.</summary>
     public void Assess(bool? distanceOk, bool? serverAvailable, bool? landlineFeasible, string? note, int actorId)
     {
         if (Status != OrderStatus.Pending)
@@ -161,11 +461,11 @@ public sealed class ServiceOrder
         });
     }
 
-    /// <summary>Activates a Feasible order into a Connected subscriber account with optional equipment allocation.</summary>
+    /// <summary>Legacy activation transition kept for historical Feasible orders migrated from prior releases.</summary>
     public void Activate(int actorId, int? productId = null)
     {
         if (Status != OrderStatus.Feasible)
-            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only Feasible orders can be connected.");
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Use Tech Lead installation approval to activate orders in the 8-step workflow.");
 
         if (Deposit is null || Deposit.NeedsReconciliation || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Collect the full security deposit or reconcile legacy evidence before activation.");
@@ -182,12 +482,12 @@ public sealed class ServiceOrder
         History.Add(new OrderEvent
         {
             Status = Status, ActorId = actorId, Note = productId.HasValue
-                ? $"Technical activated the connection with equipment #{productId.Value}."
-                : "Technical activated the connection."
+                ? $"Tech Lead activated the connection with equipment #{productId.Value}."
+                : "Tech Lead activated the connection."
         });
     }
 
-    /// <summary>Closes an unconnected order; a collected deposit remains available for Billing to refund.</summary>
+    /// <summary>Closes an unconnected order; collected deposit and Stage 2 charges remain refundable by Billing.</summary>
     public void Cancel(string reason, int actorId)
     {
         if (Connection is not null || Status == OrderStatus.Connected)

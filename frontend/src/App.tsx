@@ -40,6 +40,7 @@ import { BillingPortal } from './pages/billing/BillingPortal';
 import { CustomerPortal } from './pages/customer/CustomerPortal';
 import { RetailPortal } from './pages/retail/RetailPortal';
 import { TechnicalPortal } from './pages/technical/TechnicalPortal';
+import { TechLeadPortal } from './pages/techlead/TechLeadPortal';
 import {
   RoleGuard,
   RoutePath,
@@ -242,30 +243,36 @@ function SignInPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        label="Fill customer.demo"
+                        label="customer.demo"
                         onClick={() => fillDemoCredentials('customer.demo')}
                       />
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
                         label="admin.demo"
                         onClick={() => fillDemoCredentials('admin.demo')}
                       />
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
                         label="retail.demo"
                         onClick={() => fillDemoCredentials('retail.demo')}
                       />
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
                         label="technical.demo"
                         onClick={() => fillDemoCredentials('technical.demo')}
                       />
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
+                        label="techlead.demo"
+                        onClick={() => fillDemoCredentials('techlead.demo')}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
                         label="billing.demo"
                         onClick={() => fillDemoCredentials('billing.demo')}
                       />
@@ -306,10 +313,16 @@ function NexusAppContent() {
     path.startsWith('/admin') ||
     path.startsWith('/retail') ||
     path.startsWith('/technical') ||
+    path.startsWith('/tech-lead') ||
     path.startsWith('/billing') ||
     path.startsWith('/customer');
   const isInOwnWorkspace = Boolean(
-    authenticatedRole && path.startsWith(`/${authenticatedRole.toLowerCase()}`),
+    authenticatedRole &&
+      path.startsWith(
+        authenticatedRole === 'TechLead'
+          ? '/tech-lead'
+          : `/${authenticatedRole.toLowerCase()}`,
+      ),
   );
   const showSideNav = Boolean(authenticatedRole) && isWorkspaceRoute;
   const sidebarTitle =
@@ -319,11 +332,13 @@ function NexusAppContent() {
         ? 'RETAIL OUTLET'
         : authenticatedRole === 'Technical'
           ? 'TECHNICAL DEPARTMENT'
-          : authenticatedRole === 'Billing'
-            ? 'BILLING DEPARTMENT'
-            : authenticatedRole === 'Customer'
-              ? 'CUSTOMER PORTAL'
-              : null;
+          : authenticatedRole === 'TechLead'
+            ? 'TECH LEAD'
+            : authenticatedRole === 'Billing'
+              ? 'BILLING DEPARTMENT'
+              : authenticatedRole === 'Customer'
+                ? 'CUSTOMER PORTAL'
+                : null;
   const publicMaxWidth = path === RoutePath.TRACK ? 880 : 1280;
 
   const renderRoute = () => {
@@ -615,6 +630,53 @@ function NexusAppContent() {
           </RoleGuard>
         );
 
+      case RoutePath.TECH_LEAD:
+      case RoutePath.TECH_LEAD_SURVEYS:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="surveys" />
+          </RoleGuard>
+        );
+      case RoutePath.TECH_LEAD_ACTIVATIONS:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="activations" />
+          </RoleGuard>
+        );
+      case RoutePath.TECH_LEAD_LIFECYCLE:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="lifecycle" />
+          </RoleGuard>
+        );
+      case RoutePath.TECH_LEAD_ORDERS:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="orders" />
+          </RoleGuard>
+        );
+      case RoutePath.TECH_LEAD_PLAN_CHANGES:
+        return (
+          <RoleGuard
+            allowedRole="TechLead"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <TechLeadPortal section="plan-changes" />
+          </RoleGuard>
+        );
+
       case RoutePath.BILLING:
       case RoutePath.BILLING_ACCOUNTS:
       case RoutePath.BILLING_REGISTRY:
@@ -624,6 +686,15 @@ function NexusAppContent() {
             accessDenied={(role) => <AccessDeniedView currentRole={role} />}
           >
             <BillingPortal section="accounts" />
+          </RoleGuard>
+        );
+      case RoutePath.BILLING_CONFIRMATIONS:
+        return (
+          <RoleGuard
+            allowedRole="Billing"
+            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+          >
+            <BillingPortal section="confirmations" />
           </RoleGuard>
         );
       case RoutePath.BILLING_PAYMENTS:
@@ -920,6 +991,43 @@ function NexusAppContent() {
               </SideNavSection>
             )}
 
+            {authenticatedRole === 'TechLead' && (
+              <SideNavSection title="Tech Lead" isHeaderHidden>
+                <SideNavItem
+                  label="Survey Reviews & Repricing"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:assessments" /> : undefined}
+                  href={RoutePath.TECH_LEAD_SURVEYS}
+                  isSelected={
+                    path === RoutePath.TECH_LEAD || path === RoutePath.TECH_LEAD_SURVEYS
+                  }
+                />
+                <SideNavItem
+                  label="Activations & Handover"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:connections" /> : undefined}
+                  href={RoutePath.TECH_LEAD_ACTIVATIONS}
+                  isSelected={path === RoutePath.TECH_LEAD_ACTIVATIONS}
+                />
+                <SideNavItem
+                  label="Lifecycle & Overdue"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:lifecycle" /> : undefined}
+                  href={RoutePath.TECH_LEAD_LIFECYCLE}
+                  isSelected={path === RoutePath.TECH_LEAD_LIFECYCLE}
+                />
+                <SideNavItem
+                  label="All Orders"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
+                  href={RoutePath.TECH_LEAD_ORDERS}
+                  isSelected={path === RoutePath.TECH_LEAD_ORDERS}
+                />
+                <SideNavItem
+                  label="Plan Changes"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:plans" /> : undefined}
+                  href={RoutePath.TECH_LEAD_PLAN_CHANGES}
+                  isSelected={path === RoutePath.TECH_LEAD_PLAN_CHANGES}
+                />
+              </SideNavSection>
+            )}
+
             {authenticatedRole === 'Billing' && (
               <SideNavSection title="Billing Department" isHeaderHidden>
                 <SideNavItem
@@ -932,6 +1040,12 @@ function NexusAppContent() {
                     path === RoutePath.BILLING_PAYMENTS ||
                     path === RoutePath.BILLING_REGISTRY
                   }
+                />
+                <SideNavItem
+                  label="Order Confirmations"
+                  icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
+                  href={RoutePath.BILLING_CONFIRMATIONS}
+                  isSelected={path === RoutePath.BILLING_CONFIRMATIONS}
                 />
                 <SideNavItem
                   label="Security Deposits"

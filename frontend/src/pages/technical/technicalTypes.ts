@@ -27,45 +27,39 @@ export interface TechnicalSectionMeta {
 
 export const TECHNICAL_SECTION_META: Record<TechnicalSection, TechnicalSectionMeta> = {
   assessments: {
-    title: 'Feasibility Assessments',
-    tokenLabel: 'Assessments',
-    subtitle:
-      'Evaluate Pending orders for loop distance, server port capacity, and Dial-Up landline feasibility.',
+    title: 'Field Surveys',
+    tokenLabel: 'Surveys',
+    subtitle: '',
     countLabel: 'pending',
   },
   connections: {
-    title: 'Connection Activation',
-    tokenLabel: 'Connections',
-    subtitle:
-      'Activate Feasible orders to provision subscriber lines and generate 16-character Account IDs.',
+    title: 'Installations',
+    tokenLabel: 'Installations',
+    subtitle: '',
     countLabel: 'ready',
   },
   equipment: {
-    title: 'Equipment & Maintenance',
+    title: 'Equipment & Incidents',
     tokenLabel: 'Equipment',
-    subtitle:
-      'Monitor hardware stock in hand, replacement fees, and record customer-damaged equipment incidents.',
+    subtitle: '',
     countLabel: 'incidents',
   },
   orders: {
-    title: 'Technical Orders Registry',
-    tokenLabel: 'All Orders',
-    subtitle:
-      'Inspect all service orders across Pending, Feasible, Not Feasible, and Connected states with full audit history.',
+    title: 'All Orders',
+    tokenLabel: 'Orders',
+    subtitle: '',
     countLabel: 'orders',
   },
   lifecycle: {
-    title: 'Subscriber Connection Lifecycle',
+    title: 'Connections',
     tokenLabel: 'Lifecycle',
-    subtitle:
-      'Manage active subscriber lines, execute temporary suspensions, line reactivations, and permanent terminations with deposit refund determination.',
+    subtitle: '',
     countLabel: 'connections',
   },
   'plan-changes': {
-    title: 'Subscriber Plan Change Reviews',
+    title: 'Plan Changes',
     tokenLabel: 'Plan Changes',
-    subtitle:
-      'Review, approve, or reject subscriber service plan migration requests and update active line tariffs.',
+    subtitle: '',
     countLabel: 'requests',
   },
 };
@@ -83,10 +77,16 @@ export const ORDER_STATUS_FILTER_ITEMS: Array<{
   label: string;
 }> = [
   { value: 'ALL', label: 'All' },
-  { value: 'Pending', label: 'Pending' },
-  { value: 'Feasible', label: 'Feasible' },
+  { value: 'Pending', label: 'Pending Deposit' },
+  { value: 'PendingInitialBilling', label: 'Stage 1 Confirm' },
+  { value: 'SurveyPending', label: 'Survey Pending' },
+  { value: 'SurveySubmitted', label: 'Survey Review' },
+  { value: 'PendingFinalBilling', label: 'Stage 2 Confirm' },
+  { value: 'ReadyForInstallation', label: 'Ready to Install' },
+  { value: 'InstallationSubmitted', label: 'Activation Review' },
   { value: 'NotFeasible', label: 'Not Feasible' },
   { value: 'Connected', label: 'Connected' },
+  { value: 'Cancelled', label: 'Cancelled' },
 ];
 
 export const ORDER_CODE_REGEX = /^[DBT][0-9]{10}$/i;

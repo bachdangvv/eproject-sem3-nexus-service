@@ -53,6 +53,11 @@ public static class PublicEndpoints
         api.MapGet("/public/cities", (CatalogService catalog) =>
             catalog.CitiesAsync());
 
+        api.MapGet("/public/equipment", async (CatalogService catalog) =>
+            (await catalog.ProductsAsync())
+                .Where(p => p.Active)
+                .Select(p => new { p.Id, p.Name, p.Description, p.ReplacementPrice }));
+
         api.MapPost("/register", async (RegisterCustomerInput input, CustomerPortalService portal, HttpContext context) =>
         {
             var outcome = await portal.RegisterAsync(input);

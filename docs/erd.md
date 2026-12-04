@@ -56,6 +56,19 @@ erDiagram
     EMPLOYEE ||--o{ CUSTOMER_QUERY : answers
     EMPLOYEE ||--o{ CUSTOMER_QUERY : closes
 
+    PRODUCT ||--o{ SERVICE_REQUEST : requested_hardware
+    SERVICE_ORDER ||--o{ ORDER_STAGE_PAYMENT : stage_payments
+    EMPLOYEE ||--o{ ORDER_STAGE_PAYMENT : submits_or_confirms
+    RETAIL_SHOP ||--o{ ORDER_STAGE_PAYMENT : receives_at
+    SERVICE_ORDER ||--o{ SURVEY_REPORT : surveyed_by
+    PRODUCT ||--o{ SURVEY_REPORT : recommends
+    CUSTOMER_DOCUMENT ||--o{ SURVEY_REPORT : archives_file
+    SURVEY_REPORT ||--o{ SURVEY_MATERIAL_ITEM : estimates
+    SERVICE_ORDER ||--o{ INSTALLATION_REPORT : installed_by
+    PRODUCT ||--o{ INSTALLATION_REPORT : assigns_hardware
+    CUSTOMER_DOCUMENT ||--o{ INSTALLATION_REPORT : archives_file
+    INSTALLATION_REPORT ||--o{ INSTALLATION_MATERIAL_ITEM : delivers
+
     ADVANCE_ACCOUNT {
         long OrderId PK,FK
         decimal PerConnectionAmount "nullable snapshot"
@@ -208,6 +221,7 @@ erDiagram
         int Id PK
         int CustomerId FK
         int PlanId FK
+        int RequestedProductId FK "nullable modem/router"
         int CreatedById FK
         int RetailShopId FK
         string PlanName
@@ -223,8 +237,102 @@ erDiagram
     SERVICE_ORDER {
         long Id PK
         int RequestId FK,UK
-        string Status
+        string Status "0..10 (8-step workflow)"
         datetime CreatedAt
+        decimal ApprovedEquipmentFee
+        decimal ApprovedMaterialFee
+        decimal ApprovedInstallationFee
+        decimal AdditionalChargeSubtotal
+        decimal AdditionalChargeTax
+        decimal AdditionalChargeTotal
+        decimal AdditionalChargePaid
+        datetime RepricedAt
+        int RepricedById FK
+    }
+    ORDER_STAGE_PAYMENT {
+        long Id PK
+        long OrderId FK
+        string Stage "InitialDeposit | FinalAdjustment"
+        string Status "Submitted | Confirmed | Rejected | Refunded"
+        string OperationId UK
+        decimal Amount
+        string Method
+        string Reference
+        string Note
+        int SubmittedById FK
+        datetime SubmittedAt
+        int RetailShopId FK
+        int ConfirmedById FK
+        datetime ConfirmedAt
+        string RejectionReason
+        decimal RefundedAmount
+    }
+    SURVEY_REPORT {
+        long Id PK
+        long OrderId FK
+        int Version
+        decimal DistanceMeters
+        bool DistanceOk
+        bool ServerAvailable
+        bool LandlineFeasible
+        int RecommendedProductId FK
+        decimal ProposedEquipmentFee
+        decimal ProposedInstallationFee
+        string SiteNotes
+        int AttachmentDocumentId FK
+        string Status "Submitted | Approved | Returned | NotFeasible"
+        int SubmittedById FK
+        datetime SubmittedAt
+        int ReviewedById FK
+        datetime ReviewedAt
+        string ReviewNote
+        decimal ApprovedEquipmentFee
+        decimal ApprovedInstallationFee
+        decimal ApprovedMaterialTotal
+        decimal ApprovedSubtotal
+        decimal ApprovedTaxAmount
+        decimal ApprovedTotal
+    }
+    SURVEY_MATERIAL_ITEM {
+        long Id PK
+        long SurveyReportId FK
+        string ItemName
+        string Unit
+        decimal Quantity
+        decimal UnitPrice
+        decimal ApprovedQuantity
+        decimal ApprovedUnitPrice
+        string Note
+    }
+    INSTALLATION_REPORT {
+        long Id PK
+        long OrderId FK
+        int Version
+        int AssignedProductId FK
+        string SerialNumber
+        int EquipmentQuantity
+        string PortOrLineCode
+        bool SignalTestPassed
+        int MeasuredSpeedKbps
+        string SignalNote
+        string CustomerRepresentative
+        bool CustomerAccepted
+        string HandoverNote
+        int AttachmentDocumentId FK
+        string Status "Submitted | Approved | Returned"
+        int SubmittedById FK
+        datetime SubmittedAt
+        int ReviewedById FK
+        datetime ReviewedAt
+        string ReviewNote
+    }
+    INSTALLATION_MATERIAL_ITEM {
+        long Id PK
+        long InstallationReportId FK
+        string ItemName
+        string Unit
+        decimal Quantity
+        string Note
     }
     ORDER_EVENT {
         long Id PK
@@ -369,12 +477,15 @@ erDiagram
   - **Non-Unique Indexes:** `Customer.Phone` (`IX_Customers_Phone`).
 - **Optimistic Concurrency Tokens:** `Product.QuantityInStock`, `PurchaseOrder.Status`, `ServiceRequest.Confirmed`, `ServiceOrder.Status`, `Connection.Status`, `Invoice.Status`, `Invoice.PaidAt`, `Invoice.PaidAmount`, `Invoice.DueAmount`, `SecurityDeposit.Version`, `AdvanceAccount.Version`.
 - **Vai trò, liên kết tài khoản & thuộc tính tính toán (Ignored Properties):**
-  - `Employee.Role`: nhận 5 giá trị `Admin | Retail | Technical | Billing | Customer` (`Roles.Staff` gồm 4 vai trò nhân viên; `Roles.Customer = "Customer"` dành cho cổng tự phục vụ). Tài khoản `Customer` liên kết 1–0..1 tới `Customer` qua `Employee.CustomerId` (bắt buộc không rỗng với `Customer`, `NULL` với nhân viên). `POST /api/employees` chỉ tạo nhân viên thuộc `Roles.Staff`; `PUT /api/employees/{id}` khóa bất biến `Role = "Customer"` và cấm gán `RetailShopId` cho tài khoản `Customer`.
+  - `Employee.Role`: nhận 6 giá trị `Admin | Retail | Technical | TechLead | Billing | Customer` (`Roles.Staff` gồm 5 vai trò nhân viên; `TechLead` là cấp phê duyệt/chốt giá sau khảo sát và nghiệm thu/kích hoạt thuộc Phòng Kỹ thuật; `Roles.Customer = "Customer"` dành cho cổng tự phục vụ). Tài khoản `Customer` liên kết 1–0..1 tới `Customer` qua `Employee.CustomerId` (bắt buộc không rỗng với `Customer`, `NULL` với nhân viên). `POST /api/employees` chỉ tạo nhân viên thuộc `Roles.Staff`; `PUT /api/employees/{id}` khóa bất biến `Role = "Customer"` và cấm gán `RetailShopId` cho tài khoản `Customer`.
   - `Customer.Status`: nhận `ACTIVE | SUSPENDED` (mặc định `"ACTIVE"` khi tự đăng ký `/api/register` hoặc tạo hồ sơ mới).
   - **Thuộc tính tính toán không lưu cột DB (`.Ignore()` trong `PropertyConfiguration.cs`):** `Customer.IsSuspended` (`Status == "SUSPENDED"`), `Customer.Code` (`CUS-{Id:D6}`), `ServiceOrder.Code` (`[D|B|T]{Id:D10}`), `Connection.AccountId` (`{Type}{CityCode}{Id:D12}`). Lưu ý `ServiceOrder.Status` được lưu dạng số nguyên (`OrderStatus` enum) trong DB.
   - **Chặn tạm ngưng & vô hiệu hóa:** Khi `Customer.Status == "SUSPENDED"` hoặc `Employee.Active == false`, `POST /api/login` từ chối đăng nhập (`403 Forbidden`), và `/api/customer/*` chặn mọi thao tác ghi (`PUT`/`POST`) với `403 Forbidden` (riêng `Employee.Active == false` chặn cả đọc `GET` với `403`).
-- **Vòng đời đơn hàng, kết nối & kênh thanh toán:**
-  - `ServiceOrder.Status`: `Pending` → `Feasible` / `NotFeasible` → `Connected`.
+- **Vòng đời đơn hàng (8 bước Tech Lead), kết nối & kênh thanh toán:**
+  - `ServiceOrder.Status`:
+    - Luồng 8 bước chính thức: `Pending (0)` → `PendingInitialBilling (5)` → `SurveyPending (6)` → `SurveySubmitted (7)` → `PendingFinalBilling (8)` (hoặc `NotFeasible (2)` nếu Tech Lead từ chối khả thi) → `ReadyForInstallation (9)` → `InstallationSubmitted (10)` → `Connected (3)` (hủy trước kích hoạt → `Cancelled (4)`). Trạng thái `Feasible (1)` được giữ nguyên mã số enum cho tương thích dữ liệu cũ.
+    - Biên bản khảo sát (`SurveyReport`) và biên bản lắp đặt (`InstallationReport`) hỗ trợ nhiều phiên bản (`Version`) khi Tech Lead trả lại khảo sát/thi công lại; tệp đính kèm được lưu tự động vào `CustomerDocuments` (`DocumentType = SurveyReport | InstallationReport`) theo `Year` và `CityCode`.
+    - Chi phí phát sinh đợt 2 (`ApprovedEquipmentFee + ApprovedMaterialFee + ApprovedInstallationFee`) cộng thuế dịch vụ `12.24%` (`AdditionalChargeTax = round(subtotal × 0.1224, 2)`).
   - `Connection.Status`: `Active` ↔ `TemporarilyInactive` → `PermanentlyInactive` (khi chấm dứt, tính `RefundAmount` và đặt `RefundStatus = Pending` hoặc `None`; bộ phận Billing giải ngân sang `Refunded`).
   - `Invoice.Status`: `Unpaid` / `PartiallyPaid` → `Paid` hoặc chuyển sang `RolledOver` (`DueAmount = 0`) khi phát hành hóa đơn chu kỳ tiếp theo.
   - `PaymentTransaction.Channel`: `CityOffice | RetailOutlet | CustomerPortal | Advance` (`CustomerPortal` dùng cho thanh toán trực tuyến; `Advance` là phân bổ tiền thực nhận trước đó, không phải receipt tiền mới).
@@ -404,3 +515,6 @@ Hệ thống duy trì song song hai bộ migration đồng bộ cho SQLite (`Dem
 | 9 | `20261121083859_AddEmployeeCustomerLink` | `20261121083905_AddEmployeeCustomerLink` | `Employees.CustomerId` (`int?`), `IX_Employees_CustomerId` (unique không lọc ở SQLite; filtered unique `[CustomerId] IS NOT NULL` ở SQL Server), `FK_Employees_Customers_CustomerId` (`ReferentialAction.Restrict`) |
 | 10 | `20261125071106_OrderDepositLedger` | `20261125071141_OrderDepositLedger` | Thêm `SecurityDeposits`, `DepositTransactions`, FK, unique OperationId và biên nhận theo Order; backfill bằng chứng legacy chạy khi API khởi động |
 | 11 | `20261125085837_OrderAdvanceCredit` | `20261125090026_OrderAdvanceCredit` | `Plans.AdvancePerConnection` nullable; `AdvanceAccounts` và `AdvanceTransactions`, snapshot, số dư, FK bill/payment, unique operation/chứng từ/payment; startup tạo sổ Legacy rỗng |
+| 12 | `20261127122439_BillingRetrySafety` | `20261127122445_BillingRetrySafety` | `Connections.BillingVersion`, `PaymentTransactions.OperationId` unique và `RequestFingerprint` chống lặp giao dịch thanh toán đồng thời |
+| 13 | `20261130112927_FinancialAndInventoryRemediation` | `20261130112937_FinancialAndInventoryRemediation` | `Invoices.DueDate`, đảo giao dịch `PaymentTransactions` (`ReversedAt`/`ReversedById`/`ReversalReason`), `EquipmentAssignments` và sổ kho bất biến `StockMovements` |
+| 14 | `20261203095934_TechLeadOrderWorkflow` | `20261203095943_TechLeadOrderWorkflow` | Luồng 8 bước Tech Lead: `ServiceRequests.RequestedProductId`, các cột phí phát sinh + thuế 12.24% trên `ServiceOrders`, và 5 bảng mới `OrderStagePayments`, `SurveyReports`, `SurveyMaterialItems`, `InstallationReports`, `InstallationMaterialItems` |

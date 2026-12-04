@@ -118,7 +118,8 @@ public sealed record RequestInput(
     [property: Range(1, int.MaxValue)] int CustomerId,
     [property: Range(1, int.MaxValue)] int PlanId,
     bool HasNexusLandline,
-    [property: Range(1, 10000)] int? ConnectionCount = 1);
+    [property: Range(1, 10000)] int? ConnectionCount = 1,
+    [property: Range(1, int.MaxValue)] int? RequestedProductId = null);
 
 public sealed record CreateInvoiceInput(
     [property: Range(typeof(decimal), "0", "99999999.99")] decimal? LocalMinutes = 0m,
@@ -236,7 +237,8 @@ public sealed record CustomerRequestInput(
     bool HasNexusLandline,
     [property: Range(1, 10000)] int? ConnectionCount = 1,
     [property: StringLength(240)] string? Address = null,
-    [property: RegularExpression("^[0-9]{3}$")] string? CityCode = null);
+    [property: RegularExpression("^[0-9]{3}$")] string? CityCode = null,
+    [property: Range(1, int.MaxValue)] int? RequestedProductId = null);
 
 public sealed record CustomerPaymentInput(
     [property: Range(1, long.MaxValue)] long? InvoiceId = null,

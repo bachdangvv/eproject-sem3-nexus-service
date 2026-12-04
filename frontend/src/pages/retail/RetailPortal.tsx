@@ -9,7 +9,6 @@ import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
@@ -130,18 +129,14 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
 
   return (
     <VStack gap={6}>
-      <Card padding={5}>
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={4}>
-          <VStack gap={1}>
-            <HStack gap={2} vAlign="center">
-              <Token size="sm" color="blue" label="Retail" />
-              <Token size="sm" color="teal" label={meta.tokenLabel} />
-            </HStack>
+      <Card padding={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Token size="sm" color="blue" label="Retail" />
             <Heading level={1}>{meta.title}</Heading>
-            <Text type="supporting">{meta.subtitle}</Text>
-          </VStack>
+          </HStack>
 
-          <HStack gap={3} vAlign="center">
+          <HStack gap={2} vAlign="center">
             <Badge
               variant="neutral"
               label={itemCount !== null ? `${itemCount} ${meta.countLabel}` : '...'}

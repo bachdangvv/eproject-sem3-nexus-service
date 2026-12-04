@@ -1,55 +1,50 @@
 /**
- * Technical feasible order activation queue and equipment allocation section.
+ * Step 7 (Technical): Field Installation Queue (ReadyForInstallation) and structured Installation & Handover Report
+ * submission with equipment serial, delivered materials, signal test, and optional attachment archived in CustomerDocuments.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
+import { useCallback, useEffect, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { Center } from '@astryxdesign/core/Center';
-import { Code } from '@astryxdesign/core/Code';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
-import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
   ApiErrorBanner,
   CopyableId,
-  OrderDetailDrawer,
+  OrderStatusPill,
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
-import { TablePaginationFooter } from '../../components/TablePagination';
-import { useClientPagination } from '../../hooks/useClientPagination';
-import { RoutePath, useRouter } from '../../router/router';
+import { getTechnicalEquipment } from '../../services/inventoryApi';
 import {
-  connectOrderWithEquipment,
-  getTechnicalEquipment,
-} from '../../services/inventoryApi';
-import { getOrderDetail, getOrders } from '../../services/operationsApi';
-import {
-  ApiError,
-  type EquipmentStockView,
-  type OrderDetailView,
-  type OrderView,
-} from '../../types/nexus';
-import {
-  extractErrorMessage,
-  type OrderRow,
-  type TechnicalSectionProps,
-} from './technicalTypes';
+  getTechnicalWorkflowQueue,
+  submitInstallationReport,
+} from '../../services/orderWorkflowApi';
+import type { EquipmentStockView, OrderWorkflowView } from '../../types/nexus';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import type { TechnicalSectionProps } from './technicalTypes';
+
+interface DeliveredMaterialDraft {
+  itemName: string;
+  unit: string;
+  quantity: string;
+  note: string;
+}
 
 export function TechnicalConnectionsSection({
   refreshTrigger,
@@ -57,545 +52,364 @@ export function TechnicalConnectionsSection({
   onRefreshingChange,
 }: TechnicalSectionProps): JSX.Element {
   const toast = useToast();
-  const { navigate } = useRouter();
-
-  const [orders, setOrders] = useState<OrderView[]>([]);
-  const [searchInput, setSearchInput] = useState('');
+  const [queue, setQueue] = useState<OrderWorkflowView[]>([]);
+  const [products, setProducts] = useState<EquipmentStockView[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drawerCode, setDrawerCode] = useState<string | null>(null);
 
-  const [equipmentList, setEquipmentList] = useState<EquipmentStockView[]>([]);
-  const [activationTarget, setActivationTarget] = useState<OrderView | null>(null);
-  const [selectedProductId, setSelectedProductId] = useState<string>('none');
-  const [activationError, setActivationError] = useState<string | null>(null);
+  const [activeOrder, setActiveOrder] = useState<OrderWorkflowView | null>(null);
+  const [assignedProductId, setAssignedProductId] = useState<string>('');
+  const [serialNumber, setSerialNumber] = useState('');
+  const [equipmentQuantity, setEquipmentQuantity] = useState('1');
+  const [portOrLineCode, setPortOrLineCode] = useState('');
+  const [signalTestPassed, setSignalTestPassed] = useState(true);
+  const [measuredSpeedKbps, setMeasuredSpeedKbps] = useState('');
+  const [signalNote, setSignalNote] = useState('');
+  const [customerRep, setCustomerRep] = useState('');
+  const [customerAccepted, setCustomerAccepted] = useState(true);
+  const [handoverNote, setHandoverNote] = useState('');
+  const [materials, setMaterials] = useState<DeliveredMaterialDraft[]>([]);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const [activatingCode, setActivatingCode] = useState<string | null>(null);
-  const [lastActivatedOrder, setLastActivatedOrder] = useState<OrderView | null>(null);
-
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-
-  const isMountedRef = useRef(true);
-  const requestSeqRef = useRef(0);
-  const detailSeqRef = useRef(0);
-  const hasLoadedOnceRef = useRef(false);
-  const connectingRef = useRef(false);
+  const load = useCallback(async () => {
+    setLoading(true);
+    onRefreshingChange(true);
+    setError(null);
+    try {
+      const [ordersData, equipData] = await Promise.all([
+        getTechnicalWorkflowQueue('installation'),
+        getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
+      ]);
+      setQueue(ordersData);
+      setProducts(equipData.filter((p) => p.active));
+      onCountChange(ordersData.length);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load installation queue.');
+    } finally {
+      setLoading(false);
+      onRefreshingChange(false);
+    }
+  }, [onCountChange, onRefreshingChange]);
 
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+    void load();
+  }, [load, refreshTrigger]);
 
-  const loadEquipment = useCallback(async () => {
-    try {
-      const eq = await getTechnicalEquipment();
-      if (isMountedRef.current) {
-        setEquipmentList(eq);
-      }
-    } catch {
-      // Non-blocking for connections queue
-    }
-  }, []);
-
-  const loadFeasibleOrders = useCallback(
-    async (silent = false) => {
-      if (!isMountedRef.current) return;
-      const seq = ++requestSeqRef.current;
-      if (silent) {
-        onRefreshingChange(true);
-      } else {
-        setLoading(true);
-      }
-      setLoadError(null);
-      try {
-        const [data] = await Promise.all([
-          getOrders({ status: 'Feasible' }),
-          loadEquipment(),
-        ]);
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-        setOrders(data);
-        onCountChange(data.length);
-      } catch (err) {
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-        setLoadError(extractErrorMessage(err, 'Failed to load Feasible orders queue.'));
-      } finally {
-        if (isMountedRef.current && seq === requestSeqRef.current) {
-          setLoading(false);
-          onRefreshingChange(false);
-        }
-      }
-    },
-    [loadEquipment, onCountChange, onRefreshingChange],
-  );
-
-  useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
-    hasLoadedOnceRef.current = true;
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled && isMountedRef.current) {
-        return loadFeasibleOrders(isSilent);
-      }
-      return undefined;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadFeasibleOrders, refreshTrigger]);
-
-  const filteredOrders = useMemo<OrderRow[]>(() => {
-    const needle = searchInput.trim().toLowerCase();
-    return orders
-      .filter((order) => {
-        if (!needle) return true;
-        return (
-          order.code.toLowerCase().includes(needle) ||
-          order.request.customerName.toLowerCase().includes(needle) ||
-          order.request.cityCode.toLowerCase().includes(needle) ||
-          order.request.address.toLowerCase().includes(needle) ||
-          order.request.planName.toLowerCase().includes(needle)
-        );
-      })
-      .map((order) => ({ ...order }));
-  }, [orders, searchInput]);
-
-  const pagination = useClientPagination(filteredOrders, {
-    resetKey: searchInput.trim().toLowerCase(),
-  });
-
-  const handleOpenDetail = async (code: string) => {
-    const normalized = code.trim().toUpperCase();
-    if (!normalized) return;
-
-    const seq = ++detailSeqRef.current;
-    setDetailOpen(true);
-    setOrderDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    try {
-      const detail = await getOrderDetail(normalized);
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setOrderDetail(detail);
-    } catch (err) {
-      if (!isMountedRef.current || seq !== detailSeqRef.current) return;
-      setDetailError(extractErrorMessage(err, `Could not load details for order ${normalized}.`));
-    } finally {
-      if (isMountedRef.current && seq === detailSeqRef.current) {
-        setDetailLoading(false);
-      }
-    }
-  };
-
-  const handleDetailOpenChange = (open: boolean) => {
-    setDetailOpen(open);
-    if (!open) {
-      detailSeqRef.current += 1;
-      setDetailLoading(false);
-    }
-  };
-
-  const handleOpenActivation = (order: OrderView) => {
-    setActivationTarget(order);
-    setActivationError(null);
-
-    // Auto-suggest equipment matching service type
-    const matching = equipmentList.find((eq) => {
-      if (!eq.active) return false;
-      const lowerName = eq.name.toLowerCase();
-      if (order.request.type === 'B') {
-        return lowerName.includes('router') || lowerName.includes('optical') || lowerName.includes('gpon');
-      }
-      if (order.request.type === 'D') {
-        return lowerName.includes('modem') || lowerName.includes('adsl');
-      }
-      if (order.request.type === 'T') {
-        return lowerName.includes('handset') || lowerName.includes('phone') || lowerName.includes('telephone');
-      }
-      return false;
-    });
-
-    setSelectedProductId(matching ? String(matching.id) : 'none');
-  };
-
-  const handleConfirmActivation = async () => {
-    if (!activationTarget || connectingRef.current || activatingCode !== null) return;
-    connectingRef.current = true;
-    setActivatingCode(activationTarget.code);
-    setActivationError(null);
-
-    try {
-      const prodId =
-        selectedProductId && selectedProductId !== 'none'
-          ? Number(selectedProductId)
-          : null;
-
-      const activated = await connectOrderWithEquipment(activationTarget.code, {
-        productId: prodId,
-      });
-
-      if (!isMountedRef.current) return;
-      setLastActivatedOrder(activated);
-      toast({
-        body: activated.accountId
-          ? `Connected ${activated.code} - Account ID ${activated.accountId}`
-          : `Connected order ${activated.code}.`,
-      });
-
-      setActivationTarget(null);
-      void loadFeasibleOrders(true);
-
-      if (detailOpen && orderDetail?.order.code === activated.code) {
-        void handleOpenDetail(activated.code);
-      }
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      const msg = extractErrorMessage(
-        err,
-        `Could not activate connection for order ${activationTarget.code}.`,
-      );
-      setActivationError(msg);
-      if (err instanceof ApiError && err.status === 409) {
-        void loadFeasibleOrders(true);
-      }
-    } finally {
-      connectingRef.current = false;
-      if (isMountedRef.current) {
-        setActivatingCode(null);
-      }
-    }
-  };
-
-  const selectedEquipment = useMemo(() => {
-    if (!selectedProductId || selectedProductId === 'none') return null;
-    return equipmentList.find((eq) => String(eq.id) === selectedProductId) ?? null;
-  }, [equipmentList, selectedProductId]);
-
-  const equipmentOptions = useMemo(() => {
-    return [
-      {
-        value: 'none',
-        label: 'None (No equipment allocated / Customer provided)',
-        description: 'Provision line without issuing hardware inventory.',
-      },
-      ...equipmentList
-        .filter((eq) => eq.active)
-        .map((eq) => ({
-          value: String(eq.id),
-          label: `${eq.name} · ${eq.quantityInStock} in stock`,
-          description: `Available: ${eq.quantityInStock} units`,
+  const openInstallModal = (wf: OrderWorkflowView) => {
+    const approvedSurvey = wf.surveyReports
+      .filter((r) => r.decision === 'Approved')
+      .slice(-1)[0];
+    const defaultProduct = approvedSurvey?.recommendedProductId ?? wf.requestedProductId;
+    setActiveOrder(wf);
+    setAssignedProductId(defaultProduct ? String(defaultProduct) : '');
+    setSerialNumber('');
+    setEquipmentQuantity(String(wf.order.request.connectionCount ?? 1));
+    setPortOrLineCode('');
+    setSignalTestPassed(true);
+    setMeasuredSpeedKbps('');
+    setSignalNote('');
+    setCustomerRep(wf.order.request.customerName);
+    setCustomerAccepted(true);
+    setHandoverNote('');
+    setMaterials(
+      (approvedSurvey?.materials ?? [])
+        .filter((m) => m.approvedQuantity > 0)
+        .map((m) => ({
+          itemName: m.itemName,
+          unit: m.unit,
+          quantity: String(m.approvedQuantity),
+          note: m.note ?? '',
         })),
-    ];
-  }, [equipmentList]);
+    );
+    setAttachmentFile(null);
+    setSubmitError(null);
+  };
 
-  const columns: TableColumn<OrderRow>[] = [
-    {
-      key: 'code',
-      header: 'Order ID',
-      width: pixel(205),
-      renderCell: (row) => <CopyableId value={row.code} label="Order ID" />,
-    },
-    {
-      key: 'customer',
-      header: 'Customer & Site',
-      width: proportional(1.8, { minWidth: 210 }),
-      renderCell: (row) => (
-        <VStack gap={0.5}>
-          <Text weight="semibold">{row.request.customerName}</Text>
-          <Text type="supporting">
-            City {row.request.cityCode} - {row.request.address}
-          </Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.3, { minWidth: 155 }),
-      renderCell: (row) => (
-        <VStack gap={1}>
-          <Text type="body">{row.request.planName}</Text>
-          <ServiceTypeToken type={row.request.type} />
-        </VStack>
-      ),
-    },
-    {
-      key: 'deposit',
-      header: 'Security Deposit',
-      width: pixel(180),
-      renderCell: row => <VStack gap={1}>
-        <Text>{row.deposit?.needsReconciliation ? 'Needs reconciliation' : row.deposit?.requiredAmount === 0 ? 'Waived' : row.deposit && row.deposit.remainingToCollect === 0 ? 'Collected' : 'Awaiting collection'}</Text>
-        <Text type="supporting">{formatUsd(row.deposit?.collectedAmount ?? 0)} / {formatUsd(row.deposit?.requiredAmount ?? 0)}</Text>
-      </VStack>,
-    },
-    {
-      key: 'accountPreview',
-      header: 'Account Format Preview',
-      width: pixel(235),
-      renderCell: (row) => (
-        <VStack gap={0.5}>
-          <Code>{`${row.request.type}${row.request.cityCode}############`}</Code>
-          <Text type="supporting">16-char Account ID on activation</Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'createdAt',
-      header: 'Placed',
-      width: pixel(160),
-      renderCell: (row) => <Timestamp value={row.createdAt} format="date_time" />,
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      width: pixel(185),
-      align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View"
-            onClick={() => void handleOpenDetail(row.code)}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Activate"
-            isLoading={activatingCode === row.code}
-            isDisabled={activatingCode !== null || !row.deposit || row.deposit.needsReconciliation || row.deposit.remainingToCollect > 0}
-            onClick={() => handleOpenActivation(row)}
-          />
-        </HStack>
-      ),
-    },
-  ];
+  const addMaterialRow = () => {
+    setMaterials((prev) => [...prev, { itemName: '', unit: 'unit', quantity: '1', note: '' }]);
+  };
+
+  const updateMaterialRow = (index: number, patch: Partial<DeliveredMaterialDraft>) => {
+    setMaterials((prev) => prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
+  };
+
+  const removeMaterialRow = (index: number) => {
+    setMaterials((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleSubmit = async () => {
+    if (!activeOrder) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const cleanedMaterials = materials
+        .filter((m) => m.itemName.trim().length > 0)
+        .map((m) => ({
+          itemName: m.itemName.trim(),
+          unit: m.unit.trim() || 'unit',
+          quantity: Number(m.quantity) || 1,
+          note: m.note.trim() || null,
+        }));
+
+      await submitInstallationReport(
+        activeOrder.order.code,
+        {
+          assignedProductId: assignedProductId ? Number(assignedProductId) : null,
+          serialNumber: serialNumber.trim() || null,
+          equipmentQuantity: Math.max(1, Number(equipmentQuantity) || 1),
+          portOrLineCode: portOrLineCode.trim() || null,
+          signalTestPassed,
+          measuredSpeedKbps: measuredSpeedKbps.trim() ? Number(measuredSpeedKbps) : null,
+          signalNote: signalNote.trim(),
+          customerRepresentative: customerRep.trim(),
+          customerAccepted,
+          handoverNote: handoverNote.trim(),
+          materials: cleanedMaterials,
+        },
+        attachmentFile,
+      );
+      toast({
+        body: `Submitted Installation Report for ${activeOrder.order.code}. Sent to Tech Lead for activation.`,
+      });
+      setActiveOrder(null);
+      await load();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Unable to submit installation report.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
-    <Card padding={6}>
-      <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <Badge variant="neutral" label={`${filteredOrders.length} total`} />
-            <Text type="supporting">
-              Activate Feasible orders to allocate equipment, assign a permanent 16-character Account ID, and enable
-              Billing.
-            </Text>
-          </HStack>
+    <VStack gap={4}>
+      <ApiErrorBanner title="Installation queue error" error={error} onDismiss={() => setError(null)} />
 
-          <TextInput
-            type="search"
-            label="Filter Activation Queue"
-            placeholder="Filter by Order ID, customer, city, address, or plan..."
-            startIcon={<Icon icon="search" />}
-            hasClear
-            width={340}
-            value={searchInput}
-            onChange={setSearchInput}
-          />
+      {loading ? (
+        <HStack gap={2} vAlign="center">
+          <Spinner size="md" label="Loading..." />
+          <Text type="supporting">Loading...</Text>
         </HStack>
-
-        {lastActivatedOrder && lastActivatedOrder.accountId ? (
-          <Banner
-            status="success"
-            container="card"
-            collapsible={false}
-            isDismissable
-            onDismiss={() => setLastActivatedOrder(null)}
-            title={`Connection Activated - ${lastActivatedOrder.code}`}
-            description={`Provisioned service for ${lastActivatedOrder.request.customerName} (${lastActivatedOrder.request.planName}).`}
-            endContent={
-              <HStack gap={3} vAlign="center" wrap="wrap">
-                <CopyableId value={lastActivatedOrder.accountId} label="Account ID" />
-                {lastActivatedOrder.activatedAt ? (
-                  <Timestamp value={lastActivatedOrder.activatedAt} format="date_time" />
-                ) : null}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="View All Orders"
-                  onClick={() => navigate(RoutePath.TECHNICAL_ORDERS)}
-                />
-              </HStack>
-            }
-          />
-        ) : null}
-
-        <ApiErrorBanner
-          title="Connections queue error"
-          error={loadError}
-          onDismiss={() => setLoadError(null)}
-        />
-
-        {loading && orders.length === 0 ? (
-          <Center padding={8}>
-            <VStack gap={3} hAlign="center">
-              <Spinner size="lg" label="Loading feasible orders..." />
-              <Text type="supporting">Loading Feasible orders ready for activation...</Text>
-            </VStack>
-          </Center>
-        ) : (
-          <>
-            <Table<OrderRow>
-              aria-label="Feasible Connection Activation Queue"
-              density="compact"
-              dividers="rows"
-              hasHover
-              idKey="code"
-              columns={columns}
-              data={pagination.paginatedItems}
-              rowIndexStart={pagination.rowIndexStart}
-              rowCount={pagination.totalItems}
-              emptyState={
-                <EmptyState
-                  title={
-                    searchInput.trim()
-                      ? 'No matching feasible orders'
-                      : 'No feasible orders ready for activation'
-                  }
-                  description={
-                    searchInput.trim()
-                      ? 'Try clearing the queue filter to view all Feasible orders.'
-                      : 'Orders assessed as Feasible will appear here for connection activation.'
-                  }
-                  icon={<Icon icon="wrench" />}
-                  actions={
-                    searchInput.trim() ? (
+      ) : queue.length === 0 ? (
+        <Card padding={6}>
+          <EmptyState title="No pending installations" icon={<Icon icon="info" />} />
+        </Card>
+      ) : (
+        <VStack gap={3}>
+          {queue.map((wf) => {
+            const lastInstall = wf.installationReports[wf.installationReports.length - 1];
+            const approvedSurvey = wf.surveyReports.filter((r) => r.decision === 'Approved').slice(-1)[0];
+            return (
+              <Card key={wf.order.code} padding={4}>
+                <VStack gap={3}>
+                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <CopyableId value={wf.order.code} label="Order Code" />
+                      <ServiceTypeToken type={wf.order.request.type} />
+                      <OrderStatusPill status={wf.order.status} />
+                      {lastInstall?.decision === 'RejectedForRework' && (
+                        <Token size="sm" color="red" label="Rework Requested" />
+                      )}
+                    </HStack>
+                    <HStack gap={2} wrap="wrap">
                       <Button
+                        size="sm"
                         variant="secondary"
-                        label="Clear Filter"
-                        onClick={() => setSearchInput('')}
+                        label="Workflow"
+                        onClick={() => setDrawerCode(wf.order.code)}
                       />
-                    ) : (
                       <Button
-                        variant="secondary"
-                        label="Go to Assessments"
-                        onClick={() => navigate(RoutePath.TECHNICAL_ASSESSMENTS)}
+                        size="sm"
+                        variant="primary"
+                        label="Submit Installation"
+                        onClick={() => openInstallModal(wf)}
                       />
-                    )
-                  }
-                />
-              }
-            />
-            <TablePaginationFooter
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              totalItems={pagination.totalItems}
-              onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
-              label="Connection activation queue pagination"
-            />
-          </>
-        )}
-      </VStack>
+                    </HStack>
+                  </HStack>
 
-      {/* Equipment Allocation & Connection Activation Dialog */}
+                  <MetadataList columns={2}>
+                    <MetadataListItem label="Customer & Address">
+                      {`${wf.order.request.customerName} · ${wf.order.request.address} (City ${wf.order.request.cityCode})`}
+                    </MetadataListItem>
+                    <MetadataListItem label="Approved Equipment & Stage 2 Settled">
+                      {`${approvedSurvey?.recommendedProductName || wf.requestedProductName || 'None'} × ${wf.order.request.connectionCount ?? 1} · Stage 2 Paid: ${formatUsd(wf.additionalChargePaid)}`}
+                    </MetadataListItem>
+                    {lastInstall?.reviewNote && (
+                      <MetadataListItem label="Tech Lead Rework Note">
+                        {lastInstall.reviewNote}
+                      </MetadataListItem>
+                    )}
+                  </MetadataList>
+                </VStack>
+              </Card>
+            );
+          })}
+        </VStack>
+      )}
+
+      {/* Step 7 Installation Report Dialog */}
       <Dialog
-        isOpen={activationTarget !== null}
+        isOpen={Boolean(activeOrder)}
         onOpenChange={(open) => {
-          if (!open && activatingCode === null) {
-            setActivationTarget(null);
-            setActivationError(null);
-          }
+          if (!open && !submitting) setActiveOrder(null);
         }}
-        purpose="form"
-        width={480}
+        width={720}
       >
         <Layout
           header={
             <DialogHeader
-              title={
-                activationTarget
-                  ? `Activate Connection · ${activationTarget.code}`
-                  : 'Activate Connection'
-              }
-              subtitle="Provision subscriber line, assign hardware equipment, and allocate 16-character Account ID."
+              title={`Installation Report · ${activeOrder?.order.code ?? ''}`}
               onOpenChange={(open) => {
-                if (!open && activatingCode === null) {
-                  setActivationTarget(null);
-                  setActivationError(null);
-                }
+                if (!open && !submitting) setActiveOrder(null);
               }}
             />
           }
           content={
             <LayoutContent>
-              {activationTarget && (
+              {activeOrder && (
                 <VStack gap={4}>
-                  <Card padding={4} variant="muted">
-                    <MetadataList columns={2} title={<Heading level={4}>Subscription Summary</Heading>}>
-                      <MetadataListItem label="Customer">
-                        {activationTarget.request.customerName}
-                      </MetadataListItem>
-                      <MetadataListItem label="City Territory">
-                        City {activationTarget.request.cityCode}
-                      </MetadataListItem>
-                      <MetadataListItem label="Service Plan">
-                        {activationTarget.request.planName}
-                      </MetadataListItem>
-                      <MetadataListItem label="Service Type">
-                        <ServiceTypeToken type={activationTarget.request.type} />
-                      </MetadataListItem>
-                      <MetadataListItem label="Installation Site">
-                        {activationTarget.request.address}
-                      </MetadataListItem>
-                      <MetadataListItem label="Account Preview">
-                        <Code>{`${activationTarget.request.type}${activationTarget.request.cityCode}############`}</Code>
-                      </MetadataListItem>
-                    </MetadataList>
-                  </Card>
-
                   <ApiErrorBanner
-                    title="Activation failed"
-                    error={activationError}
-                    onDismiss={() => setActivationError(null)}
+                    title="Submission failed"
+                    error={submitError}
+                    onDismiss={() => setSubmitError(null)}
                   />
-
-                  <VStack gap={3}>
-                    <Heading level={4}>Equipment Allocation</Heading>
-                    <Text type="supporting">
-                      Select subscriber terminal hardware to allocate from technical inventory upon line activation.
-                    </Text>
-
+                  <FormLayout>
                     <Selector
-                      label="Equipment to Allocate"
-                      placeholder="Select hardware or None..."
-                      options={equipmentOptions}
-                      value={selectedProductId}
-                      onChange={setSelectedProductId}
+                      label="Installed Equipment"
+                      value={assignedProductId}
+                      onChange={setAssignedProductId}
+                      options={[
+                        { value: '', label: 'No equipment assigned' },
+                        ...products.map((p) => ({
+                          value: String(p.id),
+                          label: `${p.name} (Stock: ${p.quantityInStock})`,
+                        })),
+                      ]}
+                    />
+                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Serial Number"
+                        placeholder="e.g. ONT-2026-0001"
+                        value={serialNumber}
+                        onChange={setSerialNumber}
+                      />
+                      <TextInput
+                        label="Quantity"
+                        inputMode="numeric"
+                        value={equipmentQuantity}
+                        onChange={setEquipmentQuantity}
+                      />
+                    </Grid>
+
+                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Port / Line Code"
+                        placeholder="e.g. OLT-101-P04"
+                        value={portOrLineCode}
+                        onChange={setPortOrLineCode}
+                      />
+                      <TextInput
+                        label="Measured Speed (Kbps)"
+                        inputMode="numeric"
+                        placeholder="e.g. 128"
+                        value={measuredSpeedKbps}
+                        onChange={setMeasuredSpeedKbps}
+                      />
+                    </Grid>
+
+                    <VStack gap={2}>
+                      <CheckboxInput
+                        label="Line / signal test passed"
+                        value={signalTestPassed}
+                        onChange={setSignalTestPassed}
+                      />
+                      <CheckboxInput
+                        label="Customer signed handover acceptance"
+                        value={customerAccepted}
+                        onChange={setCustomerAccepted}
+                      />
+                    </VStack>
+
+                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+                      <TextInput
+                        label="Customer Representative Name"
+                        value={customerRep}
+                        onChange={setCustomerRep}
+                        isRequired
+                      />
+                      <TextInput
+                        label="Signal / Test Note"
+                        value={signalNote}
+                        onChange={setSignalNote}
+                        placeholder="e.g. -17 dBm optical power, 0% loss"
+                      />
+                    </Grid>
+
+                    <Divider />
+                    <HStack hAlign="between" vAlign="center">
+                      <Text type="eyebrow">MATERIALS PROVIDED TO CUSTOMER</Text>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        label="+ Add Material"
+                        onClick={addMaterialRow}
+                      />
+                    </HStack>
+
+                    {materials.map((m, idx) => (
+                      <VStack key={idx} gap={2}>
+                        <Grid columns={{ minWidth: 160, max: 2 }} gap={2} align="end">
+                          <TextInput
+                            label="Material Name"
+                            value={m.itemName}
+                            onChange={(v) => updateMaterialRow(idx, { itemName: v })}
+                          />
+                          <Grid columns={{ minWidth: 70, max: 4 }} gap={2} align="end">
+                            <TextInput
+                              label="Unit"
+                              value={m.unit}
+                              onChange={(v) => updateMaterialRow(idx, { unit: v })}
+                            />
+                            <TextInput
+                              label="Qty"
+                              inputMode="decimal"
+                              value={m.quantity}
+                              onChange={(v) => updateMaterialRow(idx, { quantity: v })}
+                            />
+                            <TextInput
+                              label="Note"
+                              value={m.note}
+                              onChange={(v) => updateMaterialRow(idx, { note: v })}
+                            />
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label="Remove"
+                              onClick={() => removeMaterialRow(idx)}
+                            />
+                          </Grid>
+                        </Grid>
+                      </VStack>
+                    ))}
+
+                    <TextArea
+                      label="Handover Notes"
+                      value={handoverNote}
+                      onChange={setHandoverNote}
+                      placeholder="Location, Wi-Fi setup, or handover notes..."
                     />
 
-                    {selectedEquipment ? (
-                      <Card padding={3} variant="muted">
-                        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                          <VStack gap={0.5}>
-                            <Text weight="semibold">{selectedEquipment.name}</Text>
-                            <Text type="supporting">{selectedEquipment.description}</Text>
-                          </VStack>
-                          <HStack gap={2} vAlign="center">
-                            <Token
-                              size="sm"
-                              color={
-                                selectedEquipment.quantityInStock >= 10
-                                  ? 'green'
-                                  : selectedEquipment.quantityInStock > 0
-                                    ? 'teal'
-                                    : 'red'
-                              }
-                              label={
-                                selectedEquipment.quantityInStock > 0
-                                  ? `${selectedEquipment.quantityInStock} in stock`
-                                  : 'Out of Stock'
-                              }
-                            />
-                          </HStack>
-                        </HStack>
-                      </Card>
-                    ) : null}
-                  </VStack>
+                    <VStack gap={1}>
+                      <Text type="supporting">Attachment (Photo / PDF)</Text>
+                      <input
+                        type="file"
+                        accept=".pdf,image/jpeg,image/png,image/webp"
+                        onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
+                      />
+                    </VStack>
+                  </FormLayout>
                 </VStack>
               )}
             </LayoutContent>
@@ -604,20 +418,16 @@ export function TechnicalConnectionsSection({
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   label="Cancel"
-                  isDisabled={activatingCode !== null}
-                  onClick={() => {
-                    setActivationTarget(null);
-                    setActivationError(null);
-                  }}
+                  isDisabled={submitting}
+                  onClick={() => setActiveOrder(null)}
                 />
                 <Button
                   variant="primary"
-                  label="Confirm & Activate"
-                  isLoading={activatingCode !== null}
-                  isDisabled={activatingCode !== null}
-                  onClick={() => void handleConfirmActivation()}
+                  label="Submit Installation Report"
+                  isLoading={submitting}
+                  onClick={() => void handleSubmit()}
                 />
               </HStack>
             </LayoutFooter>
@@ -625,13 +435,7 @@ export function TechnicalConnectionsSection({
         />
       </Dialog>
 
-      <OrderDetailDrawer
-        detail={orderDetail}
-        isOpen={detailOpen}
-        onOpenChange={handleDetailOpenChange}
-        isLoading={detailLoading}
-        error={detailError}
-      />
-    </Card>
+      <OrderWorkflowDrawer orderCode={drawerCode} onClose={() => setDrawerCode(null)} />
+    </VStack>
   );
 }

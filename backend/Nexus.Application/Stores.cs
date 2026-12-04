@@ -120,6 +120,7 @@ public interface IInventoryStore
     Task<IReadOnlyList<Product>> ListEquipmentProductsAsync();
     Task<int> CountPendingFeasibleOrdersNeedingConnectionAsync();
     Task<Dictionary<int, int>> GetProductAllocatedCountsAsync();
+    Task<IReadOnlyList<ServiceOrder>> ListActivePreConnectionOrdersWithEquipmentAsync();
     Task<IReadOnlyList<EquipmentIncident>> ListIncidentsAsync(bool? settled);
     Task<EquipmentIncident?> FindIncidentAsync(int id);
     Task<Connection?> FindConnectionAsync(long connectionId);

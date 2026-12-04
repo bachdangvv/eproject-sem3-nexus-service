@@ -59,9 +59,16 @@ const PUBLIC_SERVICE_LABEL: Record<PublicServiceType, string> = {
   LANDLINE: 'Landline',
 };
 
+const USD_FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function formatUsd(value: number): string {
   const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
-  return `$${rounded.toFixed(2)}`;
+  return USD_FORMATTER.format(rounded);
 }
 
 // Invoice paidAt marks full settlement; partial cash and advance payments have their own timestamps.
@@ -151,28 +158,66 @@ export function StatusLabel({
   );
 }
 
-export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
+export function formatOrderStatusLabel(status: OrderStatus | string): string {
   switch (status) {
     case 'Pending':
-      return <StatusLabel variant="warning" label="Pending" />;
+      return 'Pending Deposit';
+    case 'PendingInitialBilling':
+      return 'Stage 1 Confirm';
+    case 'SurveyPending':
+      return 'Survey Pending';
+    case 'SurveySubmitted':
+      return 'Survey Review';
+    case 'PendingFinalBilling':
+      return 'Stage 2 Confirm';
+    case 'ReadyForInstallation':
+      return 'Ready to Install';
+    case 'InstallationSubmitted':
+      return 'Activation Review';
     case 'Feasible':
-      return <StatusLabel variant="accent" label="Feasible" />;
+      return 'Feasible';
     case 'NotFeasible':
-      return <StatusLabel variant="error" label="Not Feasible" />;
+      return 'Not Feasible';
     case 'Connected':
-      return <StatusLabel variant="success" label="Connected" />;
+      return 'Connected';
     case 'Cancelled':
-      return <StatusLabel variant="neutral" label="Cancelled" />;
+      return 'Cancelled';
     case 'Active':
-      return <StatusLabel variant="success" label="Active" />;
+      return 'Active';
     case 'ACTIVE':
-      return <StatusLabel variant="success" label="ACTIVE" />;
+      return 'ACTIVE';
     case 'TemporarilyInactive':
-      return <StatusLabel variant="warning" label="Temporarily Inactive" />;
+      return 'Suspended';
     case 'PermanentlyInactive':
-      return <StatusLabel variant="error" label="Permanently Inactive" />;
+      return 'Terminated';
     default:
-      return <StatusLabel variant="neutral" label={status} />;
+      return status;
+  }
+}
+
+export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
+  const label = formatOrderStatusLabel(status);
+  switch (status) {
+    case 'Pending':
+    case 'PendingInitialBilling':
+    case 'SurveySubmitted':
+    case 'PendingFinalBilling':
+    case 'InstallationSubmitted':
+    case 'TemporarilyInactive':
+      return <StatusLabel variant="warning" label={label} />;
+    case 'SurveyPending':
+    case 'ReadyForInstallation':
+    case 'Feasible':
+      return <StatusLabel variant="accent" label={label} />;
+    case 'NotFeasible':
+    case 'PermanentlyInactive':
+      return <StatusLabel variant="error" label={label} />;
+    case 'Connected':
+    case 'Active':
+    case 'ACTIVE':
+      return <StatusLabel variant="success" label={label} />;
+    default:
+      return <StatusLabel variant="neutral" label={label} />;
   }
 }
 
@@ -232,18 +277,20 @@ export function QueryStatusPill({ status }: { status: CustomerQueryStatus | stri
 export function OrderLifecycleStepper({ status }: { status: OrderStatus | string }) {
   if (status === 'Cancelled') return <StatusLabel variant="neutral" label="Cancelled before activation" />;
   const activeStep =
-    status === 'Pending'
+    status === 'Pending' || status === 'PendingInitialBilling'
       ? 0
-      : status === 'Feasible' || status === 'NotFeasible'
+      : status === 'SurveyPending' || status === 'SurveySubmitted' || status === 'NotFeasible' || status === 'Feasible'
         ? 1
-        : 2;
+        : status === 'PendingFinalBilling' || status === 'ReadyForInstallation' || status === 'InstallationSubmitted'
+          ? 2
+          : 3;
 
   const finalStepLabel =
     status === 'TemporarilyInactive'
-      ? 'Temporarily Inactive'
+      ? 'Suspended'
       : status === 'PermanentlyInactive'
-        ? 'Permanently Inactive'
-        : 'Connected';
+        ? 'Terminated'
+        : 'Active';
 
   const finalStepStatus =
     status === 'TemporarilyInactive'
@@ -252,28 +299,16 @@ export function OrderLifecycleStepper({ status }: { status: OrderStatus | string
         ? 'error'
         : undefined;
 
-  const finalStepDescription =
-    status === 'TemporarilyInactive'
-      ? 'Service temporarily suspended'
-      : status === 'PermanentlyInactive'
-        ? 'Connection permanently terminated'
-        : '16-char Account ID active';
-
   return (
-    <Stepper activeStep={activeStep} density="compact" label="Order workflow progress">
-      <Step step={0} label="Order Placed" description="11-char Order ID assigned" />
+    <Stepper activeStep={activeStep} density="compact" label="Order progress">
+      <Step step={0} label="Deposit" />
       <Step
         step={1}
-        label={status === 'NotFeasible' ? 'Not Feasible' : 'Feasibility Check'}
+        label={status === 'NotFeasible' ? 'Not Feasible' : 'Survey'}
         status={status === 'NotFeasible' ? 'error' : undefined}
-        description="Distance & server check"
       />
-      <Step
-        step={2}
-        label={finalStepLabel}
-        status={finalStepStatus}
-        description={finalStepDescription}
-      />
+      <Step step={2} label="Install" />
+      <Step step={3} label={finalStepLabel} status={finalStepStatus} />
     </Stepper>
   );
 }
@@ -419,7 +454,7 @@ export function OrderDetailDrawer({
                       {detail.history.map((evt, index) => (
                         <ListItem
                           key={`${evt.at}-${evt.status}-${index}`}
-                          label={evt.status === 'NotFeasible' ? 'Not Feasible' : evt.status}
+                          label={formatOrderStatusLabel(evt.status)}
                           description={
                             <VStack gap={1}>
                               <Text type="supporting">{evt.note || 'Status recorded'}</Text>

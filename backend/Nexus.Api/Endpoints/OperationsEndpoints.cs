@@ -17,11 +17,12 @@ public static class OperationsEndpoints
         var retail = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail));
         var customers = api.MapGroup("/customers")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
-        var operations = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical));
-        var technical = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical));
-        var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.Admin));
+        var operations = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead));
+        var technical = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical, Roles.TechLead));
+        var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead, Roles.Admin));
         var staffRetailAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
-        var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical));
+        var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical, Roles.TechLead));
+        var staffDocDownload = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Staff));
 
         customers.MapGet("", async (string? q, int? page, int? pageSize, HttpResponse response, OperationsService service) =>
         {
@@ -69,8 +70,9 @@ public static class OperationsEndpoints
             string? toDate,
             string? status,
             string? cityCode,
+            bool? overdueOnly,
             OperationsService service) =>
-            service.ConnectionsAsync(q, code, customerName, serviceType, phone, fromDate, toDate, status, cityCode));
+            service.ConnectionsAsync(q, code, customerName, serviceType, phone, fromDate, toDate, status, cityCode, overdueOnly));
         staffAll.MapGet("/connections/{accountId}", (string accountId, OperationsService service) =>
             service.ConnectionDetailAsync(accountId));
 
@@ -186,7 +188,7 @@ public static class OperationsEndpoints
 
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         });
-        staffRetailAdmin.MapGet("/documents/{id:int}/download", async (int id, bool? inline, HttpContext httpContext, OperationsService service) =>
+        staffDocDownload.MapGet("/documents/{id:int}/download", async (int id, bool? inline, HttpContext httpContext, OperationsService service) =>
         {
             var download = await service.OpenDocumentDownloadAsync(id);
             httpContext.Response.Headers.XContentTypeOptions = "nosniff";

@@ -14,6 +14,7 @@ import { apiRequest } from '../../services/apiClient';
 import type { BillingView, DepositView } from '../../types/nexus';
 import { StatusLabel } from '../../components/StatusViews';
 import { BillingRegistrySection } from './BillingRegistrySection';
+import { BillingConfirmationsSection } from './BillingConfirmationsSection';
 import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
 import { AdvancesSection } from '../shared/AdvancesSection';
 import { BILLING_SECTION_META, type BillingSection } from './billingTypes';
@@ -180,18 +181,14 @@ export function BillingPortal({
 
   return (
     <VStack gap={6}>
-      <Card padding={5}>
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={4}>
-          <VStack gap={1}>
-            <HStack gap={2} vAlign="center">
-              <Token size="sm" color="blue" label="Billing" />
-              <Token size="sm" color="teal" label={meta.tokenLabel} />
-            </HStack>
+      <Card padding={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Token size="sm" color="blue" label="Billing" />
             <Heading level={1}>{meta.title}</Heading>
-            <Text type="supporting">{meta.subtitle}</Text>
-          </VStack>
+          </HStack>
 
-          <HStack gap={3} vAlign="center">
+          <HStack gap={2} vAlign="center">
             {section !== 'advances' && (
               <Badge variant="neutral" label={badgeLabel} />
             )}
@@ -232,6 +229,13 @@ export function BillingPortal({
           key={section}
           initialStatusFilter={section === 'payments' ? 'Unpaid' : 'ALL'}
           {...sharedProps}
+        />
+      )}
+      {section === 'confirmations' && (
+        <BillingConfirmationsSection
+          refreshTrigger={refreshTrigger}
+          onCountChange={sectionCallbacks.onCountChange}
+          onChanged={handleRefresh}
         />
       )}
       {section === 'deposits' && (

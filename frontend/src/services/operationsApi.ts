@@ -153,6 +153,9 @@ export function getConnections(params?: ConnectionQueryParams): Promise<Connecti
   if (params?.cityCode && params.cityCode !== 'ALL' && params.cityCode.trim()) {
     search.set('cityCode', params.cityCode.trim());
   }
+  if (params?.overdueOnly) {
+    search.set('overdueOnly', 'true');
+  }
   const qs = search.toString();
   return apiRequest<ConnectionLifecycleView[]>(`/connections${qs ? `?${qs}` : ''}`);
 }

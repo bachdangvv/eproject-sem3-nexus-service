@@ -24,6 +24,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, formatUsd, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -31,11 +32,13 @@ import { getProducts } from '../../services/catalogApi';
 import {
   cancelPurchase,
   createPurchase,
+  getEquipmentDemand,
   getPurchases,
   getVendors,
   receivePurchase,
 } from '../../services/inventoryApi';
 import type {
+  EquipmentDemandView,
   ProductView,
   PurchaseOrderInput,
   PurchaseOrderStatus,
@@ -99,6 +102,7 @@ export function PurchasesSection({
   const [purchases, setPurchases] = useState<PurchaseOrderView[]>([]);
   const [vendors, setVendors] = useState<VendorView[]>([]);
   const [products, setProducts] = useState<ProductView[]>([]);
+  const [equipmentDemand, setEquipmentDemand] = useState<EquipmentDemandView[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -139,15 +143,17 @@ export function PurchasesSection({
       }
       setLoadError(null);
       try {
-        const [poData, vendorData, prodData] = await Promise.all([
+        const [poData, vendorData, prodData, demandData] = await Promise.all([
           getPurchases(statusFilter !== 'ALL' ? statusFilter : undefined),
           getVendors().catch(() => [] as VendorView[]),
           getProducts().catch(() => [] as ProductView[]),
+          getEquipmentDemand().catch(() => [] as EquipmentDemandView[]),
         ]);
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setPurchases(poData);
         setVendors(vendorData);
         setProducts(prodData);
+        setEquipmentDemand(demandData);
         onCountChange(poData.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -390,7 +396,7 @@ export function PurchasesSection({
     {
       key: 'orderNumber',
       header: 'PO Number',
-      width: pixel(195),
+      width: pixel(175),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <CopyableId value={row.orderNumber} label="PO" />
@@ -403,7 +409,7 @@ export function PurchasesSection({
     {
       key: 'vendor',
       header: 'Vendor & Product',
-      width: proportional(1.6, { minWidth: 180 }),
+      width: proportional(1.4, { minWidth: 150 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.vendorName}</Text>
@@ -415,33 +421,23 @@ export function PurchasesSection({
     },
     {
       key: 'quantity',
-      header: 'Qty & Unit Price',
-      width: pixel(140),
+      header: 'Qty / Total',
+      width: pixel(130),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold" hasTabularNumbers>
-            {`${row.quantity} units`}
+            {formatUsd(row.totalAmount)}
           </Text>
           <Text type="supporting" size="sm" hasTabularNumbers>
-            {`@ ${formatUsd(row.unitPrice)}`}
+            {`${row.quantity} × ${formatUsd(row.unitPrice)}`}
           </Text>
         </VStack>
       ),
     },
     {
-      key: 'totalAmount',
-      header: 'Total Value',
-      width: pixel(130),
-      renderCell: (row) => (
-        <Text weight="semibold" hasTabularNumbers>
-          {formatUsd(row.totalAmount)}
-        </Text>
-      ),
-    },
-    {
       key: 'status',
       header: 'Order Status',
-      width: pixel(160),
+      width: pixel(140),
       renderCell: (row) => (
         <VStack gap={0.5}>
           {renderStatus(row.status)}
@@ -455,29 +451,29 @@ export function PurchasesSection({
     },
     {
       key: 'paymentStatus',
-      header: 'Payment Status',
-      width: pixel(160),
+      header: 'Payment',
+      width: pixel(150),
       renderCell: (row) => renderPaymentStatus(row),
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(105),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
+        <HStack gap={1.5} hAlign="end" wrap="nowrap">
           {row.status === 'Ordered' ? (
             <>
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="receive"
                 variant="primary"
-                label="Receive"
+                label="Receive into Stock"
                 onClick={() => setReceivingPo(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="cancel"
                 variant="ghost"
-                label="Cancel"
+                label="Cancel Purchase Order"
                 onClick={() => setCancellingPo(row)}
               />
             </>
@@ -547,6 +543,66 @@ export function PurchasesSection({
           </VStack>
         </Card>
       </Grid>
+
+      {equipmentDemand.length > 0 && (
+        <Card padding={5}>
+          <VStack gap={3}>
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+              <Heading level={3}>Equipment Demand vs Stock</Heading>
+              <Badge
+                variant="neutral"
+                label={`${equipmentDemand.filter((d) => d.shortage > 0).length} shortage`}
+              />
+            </HStack>
+            <Grid columns={{ minWidth: 320, max: 2 }} gap={3}>
+              {equipmentDemand.map((d) => (
+                <Card key={d.productId} variant="muted" padding={3}>
+                  <VStack gap={2}>
+                    <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+                      <Text weight="semibold">{d.productName}</Text>
+                      <Token
+                        size="sm"
+                        color={d.shortage > 0 ? 'red' : 'green'}
+                        label={d.shortage > 0 ? `Short ${d.shortage}` : 'In Stock'}
+                      />
+                    </HStack>
+                    <HStack gap={3} wrap="wrap">
+                      <Text type="supporting" hasTabularNumbers>
+                        Stock: {d.quantityInStock}
+                      </Text>
+                      <Text type="supporting" hasTabularNumbers>
+                        Needed: {d.committedQuantity} ({d.committedOrdersCount})
+                      </Text>
+                      <Text type="supporting" hasTabularNumbers>
+                        Incoming PO: {d.incomingPurchaseOrderQty}
+                      </Text>
+                    </HStack>
+                    {d.shortage > 0 && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        label={`Create PO (${Math.max(d.shortage, 1)})`}
+                        onClick={() => {
+                          setCreateForm({
+                            vendorId: vendors[0]?.id ?? 0,
+                            productId: d.productId,
+                            quantityText: String(Math.max(d.shortage, 1)),
+                            unitPriceText: d.replacementPrice > 0 ? String(d.replacementPrice) : '',
+                            note: `Replenishment for ${d.committedOrdersCount} active order(s).`,
+                          });
+                          setCreateFieldErrors({});
+                          setCreateError(null);
+                          setIsCreateOpen(true);
+                        }}
+                      />
+                    )}
+                  </VStack>
+                </Card>
+              ))}
+            </Grid>
+          </VStack>
+        </Card>
+      )}
 
       <Card padding={6}>
         <VStack gap={5}>

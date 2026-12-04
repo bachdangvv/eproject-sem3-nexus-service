@@ -3,7 +3,7 @@
  * for the Nexus Service Marketing System frontend.
  */
 
-export type StaffRole = 'Admin' | 'Retail' | 'Technical' | 'Billing';
+export type StaffRole = 'Admin' | 'Retail' | 'Technical' | 'TechLead' | 'Billing';
 
 export type UserRole = StaffRole | 'Customer';
 
@@ -11,7 +11,18 @@ export type ServiceTypeCode = 'D' | 'B' | 'T';
 
 export type PublicServiceType = 'DIAL_UP' | 'BROADBAND' | 'LANDLINE';
 
-export type OrderStatus = 'Pending' | 'Feasible' | 'NotFeasible' | 'Connected' | 'Cancelled';
+export type OrderStatus =
+  | 'Pending'
+  | 'PendingInitialBilling'
+  | 'SurveyPending'
+  | 'SurveySubmitted'
+  | 'PendingFinalBilling'
+  | 'ReadyForInstallation'
+  | 'InstallationSubmitted'
+  | 'Feasible'
+  | 'NotFeasible'
+  | 'Connected'
+  | 'Cancelled';
 
 export interface DepositTransactionView {
   id: number;
@@ -166,6 +177,9 @@ export interface RequestView {
   price: number;
   createdAt: string;
   connectionCount?: number;
+  customerPhone?: string | null;
+  requestedProductId?: number | null;
+  requestedProductName?: string | null;
 }
 
 export interface OrderView {
@@ -178,6 +192,8 @@ export interface OrderView {
   accountId: string | null;
   activatedAt: string | null;
   assignedProductId?: number | null;
+  additionalChargeTotal?: number;
+  additionalChargePaid?: number;
 }
 
 export interface OrderHistoryView {
@@ -570,6 +586,7 @@ export interface CustomerRequestInput {
   connectionCount?: number;
   address?: string | null;
   cityCode?: string | null;
+  requestedProductId?: number | null;
 }
 
 export interface CustomerPaymentInput {
@@ -610,6 +627,7 @@ export interface RequestInput {
   planId: number;
   hasNexusLandline: boolean;
   connectionCount?: number;
+  requestedProductId?: number | null;
 }
 
 export interface CreateInvoiceInput {
@@ -679,6 +697,8 @@ export interface ConnectionLifecycleView {
   customerPhone: string;
   planName: string;
   activatedAt: string;
+  isOverdue?: boolean;
+  overdueAmount?: number;
 }
 
 export interface SuspendConnectionInput {
@@ -699,6 +719,7 @@ export interface ConnectionQueryParams {
   toDate?: string;
   status?: string;
   cityCode?: string;
+  overdueOnly?: boolean;
 }
 
 export interface OrderSearchParams {
@@ -733,6 +754,8 @@ export type CustomerDocumentType =
   | 'AddressProof'
   | 'RegistrationForm'
   | 'PaymentReceipt'
+  | 'SurveyReport'
+  | 'InstallationReport'
   | 'Other';
 
 export interface CustomerDocumentView {
@@ -909,4 +932,208 @@ export interface ServicePlan {
   validityMonths?: 1 | 3 | 6 | 12;
   hoursAllowance?: number | null;
   speedKbps?: number | null;
+}
+
+
+// ==================== 8-Step TechLead Workflow & Equipment Demand ====================
+
+export interface PublicEquipmentOption {
+  id: number;
+  name: string;
+  description: string;
+  replacementPrice: number;
+}
+
+export interface EquipmentDemandView {
+  productId: number;
+  productName: string;
+  quantityInStock: number;
+  committedOrdersCount: number;
+  committedQuantity: number;
+  incomingPurchaseOrderQty: number;
+  shortage: number;
+  replacementPrice: number;
+}
+
+export interface OrderStagePaymentView {
+  id: number;
+  stage: 'InitialDeposit' | 'InstallationAdjustment' | string;
+  status: 'PendingBilling' | 'Confirmed' | 'Rejected' | 'Refunded' | string;
+  operationId: string;
+  amount: number;
+  method: string;
+  reference: string;
+  note: string;
+  submittedBy: string;
+  submittedAt: string;
+  retailShopId: number | null;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+  rejectionReason: string | null;
+  refundedAmount: number;
+  refundedAt: string | null;
+  refundedBy: string | null;
+  refundReference: string | null;
+  refundNote: string | null;
+}
+
+export interface SurveyMaterialItemView {
+  id: number;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  approvedQuantity: number;
+  approvedUnitPrice: number;
+  note: string | null;
+}
+
+export interface SurveyReportView {
+  id: number;
+  version: number;
+  distanceMeters: number | null;
+  distanceOk: boolean;
+  serverAvailable: boolean;
+  landlineFeasible: boolean | null;
+  recommendedProductId: number | null;
+  recommendedProductName: string | null;
+  proposedEquipmentFee: number;
+  proposedInstallationFee: number;
+  siteNotes: string;
+  attachmentDocumentId: number | null;
+  attachmentFileName: string | null;
+  surveyedBy: string;
+  surveyedAt: string;
+  decision: 'Pending' | 'Approved' | 'RejectedForResurvey' | 'NotFeasible' | string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  approvedEquipmentFee: number;
+  approvedMaterialFee: number;
+  approvedInstallationFee: number;
+  approvedSubtotal: number;
+  taxRate: number;
+  taxAmount: number;
+  approvedAdditionalTotal: number;
+  materials: SurveyMaterialItemView[];
+}
+
+export interface InstallationMaterialItemView {
+  id: number;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  note: string | null;
+}
+
+export interface InstallationReportView {
+  id: number;
+  version: number;
+  assignedProductId: number | null;
+  assignedProductName: string | null;
+  serialNumber: string | null;
+  equipmentQuantity: number;
+  portOrLineCode: string | null;
+  signalTestPassed: boolean;
+  measuredSpeedKbps: number | null;
+  signalNote: string;
+  customerRepresentative: string;
+  customerAccepted: boolean;
+  handoverNote: string;
+  attachmentDocumentId: number | null;
+  attachmentFileName: string | null;
+  installedBy: string;
+  installedAt: string;
+  decision: 'Pending' | 'Approved' | 'RejectedForRework' | string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  materials: InstallationMaterialItemView[];
+}
+
+export interface OrderWorkflowView {
+  order: OrderView;
+  depositRequired: number;
+  depositCollected: number;
+  depositRefunded: number;
+  depositStatus: string;
+  additionalChargeSubtotal: number;
+  additionalChargeTax: number;
+  additionalChargeTotal: number;
+  additionalChargePaid: number;
+  additionalChargeRefunded: number;
+  additionalChargeRemaining: number;
+  requestedProductId: number | null;
+  requestedProductName: string | null;
+  stagePayments: OrderStagePaymentView[];
+  surveyReports: SurveyReportView[];
+  installationReports: InstallationReportView[];
+}
+
+export interface StagePaymentSubmitInput {
+  amount: number;
+  operationId?: string;
+  method: string;
+  reference: string;
+  note?: string | null;
+}
+
+export interface SurveyMaterialInput {
+  itemName: string;
+  unit?: string;
+  quantity: number;
+  unitPrice: number;
+  note?: string | null;
+}
+
+export interface SubmitSurveyReportInput {
+  distanceMeters?: number | null;
+  distanceOk: boolean;
+  serverAvailable: boolean;
+  landlineFeasible?: boolean | null;
+  recommendedProductId?: number | null;
+  proposedEquipmentFee: number;
+  proposedInstallationFee: number;
+  siteNotes?: string;
+  materials?: SurveyMaterialInput[];
+}
+
+export interface ReviewSurveyMaterialInput {
+  id: number;
+  approvedQuantity: number;
+  approvedUnitPrice: number;
+}
+
+export interface ReviewSurveyReportInput {
+  decision: 'Approved' | 'RejectedForResurvey' | 'NotFeasible';
+  approvedEquipmentFee: number;
+  approvedInstallationFee: number;
+  reviewNote?: string | null;
+  materials?: ReviewSurveyMaterialInput[];
+}
+
+export interface InstallationMaterialInput {
+  itemName: string;
+  unit?: string;
+  quantity: number;
+  note?: string | null;
+}
+
+export interface SubmitInstallationReportInput {
+  assignedProductId?: number | null;
+  serialNumber?: string | null;
+  equipmentQuantity?: number | null;
+  portOrLineCode?: string | null;
+  signalTestPassed: boolean;
+  measuredSpeedKbps?: number | null;
+  signalNote?: string;
+  customerRepresentative: string;
+  customerAccepted: boolean;
+  handoverNote?: string;
+  materials?: InstallationMaterialInput[];
+}
+
+export interface ReviewInstallationReportInput {
+  decision: 'Approved' | 'RejectedForRework';
+  reviewNote?: string | null;
 }

@@ -25,6 +25,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -74,6 +75,7 @@ export function TechnicalLifecycleSection({
   const [serviceFilter, setServiceFilter] = useState<string>('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -117,7 +119,7 @@ export function TechnicalLifecycleSection({
 
   const fetchConnections = useCallback(
     async (
-      params: { status: string; serviceType: string; fromDate: string; toDate: string },
+      params: { status: string; serviceType: string; fromDate: string; toDate: string; overdueOnly?: boolean },
       silent = false,
     ) => {
       if (!isMountedRef.current) return;
@@ -135,6 +137,7 @@ export function TechnicalLifecycleSection({
           serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
           fromDate: params.fromDate.trim() || undefined,
           toDate: params.toDate.trim() || undefined,
+          overdueOnly: params.overdueOnly || undefined,
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setConnections(data);
@@ -159,7 +162,7 @@ export function TechnicalLifecycleSection({
     void Promise.resolve().then(() => {
       if (!cancelled && isMountedRef.current) {
         return fetchConnections(
-          { status: statusFilter, serviceType: serviceFilter, fromDate, toDate },
+          { status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly },
           isSilent,
         );
       }
@@ -168,7 +171,7 @@ export function TechnicalLifecycleSection({
     return () => {
       cancelled = true;
     };
-  }, [fetchConnections, fromDate, refreshTrigger, serviceFilter, statusFilter, toDate]);
+  }, [fetchConnections, fromDate, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
     const needle = debouncedSearch.toLowerCase();
@@ -288,7 +291,7 @@ export function TechnicalLifecycleSection({
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.5, { minWidth: 160 }),
+      width: proportional(1.2, { minWidth: 120 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.customerName}</Text>
@@ -298,12 +301,12 @@ export function TechnicalLifecycleSection({
     },
     {
       key: 'plan',
-      header: 'Service & Territory',
-      width: proportional(1.4, { minWidth: 150 }),
+      header: 'Service',
+      width: proportional(1.1, { minWidth: 120 }),
       renderCell: (row) => (
-        <VStack gap={1}>
+        <VStack gap={0.5}>
           <Text type="body">{row.planName}</Text>
-          <HStack gap={1.5} vAlign="center" wrap="wrap">
+          <HStack gap={1} vAlign="center" wrap="wrap">
             <ServiceTypeToken type={row.type as ServiceTypeCode} />
             <Token size="sm" color="gray" label={`City ${row.cityCode}`} />
           </HStack>
@@ -312,35 +315,45 @@ export function TechnicalLifecycleSection({
     },
     {
       key: 'status',
-      header: 'Lifecycle Status',
-      width: pixel(160),
-      renderCell: (row) => {
-        if (row.status === 'Active') return <StatusLabel variant="success" label="Active" />;
-        if (row.status === 'TemporarilyInactive') return <StatusLabel variant="warning" label="Suspended" />;
-        return <StatusLabel variant="error" label="Terminated" />;
-      },
+      header: 'Status',
+      width: pixel(135),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          {row.status === 'Active' ? (
+            <StatusLabel variant="success" label="Active" />
+          ) : row.status === 'TemporarilyInactive' ? (
+            <StatusLabel variant="warning" label="Suspended" />
+          ) : (
+            <StatusLabel variant="error" label="Terminated" />
+          )}
+          {row.isOverdue && (
+            <Token size="sm" color="red" label={`Overdue ${formatUsd(row.overdueAmount ?? 0)}`} />
+          )}
+        </VStack>
+      ),
     },
     {
       key: 'auditReason',
-      header: 'Reason & Timeline',
-      width: proportional(1.8, { minWidth: 180 }),
+      header: 'Details',
+      width: proportional(1.2, { minWidth: 130 }),
       renderCell: (row) => {
         if (row.status === 'TemporarilyInactive') {
           return (
             <VStack gap={0.5}>
-              <Text weight="medium">{row.suspendReason || 'Suspension in effect'}</Text>
+              <Text weight="medium">{row.suspendReason || 'Suspended'}</Text>
               {row.suspendedAt && (
                 <Text type="supporting">
-                  Suspended <Timestamp value={row.suspendedAt} format="relative" />
+                  <Timestamp value={row.suspendedAt} format="relative" />
                 </Text>
               )}
             </VStack>
           );
         }
         if (row.status === 'PermanentlyInactive') {
+          const amount = row.refundAmount !== null && row.refundAmount !== undefined ? row.refundAmount : 0;
           return (
             <VStack gap={0.5}>
-              <Text type="supporting">Terminated line</Text>
+              <Text weight="semibold">Refund: {formatUsd(amount)} ({row.refundStatus || 'None'})</Text>
               {row.terminatedAt && (
                 <Text type="supporting">
                   <Timestamp value={row.terminatedAt} format="date_time" />
@@ -349,58 +362,33 @@ export function TechnicalLifecycleSection({
             </VStack>
           );
         }
-        return (
-          <VStack gap={0.5}>
-            <Text type="supporting">Active normal operations</Text>
-            {row.activatedAt && (
-              <Text type="supporting">
-                Activated <Timestamp value={row.activatedAt} format="relative" />
-              </Text>
-            )}
-          </VStack>
+        return row.activatedAt ? (
+          <Text type="supporting">
+            Activated <Timestamp value={row.activatedAt} format="relative" />
+          </Text>
+        ) : (
+          <Text type="supporting">—</Text>
         );
       },
     },
     {
-      key: 'refund',
-      header: 'Deposit Refund',
-      width: pixel(150),
-      renderCell: (row) => {
-        if (row.status === 'PermanentlyInactive') {
-          const amount = row.refundAmount !== null && row.refundAmount !== undefined ? row.refundAmount : 0;
-          return (
-            <VStack gap={0.5}>
-              <Text weight="semibold">{formatUsd(amount)}</Text>
-              <Token
-                size="sm"
-                color={(row.refundStatus === 'Pending' || row.refundStatus === 'NeedsReconciliation') ? 'orange' : row.refundStatus === 'None' ? 'gray' : 'green'}
-                label={row.refundStatus || 'None'}
-              />
-            </VStack>
-          );
-        }
-        return <Text type="supporting">—</Text>;
-      },
-    },
-    {
       key: 'actions',
-      header: 'Staff Actions',
-      width: pixel(200),
+      header: 'Actions',
+      width: pixel(105),
       align: 'end',
       renderCell: (row) => {
         if (row.status === 'Active') {
           return (
-            <HStack gap={2} hAlign="end" wrap="nowrap">
-              <Button
-                size="sm"
-                variant="secondary"
-                label="Suspend"
+            <HStack gap={1.5} hAlign="end" wrap="nowrap">
+              <ActionIconButton
+                action="suspend"
+                label="Suspend Connection"
                 onClick={() => handleOpenSuspend(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="terminate"
                 variant="destructive"
-                label="Terminate"
+                label="Terminate Connection"
                 onClick={() => handleOpenTerminate(row)}
               />
             </HStack>
@@ -408,23 +396,23 @@ export function TechnicalLifecycleSection({
         }
         if (row.status === 'TemporarilyInactive') {
           return (
-            <HStack gap={2} hAlign="end" wrap="nowrap">
-              <Button
-                size="sm"
+            <HStack gap={1.5} hAlign="end" wrap="nowrap">
+              <ActionIconButton
+                action="powerOn"
                 variant="primary"
-                label="Reactivate"
+                label="Reactivate Connection"
                 onClick={() => handleOpenReactivate(row)}
               />
-              <Button
-                size="sm"
+              <ActionIconButton
+                action="terminate"
                 variant="destructive"
-                label="Terminate"
+                label="Terminate Connection"
                 onClick={() => handleOpenTerminate(row)}
               />
             </HStack>
           );
         }
-        return <Token size="sm" color="gray" label="Permanently Closed" />;
+        return <Token size="sm" color="gray" label="Closed" />;
       },
     },
   ];
@@ -433,7 +421,8 @@ export function TechnicalLifecycleSection({
     (statusFilter !== 'ALL' ? 1 : 0) +
     (serviceFilter !== 'ALL' ? 1 : 0) +
     (fromDate.trim() ? 1 : 0) +
-    (toDate.trim() ? 1 : 0);
+    (toDate.trim() ? 1 : 0) +
+    (overdueOnly ? 1 : 0);
 
   return (
     <Card padding={5}>
@@ -452,6 +441,11 @@ export function TechnicalLifecycleSection({
               onChange={setSearchInput}
             />
             <Button
+              variant={overdueOnly ? 'primary' : 'secondary'}
+              label="Overdue Only"
+              onClick={() => setOverdueOnly((v) => !v)}
+            />
+            <Button
               variant={showFilters ? 'primary' : 'secondary'}
               icon={<Icon icon="funnel" />}
               label={activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
@@ -462,20 +456,18 @@ export function TechnicalLifecycleSection({
             {(searchInput || activeFilterCount > 0) && (
               <Button
                 size="sm"
-                variant="ghost"
-                label="Reset filters"
+                variant="secondary"
+                label="Reset Filters"
                 onClick={() => {
                   setSearchInput('');
                   setStatusFilter('ALL');
                   setServiceFilter('ALL');
                   setFromDate('');
                   setToDate('');
+                  setOverdueOnly(false);
                 }}
               />
             )}
-            <Text type="supporting" hasTabularNumbers>
-              {`Total: ${filteredConnections.length} connection${filteredConnections.length === 1 ? '' : 's'}`}
-            </Text>
           </HStack>
         </HStack>
 
@@ -525,21 +517,20 @@ export function TechnicalLifecycleSection({
           </Center>
         ) : filteredConnections.length === 0 ? (
           <EmptyState
-            title="No connections found"
-            description={
-              searchInput || statusFilter !== 'ALL'
-                ? 'No subscriber connections matched your current filter or query.'
-                : 'No provisioned subscriber connections exist in the system.'
-            }
+            title={overdueOnly ? 'No overdue connections' : 'No connections found'}
             icon={<Icon icon="info" />}
             actions={
-              searchInput || statusFilter !== 'ALL' ? (
+              searchInput || activeFilterCount > 0 ? (
                 <Button
                   variant="secondary"
                   label="Reset Filters"
                   onClick={() => {
                     setSearchInput('');
                     setStatusFilter('ALL');
+                    setServiceFilter('ALL');
+                    setFromDate('');
+                    setToDate('');
+                    setOverdueOnly(false);
                   }}
                 />
               ) : undefined
