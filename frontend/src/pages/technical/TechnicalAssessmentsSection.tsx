@@ -3,6 +3,7 @@
  * with proposed materials, recommended hardware, and optional file attachment archived in CustomerDocuments.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
@@ -15,6 +16,8 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { Section } from '@astryxdesign/core/Section';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -32,6 +35,7 @@ import {
   formatUsd,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
+import { SERVICE_TAX_RATE } from '../../data/tariffs';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { getTechnicalEquipment } from '../../services/inventoryApi';
 import { getTechnicalWorkflowQueue, submitSurveyReport } from '../../services/orderWorkflowApi';
@@ -73,7 +77,7 @@ export function TechnicalAssessmentsSection({
   const [drawerCode, setDrawerCode] = useState<string | null>(null);
 
   const [activeOrder, setActiveOrder] = useState<OrderWorkflowView | null>(null);
-  const [distanceMeters, setDistanceMeters] = useState('120');
+  const [distanceMeters, setDistanceMeters] = useState('');
   const [distanceOk, setDistanceOk] = useState(true);
   const [serverAvailable, setServerAvailable] = useState(true);
   const [landlineFeasible, setLandlineFeasible] = useState(true);
@@ -140,19 +144,63 @@ export function TechnicalAssessmentsSection({
   const pagination = useClientPagination(queueRows, { defaultPageSize: 10 });
 
   const openSurveyModal = (wf: OrderWorkflowView) => {
+    const prevSurvey = wf.surveyReports[wf.surveyReports.length - 1];
     setActiveOrder(wf);
-    setDistanceMeters('120');
-    setDistanceOk(true);
-    setServerAvailable(true);
-    setLandlineFeasible(true);
-    setRecommendedProductId(wf.requestedProductId ? String(wf.requestedProductId) : '');
-    setProposedEquipmentFee('0');
-    setProposedInstallationFee('0');
-    setSiteNotes('');
-    setMaterials([]);
+    if (prevSurvey) {
+      setDistanceMeters(prevSurvey.distanceMeters != null ? String(prevSurvey.distanceMeters) : '');
+      setDistanceOk(prevSurvey.distanceOk);
+      setServerAvailable(prevSurvey.serverAvailable);
+      setLandlineFeasible(prevSurvey.landlineFeasible ?? true);
+      setRecommendedProductId(
+        prevSurvey.recommendedProductId ? String(prevSurvey.recommendedProductId) : '',
+      );
+      setProposedEquipmentFee(String(prevSurvey.proposedEquipmentFee));
+      setProposedInstallationFee(String(prevSurvey.proposedInstallationFee));
+      setSiteNotes(prevSurvey.siteNotes ?? '');
+      setMaterials(
+        prevSurvey.materials.map((m) => ({
+          uid: `mat-${nextMaterialUidRef.current++}`,
+          itemName: m.itemName,
+          unit: m.unit,
+          quantity: String(m.quantity),
+          unitPrice: String(m.unitPrice),
+          note: m.note ?? '',
+        })),
+      );
+    } else {
+      setDistanceMeters('');
+      setDistanceOk(true);
+      setServerAvailable(true);
+      setLandlineFeasible(true);
+      setRecommendedProductId(wf.requestedProductId ? String(wf.requestedProductId) : '');
+      setProposedEquipmentFee('0');
+      setProposedInstallationFee('0');
+      setSiteNotes('');
+      setMaterials([]);
+    }
     setAttachmentFile(null);
     setSubmitError(null);
   };
+
+  const activePrevSurvey = activeOrder
+    ? activeOrder.surveyReports[activeOrder.surveyReports.length - 1] ?? null
+    : null;
+
+  const proposedPreview = useMemo(() => {
+    const equip = Math.max(0, Number(proposedEquipmentFee) || 0);
+    const install = Math.max(0, Number(proposedInstallationFee) || 0);
+    let matTotal = 0;
+    for (const m of materials) {
+      if (!m.itemName.trim()) continue;
+      const q = Math.max(0, Number(m.quantity) || 0);
+      const p = Math.max(0, Number(m.unitPrice) || 0);
+      matTotal += Math.round(q * p * 100) / 100;
+    }
+    const subtotal = Math.round((equip + install + matTotal) * 100) / 100;
+    const tax = Math.round(subtotal * SERVICE_TAX_RATE * 100) / 100;
+    const total = Math.round((subtotal + tax) * 100) / 100;
+    return { equip, install, matTotal, subtotal, tax, total };
+  }, [materials, proposedEquipmentFee, proposedInstallationFee]);
 
   const addMaterialRow = () => {
     const uid = `mat-${nextMaterialUidRef.current++}`;
@@ -399,11 +447,21 @@ export function TechnicalAssessmentsSection({
                     error={submitError}
                     onDismiss={() => setSubmitError(null)}
                   />
+                  {activePrevSurvey?.decision === 'RejectedForResurvey' && activePrevSurvey.reviewNote && (
+                    <Banner
+                      status="warning"
+                      container="card"
+                      collapsible={false}
+                      title="Re-survey requested by Tech Lead"
+                      description={activePrevSurvey.reviewNote}
+                    />
+                  )}
 
                   <FormLayout>
                     <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
                       <TextInput
                         label="Loop / Cable Distance (meters)"
+                        placeholder="e.g. 120"
                         inputMode="decimal"
                         value={distanceMeters}
                         onChange={setDistanceMeters}
@@ -506,6 +564,25 @@ export function TechnicalAssessmentsSection({
                         </Grid>
                       </VStack>
                     ))}
+
+                    <Section variant="muted" padding={3}>
+                      <VStack gap={1.5}>
+                        <Text type="eyebrow">PROPOSED CHARGES PREVIEW</Text>
+                        <MetadataList columns={1}>
+                          <MetadataListItem label="Equipment + Materials + Install">
+                            {`${formatUsd(proposedPreview.equip)} + ${formatUsd(proposedPreview.matTotal)} + ${formatUsd(proposedPreview.install)} = ${formatUsd(proposedPreview.subtotal)}`}
+                          </MetadataListItem>
+                          <MetadataListItem label="Government Service Tax (12.24%)">
+                            {formatUsd(proposedPreview.tax)}
+                          </MetadataListItem>
+                          <MetadataListItem label="Estimated Stage 2 Total">
+                            <Text weight="bold" hasTabularNumbers>
+                              {formatUsd(proposedPreview.total)}
+                            </Text>
+                          </MetadataListItem>
+                        </MetadataList>
+                      </VStack>
+                    </Section>
 
                     <TextArea
                       label="Site Notes"

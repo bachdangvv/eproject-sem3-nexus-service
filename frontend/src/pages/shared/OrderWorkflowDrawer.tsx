@@ -297,9 +297,34 @@ export function OrderWorkflowDrawer({
                             <MetadataListItem label="Recommended Equipment">
                               {r.recommendedProductName || 'None'}
                             </MetadataListItem>
-                            <MetadataListItem label="Approved Repricing">
-                              {`Equip ${formatUsd(r.approvedEquipmentFee)} + Materials ${formatUsd(r.approvedMaterialFee)} + Install ${formatUsd(r.approvedInstallationFee)} + Tax (12.24%) ${formatUsd(r.taxAmount)} = ${formatUsd(r.approvedAdditionalTotal)}`}
-                            </MetadataListItem>
+                            {r.decision === 'Approved' ? (
+                              <MetadataListItem label="Approved Repricing">
+                                {`Equip ${formatUsd(r.approvedEquipmentFee)} + Materials ${formatUsd(r.approvedMaterialFee)} + Install ${formatUsd(r.approvedInstallationFee)} + Tax (12.24%) ${formatUsd(r.taxAmount)} = ${formatUsd(r.approvedAdditionalTotal)}`}
+                              </MetadataListItem>
+                            ) : (
+                              (() => {
+                                const proposedMatTotal = r.materials.reduce(
+                                  (sum, m) => sum + Math.round(m.quantity * m.unitPrice * 100) / 100,
+                                  0,
+                                );
+                                const proposedSubtotal =
+                                  Math.round(
+                                    (r.proposedEquipmentFee +
+                                      proposedMatTotal +
+                                      r.proposedInstallationFee) *
+                                      100,
+                                  ) / 100;
+                                const statusLabel =
+                                  r.decision === 'Pending'
+                                    ? '(Pending Tech Lead review)'
+                                    : `(${r.decision})`;
+                                return (
+                                  <MetadataListItem label="Proposed Charges">
+                                    {`Equip ${formatUsd(r.proposedEquipmentFee)} + Materials ${formatUsd(proposedMatTotal)} + Install ${formatUsd(r.proposedInstallationFee)} = ${formatUsd(proposedSubtotal)} ${statusLabel}`}
+                                  </MetadataListItem>
+                                );
+                              })()
+                            )}
                           </MetadataList>
                           {r.materials.length > 0 && (
                             <Section variant="muted" padding={3}>
@@ -307,7 +332,9 @@ export function OrderWorkflowDrawer({
                                 <Text type="eyebrow">MATERIALS ({r.materials.length})</Text>
                                 {r.materials.map((m) => (
                                   <Text key={m.id} type="supporting">
-                                    • {m.itemName} ({m.unit}): Proposed {m.quantity} × {formatUsd(m.unitPrice)} → Approved {m.approvedQuantity} × {formatUsd(m.approvedUnitPrice)} = {formatUsd(m.approvedQuantity * m.approvedUnitPrice)}
+                                    {r.decision === 'Approved'
+                                      ? `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} → Approved ${m.approvedQuantity} × ${formatUsd(m.approvedUnitPrice)} = ${formatUsd(m.approvedQuantity * m.approvedUnitPrice)}`
+                                      : `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} = ${formatUsd(m.quantity * m.unitPrice)}`}
                                   </Text>
                                 ))}
                               </VStack>

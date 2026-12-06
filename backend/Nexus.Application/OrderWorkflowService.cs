@@ -439,7 +439,7 @@ public sealed class OrderWorkflowService(
         if (needsLandline && input.LandlineFeasible is null)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Check landline feasibility for this Dial-Up order.");
 
-        int? productId = input.RecommendedProductId ?? order.Request.RequestedProductId;
+        int? productId = input.RecommendedProductId;
         if (productId.HasValue)
         {
             var prod = await catalog.FindProductAsync(productId.Value);
@@ -833,7 +833,7 @@ public sealed class OrderWorkflowService(
             .OrderByDescending(r => r.Version)
             .FirstOrDefault();
 
-        int? productId = input.AssignedProductId ?? approvedSurvey?.RecommendedProductId ?? order.Request.RequestedProductId;
+        int? productId = input.AssignedProductId ?? (approvedSurvey is not null ? approvedSurvey.RecommendedProductId : order.Request.RequestedProductId);
         var qty = input.EquipmentQuantity ?? Math.Max(1, order.Request.ConnectionCount);
         var normalizedSerial = string.IsNullOrWhiteSpace(input.SerialNumber)
             ? null

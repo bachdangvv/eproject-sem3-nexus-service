@@ -223,6 +223,49 @@ internal static class HardeningRegressionChecks
                 wf.RefundAdditionalChargeAsync(llCode, new(22.45m, $"term-ref-{Guid.NewGuid():N}", "Cash", "BAD-REF", "Should fail after activation"), actorId));
             Assert.Equal(UseCaseFailure.Conflict, termStage2RefundEx.Failure);
         }
+
+        // R04: Explicit RecommendedProductId = null clears requested equipment on SurveyReport (and stays cleared through Installation & Demand), while rejecting inactive/nonexistent IDs
+        var clearEquipCode = await PlaceOrder(broadbandId);
+        int inactiveProductId;
+        using (var db = createContext())
+        {
+            var inactive = new Product { Name = "Archived ONT", Description = "Inactive", Active = false, QuantityInStock = 5, ReplacementPrice = 50m };
+            db.Products.Add(inactive);
+            await db.SaveChangesAsync();
+            inactiveProductId = inactive.Id;
+        }
+        using (var db = createContext())
+        {
+            var s = new EfNexusStore(db);
+            var wf = new OrderWorkflowService(s, s, s, s, new TrackingDocuments());
+            await wf.SubmitInitialPaymentAsync(clearEquipCode, new(500m, $"clr-s1-{Guid.NewGuid():N}", "Cash", "CLR-DEP", "Deposit"), actorId);
+            await wf.ConfirmInitialPaymentAsync(clearEquipCode, null, actorId);
+
+            // Nonexistent and inactive product IDs still rejected
+            var missingEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, 999999, 0m, 0m, "Bad ID"), actorId));
+            Assert.Equal(UseCaseFailure.InvalidInput, missingEx.Failure);
+            var inactiveEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, inactiveProductId, 0m, 0m, "Inactive ID"), actorId));
+            Assert.Equal(UseCaseFailure.InvalidInput, inactiveEx.Failure);
+
+            // Explicit null clears RequestedProductId instead of reverting to order.Request.RequestedProductId
+            var clearedSurvey = await wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, null, 0m, 0m, "Customer already owns ONT"), actorId);
+            Assert.Equal(productId, clearedSurvey.RequestedProductId);
+            Assert.Null(clearedSurvey.SurveyReports[0].RecommendedProductId);
+            Assert.Null(clearedSurvey.SurveyReports[0].RecommendedProductName);
+
+            await wf.ReviewSurveyReportAsync(clearEquipCode, new("Approved", 0m, 0m, "Approved without Nexus hardware"), actorId);
+
+            // EquipmentDemandAsync must no longer count this cleared order against productId
+            var demand = (await new InventoryService(s, s, s).EquipmentDemandAsync()).Single(d => d.ProductId == productId);
+            Assert.Equal(0, demand.CommittedQuantity);
+
+            // Installation report with null AssignedProductId must preserve cleared equipment (not resurrect RequestedProductId)
+            await wf.ConfirmFinalPaymentAsync(clearEquipCode, null, actorId);
+            var clearedInstall = await wf.SubmitInstallationReportAsync(clearEquipCode, new(null, null, 1, "P2", true, 100, "", "Rep", true, "No Nexus hardware issued"), actorId);
+            Assert.Null(clearedInstall.InstallationReports[0].AssignedProductId);
+        }
     }
 
     private sealed class TrackingDocuments : IDocumentStorage

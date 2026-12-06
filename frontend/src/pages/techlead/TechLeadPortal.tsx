@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -69,6 +70,10 @@ function parseNonNegativeNumber(raw: string): number | null {
   if (!trimmed) return null;
   const num = Number(trimmed);
   return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function isSurveyFeasible(r: SurveyReportView): boolean {
+  return r.distanceOk && r.serverAvailable && r.landlineFeasible !== false;
 }
 
 const SECTION_META: Record<
@@ -219,7 +224,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     const latest = wf.surveyReports[wf.surveyReports.length - 1];
     if (!latest) return;
     setReviewingSurveyOrder(wf);
-    setSurveyDecision('Approved');
+    setSurveyDecision(isSurveyFeasible(latest) ? 'Approved' : 'NotFeasible');
     setApprovedEquipFee(String(latest.proposedEquipmentFee ?? 0));
     setApprovedInstallFee(String(latest.proposedInstallationFee ?? 0));
     const edits: Record<number, { qty: string; price: string }> = {};
@@ -241,6 +246,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
   const latestReviewSurvey: SurveyReportView | null = reviewingSurveyOrder
     ? reviewingSurveyOrder.surveyReports[reviewingSurveyOrder.surveyReports.length - 1] ?? null
     : null;
+  const latestReviewFeasible = latestReviewSurvey ? isSurveyFeasible(latestReviewSurvey) : false;
 
   const computedReprice = (() => {
     const equip = Math.max(0, Number(approvedEquipFee) || 0);
@@ -261,6 +267,12 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const handleSubmitSurveyReview = async () => {
     if (!reviewingSurveyOrder || !latestReviewSurvey) return;
+    if (surveyDecision === 'Approved' && !isSurveyFeasible(latestReviewSurvey)) {
+      setSurveyReviewError(
+        'Cannot approve while Distance, Server, or required Dial-Up Landline check is FAIL.',
+      );
+      return;
+    }
     if (surveyDecision !== 'Approved' && !surveyReviewNote.trim()) {
       setSurveyReviewError('Please enter a reason or instructions before submitting this decision.');
       return;
@@ -633,6 +645,9 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                           ? ` · Landline: ${latestReviewSurvey.landlineFeasible ? 'PASS' : 'FAIL'}`
                           : ''}
                       </Text>
+                      <Text type="supporting">
+                        Recommended Equipment: {latestReviewSurvey.recommendedProductName || 'No equipment required'}
+                      </Text>
                       {latestReviewSurvey.siteNotes && (
                         <Text type="supporting">Notes: {latestReviewSurvey.siteNotes}</Text>
                       )}
@@ -645,6 +660,16 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                     </VStack>
                   </Section>
 
+                  {!latestReviewFeasible && (
+                    <Banner
+                      status="warning"
+                      container="card"
+                      collapsible={false}
+                      title="Technical feasibility check failed"
+                      description="Cannot approve while Distance, Server, or required Dial-Up Landline check is FAIL. Return for re-survey or mark Not Feasible."
+                    />
+                  )}
+
                   <FormLayout>
                     <Selector
                       label="Decision"
@@ -652,11 +677,18 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                       onChange={(val) =>
                         setSurveyDecision(val as 'Approved' | 'RejectedForResurvey' | 'NotFeasible')
                       }
-                      options={[
-                        { value: 'Approved', label: 'Approve & Send to Billing' },
-                        { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
-                        { value: 'NotFeasible', label: 'Not Feasible' },
-                      ]}
+                      options={
+                        latestReviewFeasible
+                          ? [
+                              { value: 'Approved', label: 'Approve & Send to Billing' },
+                              { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
+                              { value: 'NotFeasible', label: 'Not Feasible' },
+                            ]
+                          : [
+                              { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
+                              { value: 'NotFeasible', label: 'Not Feasible' },
+                            ]
+                      }
                     />
 
                     {surveyDecision === 'Approved' && (

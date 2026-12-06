@@ -139,7 +139,7 @@ export function TechnicalConnectionsSection({
     const approvedSurvey = wf.surveyReports
       .filter((r) => r.decision === 'Approved')
       .slice(-1)[0];
-    const defaultProduct = approvedSurvey?.recommendedProductId ?? wf.requestedProductId;
+    const defaultProduct = approvedSurvey ? approvedSurvey.recommendedProductId : wf.requestedProductId;
     setActiveOrder(wf);
     setAssignedProductId(defaultProduct ? String(defaultProduct) : '');
     setSerialNumber('');

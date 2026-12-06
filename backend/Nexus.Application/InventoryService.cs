@@ -456,13 +456,14 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
 
         foreach (var order in activeOrders)
         {
-            var approvedSurveyProduct = order.SurveyReports
-                .Where(r => r.Decision == "Approved" && r.RecommendedProductId.HasValue)
+            var approvedSurvey = order.SurveyReports
+                .Where(r => r.Decision == "Approved")
                 .OrderByDescending(r => r.Version)
-                .Select(r => r.RecommendedProductId)
                 .FirstOrDefault();
 
-            var productId = approvedSurveyProduct ?? order.Request.RequestedProductId;
+            var productId = approvedSurvey is not null
+                ? approvedSurvey.RecommendedProductId
+                : order.Request.RequestedProductId;
             if (!productId.HasValue) continue;
 
             var qty = Math.Max(1, order.Request.ConnectionCount);
