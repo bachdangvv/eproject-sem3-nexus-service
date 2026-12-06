@@ -7,6 +7,7 @@ namespace Nexus.Infrastructure.Persistence;
 public abstract partial class NexusDb
 {
     public DbSet<OrderStagePayment> OrderStagePayments => Set<OrderStagePayment>();
+    public DbSet<OrderStagePaymentRefund> OrderStagePaymentRefunds => Set<OrderStagePaymentRefund>();
     public DbSet<SurveyReport> SurveyReports => Set<SurveyReport>();
     public DbSet<SurveyMaterialItem> SurveyMaterialItems => Set<SurveyMaterialItem>();
     public DbSet<InstallationReport> InstallationReports => Set<InstallationReport>();
@@ -27,7 +28,7 @@ public abstract partial class NexusDb
             o.Property(x => x.AdditionalChargeTax).HasPrecision(12, 2);
             o.Property(x => x.AdditionalChargeTotal).HasPrecision(12, 2);
             o.Property(x => x.AdditionalChargePaid).HasPrecision(12, 2);
-            o.Property(x => x.AdditionalChargeRefunded).HasPrecision(12, 2);
+            o.Property(x => x.AdditionalChargeRefunded).HasPrecision(12, 2).IsConcurrencyToken();
         });
 
         model.Entity<OrderStagePayment>(p =>
@@ -35,6 +36,10 @@ public abstract partial class NexusDb
             p.HasKey(x => x.Id);
             p.HasIndex(x => x.OperationId).IsUnique();
             p.HasIndex(x => new { x.OrderId, x.Stage, x.Status });
+            p.HasIndex(x => new { x.OrderId, x.Stage })
+                .HasDatabaseName("IX_OrderStagePayments_OrderId_Stage_PendingBilling")
+                .IsUnique()
+                .HasFilter("Status = 'PendingBilling'");
             p.Property(x => x.Stage).HasMaxLength(40);
             p.Property(x => x.Status).HasMaxLength(30).IsConcurrencyToken();
             p.Property(x => x.OperationId).HasMaxLength(80);
@@ -43,7 +48,7 @@ public abstract partial class NexusDb
             p.Property(x => x.Reference).HasMaxLength(100);
             p.Property(x => x.Note).HasMaxLength(500);
             p.Property(x => x.RejectionReason).HasMaxLength(500);
-            p.Property(x => x.RefundedAmount).HasPrecision(12, 2);
+            p.Property(x => x.RefundedAmount).HasPrecision(12, 2).IsConcurrencyToken();
             p.Property(x => x.RefundReference).HasMaxLength(100);
             p.Property(x => x.RefundNote).HasMaxLength(500);
             p.HasOne(x => x.Order).WithMany(o => o.StagePayments).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
@@ -51,6 +56,23 @@ public abstract partial class NexusDb
             p.HasOne(x => x.ConfirmedBy).WithMany().HasForeignKey(x => x.ConfirmedById).OnDelete(DeleteBehavior.Restrict);
             p.HasOne(x => x.RefundedBy).WithMany().HasForeignKey(x => x.RefundedById).OnDelete(DeleteBehavior.Restrict);
             p.HasOne(x => x.RetailShop).WithMany().HasForeignKey(x => x.RetailShopId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        model.Entity<OrderStagePaymentRefund>(r =>
+        {
+            r.HasKey(x => x.Id);
+            r.HasIndex(x => x.OperationId).IsUnique();
+            r.HasIndex(x => x.OrderId);
+            r.HasIndex(x => x.StagePaymentId);
+            r.Property(x => x.OperationId).HasMaxLength(80);
+            r.Property(x => x.Amount).HasPrecision(12, 2);
+            r.Property(x => x.Method).HasMaxLength(30);
+            r.Property(x => x.Reference).HasMaxLength(100);
+            r.Property(x => x.Note).HasMaxLength(500);
+            r.Property(x => x.RefundedAfter).HasPrecision(12, 2);
+            r.HasOne(x => x.Order).WithMany(o => o.StagePaymentRefunds).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne(x => x.StagePayment).WithMany(p => p.Refunds).HasForeignKey(x => x.StagePaymentId).OnDelete(DeleteBehavior.Restrict);
+            r.HasOne(x => x.RefundedBy).WithMany().HasForeignKey(x => x.RefundedById).OnDelete(DeleteBehavior.Restrict);
         });
 
         model.Entity<SurveyReport>(r =>
@@ -168,6 +190,9 @@ public sealed partial class EfNexusStore : IOrderWorkflowStore
 
     public Task<OrderStagePayment?> FindStagePaymentByOperationIdAsync(string operationId) =>
         db.OrderStagePayments.AsNoTracking().SingleOrDefaultAsync(p => p.OperationId == operationId);
+
+    public Task<OrderStagePaymentRefund?> FindStagePaymentRefundByOperationIdAsync(string operationId) =>
+        db.OrderStagePaymentRefunds.AsNoTracking().SingleOrDefaultAsync(r => r.OperationId == operationId);
 
     /// <summary>Persists workflow mutations while ensuring Order.Status participates in the optimistic concurrency check.</summary>
     public Task SaveWorkflowAsync(ServiceOrder order)

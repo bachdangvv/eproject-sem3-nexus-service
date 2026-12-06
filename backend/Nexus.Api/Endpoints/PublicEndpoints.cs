@@ -13,39 +13,39 @@ public static class PublicEndpoints
             var number = Nexus.Domain.OrderNumber.Parse(code);
             if (number is null) return Results.NotFound();
 
-            var order = await operations.FindOrderAsync(number.Value);
+            var order = await operations.FindPublicOrderTrackAsync(number.Value);
             if (order is null) return Results.NotFound();
 
             return Results.Ok(new
             {
                 type = "order",
-                id = order.Code,
-                serviceType = ServiceType(order.Request.Type),
-                status = order.Status.ToString(),
-                cityCode = order.Request.CityCode,
-                accountId = order.Connection?.AccountId,
-                orderId = order.Code
+                id = order.OrderCode,
+                serviceType = ServiceType(order.ServiceTypeCode),
+                status = order.OrderStatus.ToString(),
+                cityCode = order.CityCode,
+                accountId = order.AccountId,
+                orderId = order.OrderCode
             });
-        });
+        }).RequireRateLimiting("public-track");
 
         api.MapGet("/public/track/account/{accountId}", async (string accountId, IOperationsStore operations) =>
         {
-            var order = await operations.FindOrderByAccountIdAsync(accountId);
-            if (order is null) return Results.NotFound();
+            var order = await operations.FindPublicAccountTrackAsync(accountId);
+            if (order is null || order.AccountId is null) return Results.NotFound();
 
             return Results.Ok(new
             {
                 type = "account",
-                id = order.Connection!.AccountId,
-                orderId = order.Code,
-                serviceType = ServiceType(order.Request.Type),
-                status = order.Status == Nexus.Domain.OrderStatus.Connected
-                    ? order.Connection.Status
-                    : order.Status.ToString(),
-                cityCode = order.Request.CityCode,
-                accountId = order.Connection.AccountId
+                id = order.AccountId,
+                orderId = order.OrderCode,
+                serviceType = ServiceType(order.ServiceTypeCode),
+                status = order.OrderStatus == Nexus.Domain.OrderStatus.Connected
+                    ? order.ConnectionStatus
+                    : order.OrderStatus.ToString(),
+                cityCode = order.CityCode,
+                accountId = order.AccountId
             });
-        });
+        }).RequireRateLimiting("public-track");
 
         api.MapGet("/public/plans", (CatalogService catalog) =>
             catalog.PlansAsync(includeInactive: false));
@@ -63,7 +63,7 @@ public static class PublicEndpoints
             var outcome = await portal.RegisterAsync(input);
             await StaffEndpoints.SignInUserAsync(context, outcome.Employee);
             return Results.Json(outcome.View, statusCode: 201);
-        }).RequireRateLimiting("login");
+        }).RequireRateLimiting("register");
     }
 
     private static string ServiceType(string type) => type switch

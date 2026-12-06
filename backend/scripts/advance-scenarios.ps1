@@ -7,10 +7,10 @@ $invalidAdvancePlan.advancePerConnection = -1
 $null = Call $admin '/plans' 'POST' $invalidAdvancePlan 400
 Check ((@(Call $guest '/public/plans') | Where-Object id -eq $advancePlan.id).advancePerConnection -eq 100) 'advance V01 Admin config and public quote share policy; invalid precision/negative values rejected'
 
-function New-AdvanceOrder([int]$count = 10, [int]$planId = $advancePlan.id, [bool]$assess = $true) {
+function New-AdvanceOrder([int]$count = 10, [int]$planId = $advancePlan.id, [bool]$approveSurvey = $true) {
     $request = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$planId;connectionCount=$count;hasNexusLandline=$false} 201
     $order = Call $retail "/requests/$($request.id)/confirm" 'POST' $null 201
-    if ($assess) { $null = Call $technical "/orders/$($order.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true} }
+    if ($approveSurvey) { $null = Advance-ToSurveyApproved $order.code }
     return $order
 }
 function New-AdvanceAllocation([long]$invoiceId, [decimal]$amount) {
@@ -21,7 +21,7 @@ $advanceOrder = New-AdvanceOrder 10 $advancePlan.id $false
 $advanceQuote = Call $billing "/advances/$($advanceOrder.code)"
 Check ($advanceQuote.quotedAmount -eq 750 -and $advanceQuote.grossAmount -eq 1000 -and $advanceQuote.availableAmount -eq 0) 'advance V02 bulk waiver reduces upfront quote, not full rent and not actual credit'
 $null = Call $retail "/advances/$($advanceOrder.code)/collections" 'POST' (New-DepositMoney 100 'Before feasibility') 409
-$null = Call $technical "/orders/$($advanceOrder.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
+$null = Advance-ToSurveyApproved $advanceOrder.code
 
 $changedPolicy = $advancePlanInput.Clone(); $changedPolicy.advancePerConnection = 200
 $null = Call $admin "/plans/$($advancePlan.id)" 'PUT' $changedPolicy
@@ -41,9 +41,8 @@ $null = Call $retail "/advances/$($advanceOrder.code)/collections" 'POST' $diffe
 $null = Call $billing "/advances/$($advanceOrder.code)/collections" 'POST' (New-DepositMoney 451 'Over quote') 409
 $null = Call $billing "/advances/$($advanceOrder.code)/collections" 'POST' (New-DepositMoney 450 'Remaining advance receipt')
 Check ($receivedAdvance.availableAmount -eq 300 -and $receivedRetry.transactions.Count -eq 1) 'advance V04 partial receipt, retry and collection cap preserve actual cash'
-$null = Call $technical "/orders/$($advanceOrder.code)/connection" 'POST' $null 409
-$depositBefore = Collect-OrderDeposit $retail $advanceOrder.code
-$advanceConnection = Call $technical "/orders/$($advanceOrder.code)/connection" 'POST' $null 201
+$depositBefore = Call $retail "/deposits/$($advanceOrder.code)"
+$advanceConnection = Complete-FromFinalBilling $advanceOrder.code
 $advanceBill = Call $billing "/billing/accounts/$($advanceConnection.accountId)" 'POST'
 Check ($depositBefore.collectedAmount -eq 3750 -and $advanceBill.totalAmount -eq 2525.40 -and $advanceBill.paidAmount -eq 0) 'advance V05 advance does not substitute for deposit or automatically discount/pay service charges'
 
@@ -60,7 +59,8 @@ Check ($allocatedAdvance.availableAmount -eq 250 -and $allocationRetry.transacti
     $allocatedBill.dueAmount -eq 2025.40 -and @($allocatedBill.payments | Where-Object channel -eq 'Advance').Count -eq 1) 'advance V06 explicit allocation/retry creates one payment and leaves charges/tax unchanged'
 $foreignAllocation = New-AdvanceAllocation $firstBulkBill.invoiceId 1
 $null = Call $billing "/advances/$($advanceOrder.code)/allocations" 'POST' $foreignAllocation 404
-$nextAdvanceBill = Call $billing "/billing/accounts/$($advanceConnection.accountId)" 'POST' @{periodStart='2027-03-01T00:00:00Z';periodEnd='2027-04-01T00:00:00Z'}
+$nextAdvanceStart = ([DateTimeOffset]::Parse($advanceBill.billingPeriodEnd)).UtcDateTime
+$nextAdvanceBill = Call $billing "/billing/accounts/$($advanceConnection.accountId)" 'POST' @{periodStart=$nextAdvanceStart.ToString('o');periodEnd=$nextAdvanceStart.AddMonths(1).ToString('o')}
 $null = Call $billing "/advances/$($advanceOrder.code)/allocations" 'POST' (New-AdvanceAllocation $advanceBill.invoiceId 1) 409
 $null = Call $billing "/advances/$($advanceOrder.code)/allocations" 'POST' (New-AdvanceAllocation $nextAdvanceBill.invoiceId 250)
 $rolledAdvanceBill = Call $billing "/billing/accounts/$($advanceConnection.accountId)"
@@ -79,13 +79,12 @@ Check ($unusedRefundRetry.refundedAmount -eq 30 -and $unusedRefundRetry.availabl
 
 $noPolicyOrder = New-AdvanceOrder 1 $bb.id
 $null = Call $retail "/advances/$($noPolicyOrder.code)/collections" 'POST' (New-DepositMoney 1 'Unconfigured collection') 409
-$null = Collect-OrderDeposit $retail $noPolicyOrder.code
-$null = Call $technical "/orders/$($noPolicyOrder.code)/connection" 'POST' $null 201
+$null = Complete-FromFinalBilling $noPolicyOrder.code
 Check ((Call $billing "/advances/$($noPolicyOrder.code)").status -eq 'NotConfigured') 'advance V09 unconfigured policy adds no invented charge or activation prerequisite'
 
 $waivedAdvanceOrder = New-AdvanceOrder 51
 $waivedAdvance = Call $billing "/advances/$($waivedAdvanceOrder.code)"
-$null = Call $technical "/orders/$($waivedAdvanceOrder.code)/connection" 'POST' $null 201
+$null = Complete-FromFinalBilling $waivedAdvanceOrder.code
 Check ($waivedAdvance.status -eq 'Waived' -and $waivedAdvance.availableAmount -eq 0 -and $waivedAdvance.transactions.Count -eq 0) 'advance V10 100-percent waiver is zero receipt and zero spendable credit'
 
 $raceAdvance = New-AdvanceOrder 1
@@ -93,8 +92,7 @@ $raceStatuses = @(Concurrent-DepositPosts $retail "/advances/$($raceAdvance.code
 $raceCredit = Call $billing "/advances/$($raceAdvance.code)"
 Check (@($raceStatuses | Where-Object {$_ -eq 200}).Count -eq 1 -and @($raceStatuses | Where-Object {$_ -eq 409}).Count -eq 1 -and
     $raceCredit.receivedAmount -eq 100 -and $raceCredit.transactions.Count -eq 1) 'advance V11 concurrent receipts cannot exceed the quote'
-$null = Collect-OrderDeposit $retail $raceAdvance.code
-$raceAdvanceConnection = Call $technical "/orders/$($raceAdvance.code)/connection" 'POST' $null 201
+$raceAdvanceConnection = Complete-FromFinalBilling $raceAdvance.code
 $raceAdvanceBill = Call $billing "/billing/accounts/$($raceAdvanceConnection.accountId)" 'POST'
 $null = Call $technical "/technical/connections/$($raceAdvanceConnection.accountId)/terminate" 'POST' @{note='Concurrent advance disposal'}
 

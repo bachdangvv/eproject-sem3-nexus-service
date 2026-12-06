@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -142,7 +143,7 @@ public static class OrderWorkflowEndpoints
         {
             IFormCollection form;
             try { form = await http.Request.ReadFormAsync(cancellationToken); }
-            catch (Exception)
+            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException || (ex is IOException && !cancellationToken.IsCancellationRequested))
             {
                 return (false, null, null, Results.Problem("Invalid or oversized multipart form payload.", statusCode: 400));
             }
@@ -160,6 +161,9 @@ public static class OrderWorkflowEndpoints
 
             if (payload is null)
                 return (false, null, null, Results.Problem("Payload cannot be null.", statusCode: 400));
+
+            if (ValidatePayload(payload) is { } validationError)
+                return (false, null, null, validationError);
 
             WorkflowAttachmentUpload? attachment = null;
             var file = form.Files.GetFile("file");
@@ -182,6 +186,8 @@ public static class OrderWorkflowEndpoints
                 var payload = await http.Request.ReadFromJsonAsync<T>(jsonOptions, cancellationToken);
                 if (payload is null)
                     return (false, null, null, Results.Problem("Request body is required.", statusCode: 400));
+                if (ValidatePayload(payload) is { } validationError)
+                    return (false, null, null, validationError);
                 return (true, payload, null, null);
             }
             catch (JsonException)
@@ -191,5 +197,36 @@ public static class OrderWorkflowEndpoints
         }
 
         return (false, null, null, Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+    }
+
+    private static IResult? ValidatePayload<T>(T payload) where T : class
+    {
+        var results = new List<ValidationResult>();
+        if (!Validator.TryValidateObject(payload, new ValidationContext(payload), results, validateAllProperties: true))
+        {
+            var errors = results
+                .SelectMany(r => (r.MemberNames.Any() ? r.MemberNames : [""])
+                    .Select(member => new { member, error = r.ErrorMessage ?? "Invalid value." }))
+                .GroupBy(x => x.member)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.error).ToArray());
+            return Results.ValidationProblem(errors);
+        }
+
+        if (payload is SubmitSurveyReportInput survey && survey.Materials is not null)
+        {
+            foreach (var item in survey.Materials)
+            {
+                if (ValidatePayload(item) is { } itemError) return itemError;
+            }
+        }
+        else if (payload is SubmitInstallationReportInput install && install.Materials is not null)
+        {
+            foreach (var item in install.Materials)
+            {
+                if (ValidatePayload(item) is { } itemError) return itemError;
+            }
+        }
+
+        return null;
     }
 }

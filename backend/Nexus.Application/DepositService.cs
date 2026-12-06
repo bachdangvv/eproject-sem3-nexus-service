@@ -54,7 +54,7 @@ public sealed class DepositService(IDepositStore store, IOperationsStore operati
         }
         else
         {
-            if (order.Status is not (OrderStatus.PendingInitialBilling or OrderStatus.Feasible) || order.Connection is not null)
+            if (order.Status != OrderStatus.Feasible || order.Connection is not null)
                 throw new UseCaseException(UseCaseFailure.Conflict, "Collect a deposit before activation while the order is open for deposit collection.");
             if (input.Amount > deposit.RequiredAmount - deposit.CollectedAmount)
                 throw new UseCaseException(UseCaseFailure.Conflict, "Collection exceeds the remaining required deposit.");

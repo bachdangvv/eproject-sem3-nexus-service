@@ -27,14 +27,18 @@ function Call($client, [string]$path, [string]$method = 'GET', $body = $null, [i
         $result = Invoke-WebRequest @parameters
         $content = $result.Content
         $statusCode = [int]$result.StatusCode
-    } catch [System.Net.WebException] {
+    } catch {
         $response = $_.Exception.Response
         if ($null -ne $response) {
             $statusCode = [int]$response.StatusCode
-            $stream = $response.GetResponseStream()
-            if ($null -ne $stream) {
-                $reader = New-Object System.IO.StreamReader($stream)
-                $content = $reader.ReadToEnd()
+            if ($response.PSObject.Properties['Content'] -and $null -ne $response.Content) {
+                $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            } else {
+                $stream = $response.GetResponseStream()
+                if ($null -ne $stream) {
+                    $reader = New-Object System.IO.StreamReader($stream)
+                    $content = $reader.ReadToEnd()
+                }
             }
         } else { throw }
     }
@@ -138,32 +142,65 @@ foreach ($r in $requestsToCreate) {
     $ordersToProcess += @{ order = $ord; tag = $r.tag; index = $ordersToProcess.Count }
 }
 
-# Step 4: Feasibility & Activation (Technical)
+# Step 4: Complete 8-Step TechLead Provisioning Workflow (Retail -> Billing -> Technical -> TechLead)
 $tech = SignIn 'Technical'
+$techLead = SignIn 'TechLead'
+$bill = SignIn 'Billing'
 $connectedAccounts = @()
 
 foreach ($item in $ordersToProcess) {
     $code = $item.order.code
-    Write-Host "Technical assessment for $code ($($item.tag))..."
-    Call $tech "/orders/$code/assessment" 'POST' @{
-        distanceOk = $true
-        serverAvailable = $true
-        landlineFeasible = $true
-        note = "Feasibility verified for $($item.tag)"
+    Write-Host "Running 8-step provisioning for $code ($($item.tag))..."
+    $deposit = Call $retail "/deposits/$code" 'GET' $null 200
+    $reqAmount = [decimal]$deposit.remainingToCollect
+    Call $retail "/orders/$code/initial-payment" 'POST' @{
+        amount = $reqAmount
+        operationId = "seed-s1-$([Guid]::NewGuid().ToString('N').Substring(0, 16))"
+        method = $(if ($reqAmount -eq 0) { 'Waiver' } else { 'Cash' })
+        reference = "SEED-DEP-$code"
+        note = "Seed Stage 1 deposit for $($item.tag)"
     } 200 | Out-Null
 
-    $deposit = Call $retail "/deposits/$code" 'GET' $null 200
-    if ($deposit.remainingToCollect -gt 0) {
-        Call $retail "/deposits/$code/collections" 'POST' @{
-            amount=$deposit.remainingToCollect;operationId=[Guid]::NewGuid().ToString();method='Cash';
-            reference=('DEMO-' + [Guid]::NewGuid().ToString('N'));note='Fictitious demo deposit receipt'
-        } 200 | Out-Null
-    }
+    Call $bill "/orders/$code/initial-payment/confirm" 'POST' @{ note = "Billing verified Stage 1 deposit for $code" } 200 | Out-Null
 
-    Write-Host "Activating connection for $code..."
-    $connected = Call $tech "/orders/$code/connection" 'POST' $null 201
+    $surveyPayload = @{
+        distanceMeters = 120
+        distanceOk = $true
+        serverAvailable = $true
+        proposedEquipmentFee = 0
+        proposedInstallationFee = 0
+        siteNotes = "Feasibility verified for $($item.tag)"
+    }
+    if ($item.order.request.type -eq 'D' -and -not $item.order.request.hasNexusLandline) {
+        $surveyPayload.landlineFeasible = $true
+    }
+    Call $tech "/orders/$code/survey-report" 'POST' $surveyPayload 201 | Out-Null
+
+    Call $techLead "/orders/$code/survey-report/review" 'POST' @{
+        decision = 'Approved'
+        approvedEquipmentFee = 0
+        approvedInstallationFee = 0
+        reviewNote = "Approved for $($item.tag)"
+    } 200 | Out-Null
+
+    Call $bill "/orders/$code/final-payment/confirm" 'POST' @{ note = "Confirmed $0 Stage 2 for $code" } 200 | Out-Null
+
+    Call $tech "/orders/$code/installation-report" 'POST' @{
+        signalTestPassed = $true
+        measuredSpeedKbps = 128
+        signalNote = "Signal verified"
+        customerRepresentative = $item.order.customerName
+        customerAccepted = $true
+        handoverNote = "Handed over cleanly"
+    } 201 | Out-Null
+
+    Write-Host "TechLead activating connection for $code..."
+    $activated = Call $techLead "/orders/$code/installation-report/review" 'POST' @{
+        decision = 'Approved'
+        reviewNote = "Activated via seed script"
+    } 200
     $connectedAccounts += @{
-        accountId = $connected.accountId
+        accountId = $activated.order.accountId
         code = $code
         tag = $item.tag
         index = $item.index
@@ -171,7 +208,6 @@ foreach ($item in $ordersToProcess) {
 }
 
 # Step 5: Billing & Invoicing (Billing & Retail)
-$bill = SignIn 'Billing'
 
 # Account 0: Cust 1 (Broadband 1 line) -> Invoiced Unpaid, then Retail collects partial payment $100.00
 Write-Host "Generating bill for Account $($connectedAccounts[0].accountId)..."

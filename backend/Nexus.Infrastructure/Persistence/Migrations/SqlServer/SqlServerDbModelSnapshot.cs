@@ -624,7 +624,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.HasIndex("ReturnedById");
 
-                    b.HasIndex("SerialNumber");
+                    b.HasIndex("SerialNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_EquipmentAssignments_ActiveSerial")
+                        .HasFilter("Status = 'Assigned' AND SerialNumber IS NOT NULL");
 
                     b.ToTable("EquipmentAssignments");
                 });
@@ -1017,6 +1020,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("nvarchar(100)");
 
                     b.Property<decimal>("RefundedAmount")
+                        .IsConcurrencyToken()
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
 
@@ -1063,9 +1067,76 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.HasIndex("SubmittedById");
 
+                    b.HasIndex("OrderId", "Stage")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OrderStagePayments_OrderId_Stage_PendingBilling")
+                        .HasFilter("Status = 'PendingBilling'");
+
                     b.HasIndex("OrderId", "Stage", "Status");
 
                     b.ToTable("OrderStagePayments");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderStagePaymentRefund", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("OperationId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("RefundedAfter")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime>("RefundedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RefundedById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("StagePaymentId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("RefundedById");
+
+                    b.HasIndex("StagePaymentId");
+
+                    b.ToTable("OrderStagePaymentRefunds");
                 });
 
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
@@ -1176,6 +1247,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("int");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
@@ -1185,7 +1257,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ConnectionId");
+                    b.HasIndex("ConnectionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PlanChangeRequests_ConnectionId_Pending")
+                        .HasFilter("Status = 'Pending'");
 
                     b.HasIndex("RequestedById");
 
@@ -1275,6 +1350,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.Property<int>("VendorId")
                         .HasColumnType("int");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
@@ -1425,6 +1504,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("decimal(12,2)");
 
                     b.Property<decimal>("AdditionalChargeRefunded")
+                        .IsConcurrencyToken()
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
 
@@ -2317,6 +2397,33 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("SubmittedBy");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderStagePaymentRefund", b =>
+                {
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithMany("StagePaymentRefunds")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "RefundedBy")
+                        .WithMany()
+                        .HasForeignKey("RefundedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.OrderStagePayment", "StagePayment")
+                        .WithMany("Refunds")
+                        .HasForeignKey("StagePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RefundedBy");
+
+                    b.Navigation("StagePayment");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
                 {
                     b.HasOne("Nexus.Domain.Invoice", "Invoice")
@@ -2601,6 +2708,11 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("Payments");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderStagePayment", b =>
+                {
+                    b.Navigation("Refunds");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PurchaseOrder", b =>
                 {
                     b.Navigation("Payments");
@@ -2624,6 +2736,8 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("History");
 
                     b.Navigation("InstallationReports");
+
+                    b.Navigation("StagePaymentRefunds");
 
                     b.Navigation("StagePayments");
 

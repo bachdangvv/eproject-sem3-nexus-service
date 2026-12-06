@@ -11,7 +11,7 @@ public sealed record RequestView(int Id, int CustomerId, string CustomerName, in
     int? RequestedProductId = null, string? RequestedProductName = null);
 public sealed record OrderView(string Code, int RequestId, string Status, RequestView Request, DateTime CreatedAt,
     string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null,
-    decimal AdditionalChargeTotal = 0m, decimal AdditionalChargePaid = 0m)
+    decimal AdditionalChargeTotal = 0m, decimal AdditionalChargePaid = 0m, bool HasPendingStage2Payment = false)
 {
     public string CustomerName => Request.CustomerName;
     public string Type => Request.Type;
@@ -202,12 +202,14 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
                 throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active equipment product.");
         }
 
+        var actor = await operations.FindEmployeeByIdAsync(actorId);
         var count = Math.Max(1, input.ConnectionCount ?? 1);
         var request = new ServiceRequest
         {
             Customer = customer, Plan = plan, PlanName = plan.Name, Type = plan.Type,
             CityCode = customer.CityCode, Address = customer.Address,
             HasNexusLandline = plan.Type == "D" && input.HasNexusLandline, CreatedById = actorId,
+            RetailShopId = actor?.RetailShopId,
             SnapshotPrice = plan.Price,
             SnapshotValidityMonths = plan.ValidityMonths,
             SnapshotLocalCallRate = plan.LocalCallRate,
@@ -300,7 +302,7 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         if (order.Connection is not null) return new Creation<OrderView>(ToView(order), false);
 
         var requiredQty = Math.Max(1, order.Request.ConnectionCount);
-        var normalizedSerial = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim();
+        var normalizedSerial = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim().ToUpperInvariant();
         Product? product = null;
         if (productId.HasValue)
         {
@@ -489,7 +491,7 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             Status = order.Status,
             ActorId = actorId,
             At = DateTime.UtcNow,
-            Note = $"Technical suspended connection: {conn.SuspendReason}"
+            Note = TextGuard.Truncate($"Technical suspended connection: {conn.SuspendReason}", 500)
         });
 
         await operations.SaveChangesAsync();
@@ -543,9 +545,9 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         DepositService.ApplyRefundSummary(order);
 
         var note = input?.Note?.Trim();
-        var auditNote = string.IsNullOrWhiteSpace(note)
+        var auditNote = TextGuard.Truncate(string.IsNullOrWhiteSpace(note)
             ? "Technical terminated connection. Billing must refund the verified deposit balance; debts remain separate."
-            : $"Technical terminated connection ({note}). Billing must refund the verified deposit balance; debts remain separate.";
+            : $"Technical terminated connection ({note}). Billing must refund the verified deposit balance; debts remain separate.", 500);
 
         order.History.Add(new OrderEvent
         {
@@ -934,6 +936,10 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         order.Request.Plan = targetPlan;
         order.Request.PlanName = targetPlan.Name;
         order.Request.SnapshotPrice = targetPlan.Price;
+        order.Request.SnapshotValidityMonths = targetPlan.ValidityMonths;
+        order.Request.SnapshotLocalCallRate = targetPlan.LocalCallRate;
+        order.Request.SnapshotStdCallRate = targetPlan.StdCallRate;
+        order.Request.SnapshotMobileMsgRate = targetPlan.MobileMsgRate;
 
         order.History.Add(new OrderEvent
         {
@@ -941,7 +947,7 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             Status = order.Status,
             ActorId = actorId,
             At = DateTime.UtcNow,
-            Note = $"Staff approved plan change to {targetPlan.Name} (${targetPlan.Price:F2})."
+            Note = TextGuard.Truncate($"Staff approved plan change to {targetPlan.Name} (${targetPlan.Price:F2}).", 500)
         });
 
         await operations.SaveChangesAsync();
@@ -1195,7 +1201,8 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         new(order.Code, order.RequestId, order.Status.ToString(), ToView(order.Request), AsUtc(order.CreatedAt),
             order.Connection?.AccountId, order.Connection is null ? null : AsUtc(order.Connection.ActivatedAt),
             order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order),
-            order.AdditionalChargeTotal, order.AdditionalChargePaid);
+            order.AdditionalChargeTotal, order.AdditionalChargePaid,
+            order.StagePayments.Any(p => p.Stage == "InstallationAdjustment" && p.Status == "PendingBilling"));
 
     internal static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

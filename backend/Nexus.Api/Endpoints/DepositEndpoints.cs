@@ -13,7 +13,7 @@ public static class DepositEndpoints
         staff.MapGet("/{code}", (string code, DepositService service) => service.FindAsync(code));
         staff.MapPost("/{code}/collections", (string code, DepositMoneyInput input, ClaimsPrincipal user, DepositService service) =>
             service.PostAsync(code, input, EndpointHelpers.ActorId(user), false))
-            .RequireAuthorization(p => p.RequireRole(Roles.Retail, Roles.Billing));
+            .RequireAuthorization(p => p.RequireRole(Roles.Billing));
         staff.MapPost("/{code}/refunds", (string code, DepositMoneyInput input, ClaimsPrincipal user, DepositService service) =>
             service.PostAsync(code, input, EndpointHelpers.ActorId(user), true))
             .RequireAuthorization(p => p.RequireRole(Roles.Billing));

@@ -167,6 +167,7 @@ public sealed class ServiceOrder
     public List<OrderEvent> History { get; set; } = [];
     public List<ServiceFeedback> Feedback { get; set; } = [];
     public List<OrderStagePayment> StagePayments { get; set; } = [];
+    public List<OrderStagePaymentRefund> StagePaymentRefunds { get; set; } = [];
     public List<SurveyReport> SurveyReports { get; set; } = [];
     public List<InstallationReport> InstallationReports { get; set; } = [];
 
@@ -180,9 +181,9 @@ public sealed class ServiceOrder
         if (Deposit is not null) Deposit.Version++;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = string.IsNullOrWhiteSpace(note)
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(note)
                 ? "Retail submitted initial security deposit payment for Billing confirmation."
-                : note.Trim()
+                : note.Trim(), 500)
         });
     }
 
@@ -196,9 +197,9 @@ public sealed class ServiceOrder
         if (Deposit is not null) Deposit.Version++;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = string.IsNullOrWhiteSpace(note)
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(note)
                 ? "Billing confirmed initial deposit payment. Dispatched to Technical for field survey."
-                : note.Trim()
+                : note.Trim(), 500)
         });
     }
 
@@ -214,7 +215,7 @@ public sealed class ServiceOrder
         if (Deposit is not null) Deposit.Version++;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = $"Billing rejected initial payment: {reason.Trim()}"
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate($"Billing rejected initial payment: {reason.Trim()}", 500)
         });
     }
 
@@ -234,9 +235,9 @@ public sealed class ServiceOrder
         {
             Status = Status,
             ActorId = actorId,
-            Note = string.IsNullOrWhiteSpace(report.SiteNotes)
+            Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(report.SiteNotes)
                 ? $"Technical submitted Survey Report v{report.Version}."
-                : $"Technical submitted Survey Report v{report.Version}: {report.SiteNotes.Trim()}",
+                : $"Technical submitted Survey Report v{report.Version}: {report.SiteNotes.Trim()}", 500),
             DistanceOk = report.DistanceOk,
             ServerAvailable = report.ServerAvailable,
             LandlineFeasible = needsLandline ? report.LandlineFeasible : null
@@ -268,7 +269,7 @@ public sealed class ServiceOrder
             Status = OrderStatus.SurveyPending;
             History.Add(new OrderEvent
             {
-                Status = Status, ActorId = actorId, Note = $"Tech Lead requested re-survey (v{report.Version}): {reviewNote.Trim()}"
+                Status = Status, ActorId = actorId, Note = TextGuard.Truncate($"Tech Lead requested re-survey (v{report.Version}): {reviewNote.Trim()}", 500)
             });
             return;
         }
@@ -289,7 +290,7 @@ public sealed class ServiceOrder
             {
                 Status = Status,
                 ActorId = actorId,
-                Note = $"Tech Lead marked Not Feasible (Survey v{report.Version}): {reviewNote.Trim()}",
+                Note = TextGuard.Truncate($"Tech Lead marked Not Feasible (Survey v{report.Version}): {reviewNote.Trim()}", 500),
                 DistanceOk = report.DistanceOk,
                 ServerAvailable = report.ServerAvailable,
                 LandlineFeasible = report.LandlineFeasible
@@ -332,8 +333,8 @@ public sealed class ServiceOrder
         {
             Status = Status,
             ActorId = actorId,
-            Note = $"Tech Lead approved Survey v{report.Version} and locked post-survey charges (${total:0.00} incl. 12.24% tax)." +
-                   (string.IsNullOrWhiteSpace(reviewNote) ? "" : $" {reviewNote.Trim()}"),
+            Note = TextGuard.Truncate($"Tech Lead approved Survey v{report.Version} and locked post-survey charges (${total:0.00} incl. 12.24% tax)." +
+                   (string.IsNullOrWhiteSpace(reviewNote) ? "" : $" {reviewNote.Trim()}"), 500),
             DistanceOk = report.DistanceOk,
             ServerAvailable = report.ServerAvailable,
             LandlineFeasible = needsLandline ? report.LandlineFeasible : null
@@ -355,9 +356,9 @@ public sealed class ServiceOrder
         {
             Status = Status,
             ActorId = actorId,
-            Note = string.IsNullOrWhiteSpace(note)
+            Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(note)
                 ? $"Billing confirmed Stage 2 payment (${confirmedAmount:0.00}). Dispatched to Technical for installation."
-                : note.Trim()
+                : note.Trim(), 500)
         });
     }
 
@@ -377,9 +378,9 @@ public sealed class ServiceOrder
         {
             Status = Status,
             ActorId = actorId,
-            Note = string.IsNullOrWhiteSpace(report.HandoverNote)
+            Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(report.HandoverNote)
                 ? $"Technical submitted Installation Report v{report.Version}."
-                : $"Technical submitted Installation Report v{report.Version}: {report.HandoverNote.Trim()}"
+                : $"Technical submitted Installation Report v{report.Version}: {report.HandoverNote.Trim()}", 500)
         });
     }
 
@@ -398,7 +399,7 @@ public sealed class ServiceOrder
         Status = OrderStatus.ReadyForInstallation;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = $"Tech Lead returned installation v{report.Version} for rework: {reason.Trim()}"
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate($"Tech Lead returned installation v{report.Version} for rework: {reason.Trim()}", 500)
         });
     }
 
@@ -432,9 +433,9 @@ public sealed class ServiceOrder
         {
             Status = Status,
             ActorId = actorId,
-            Note = report.AssignedProductId.HasValue
+            Note = TextGuard.Truncate(report.AssignedProductId.HasValue
                 ? $"Tech Lead approved Installation Report v{report.Version} and activated the connection with equipment #{report.AssignedProductId.Value}."
-                : $"Tech Lead approved Installation Report v{report.Version} and activated the connection."
+                : $"Tech Lead approved Installation Report v{report.Version} and activated the connection.", 500)
         });
     }
 
@@ -455,7 +456,7 @@ public sealed class ServiceOrder
         Status = feasible ? OrderStatus.Feasible : OrderStatus.NotFeasible;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = note?.Trim() ?? "",
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate(note?.Trim() ?? "", 500),
             DistanceOk = distanceOk, ServerAvailable = serverAvailable,
             LandlineFeasible = needsLandline ? landlineFeasible : null
         });
@@ -481,9 +482,9 @@ public sealed class ServiceOrder
         Status = OrderStatus.Connected;
         History.Add(new OrderEvent
         {
-            Status = Status, ActorId = actorId, Note = productId.HasValue
+            Status = Status, ActorId = actorId, Note = TextGuard.Truncate(productId.HasValue
                 ? $"Tech Lead activated the connection with equipment #{productId.Value}."
-                : "Tech Lead activated the connection."
+                : "Tech Lead activated the connection.", 500)
         });
     }
 
@@ -498,7 +499,7 @@ public sealed class ServiceOrder
         Status = OrderStatus.Cancelled;
         if (Deposit is not null) Deposit.Version++;
         if (Advance is not null) Advance.Version++;
-        History.Add(new OrderEvent { Status = Status, ActorId = actorId, Note = $"Retail cancelled order: {reason.Trim()}" });
+        History.Add(new OrderEvent { Status = Status, ActorId = actorId, Note = TextGuard.Truncate($"Retail cancelled order: {reason.Trim()}", 500) });
     }
 
     public ServiceFeedback RecordFeedback(int rating, string comment, int actorId)
@@ -592,6 +593,7 @@ public sealed class PurchaseOrder
     public DateTime OrderedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ReceivedAt { get; set; }
     public string? Note { get; set; }
+    public long Version { get; set; }
     public List<VendorPayment> Payments { get; set; } = [];
 
     public void Receive()
@@ -602,6 +604,7 @@ public sealed class PurchaseOrder
 
         Status = "Received";
         ReceivedAt = DateTime.UtcNow;
+        Version++;
         Product.QuantityInStock += Quantity;
     }
 
@@ -609,8 +612,11 @@ public sealed class PurchaseOrder
     {
         if (Status == "Received")
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Received orders cannot be cancelled.");
+        if (Payments.Count > 0)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Purchase orders with recorded payments cannot be cancelled.");
 
         Status = "Cancelled";
+        Version++;
     }
 }
 

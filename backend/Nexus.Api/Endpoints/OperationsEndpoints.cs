@@ -19,6 +19,7 @@ public static class OperationsEndpoints
             .RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
         var operations = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead));
         var technical = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Technical, Roles.TechLead));
+        var techLead = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.TechLead));
         var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead, Roles.Admin));
         var staffRetailAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
         var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical, Roles.TechLead));
@@ -50,9 +51,11 @@ public static class OperationsEndpoints
         });
         operations.MapGet("/orders/{code}", (string code, OperationsService service) => service.DetailAsync(code));
 
-        technical.MapPost("/orders/{code}/assessment", (string code, AssessmentInput input, OperationsService service, ClaimsPrincipal actor) =>
-            service.AssessAsync(code, input, ActorId(actor)));
-        technical.MapPost("/orders/{code}/connection", async (string code, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        technical.MapPost("/orders/{code}/assessment", () =>
+            Results.Problem(
+                "Legacy feasibility assessment has been retired. Submit a field Survey Report via /api/orders/{code}/survey-report.",
+                statusCode: StatusCodes.Status410Gone));
+        techLead.MapPost("/orders/{code}/connection", async (string code, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
         {
             var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<ConnectInput>(httpContext, cancellationToken);
             if (!ok) return error!;

@@ -82,6 +82,7 @@ public abstract partial class NexusDb
             entity.Property(p => p.UnitPrice).HasPrecision(12, 2);
             entity.Property(p => p.TotalAmount).HasPrecision(12, 2);
             entity.Property(p => p.Note).HasMaxLength(500);
+            entity.Property(p => p.Version).IsConcurrencyToken();
         });
 
         model.Entity<VendorPayment>(entity =>
@@ -141,7 +142,7 @@ public abstract partial class NexusDb
 
         model.Entity<PlanChangeRequest>(entity =>
         {
-            entity.Property(req => req.Status).HasMaxLength(20);
+            entity.Property(req => req.Status).HasMaxLength(20).IsConcurrencyToken();
             entity.Property(req => req.Note).HasMaxLength(500);
         });
 

@@ -46,14 +46,17 @@ public abstract partial class NexusDb
     // Prior releases recorded no advance receipts. Never infer credit from a deposit or a paid service invoice.
     public void InitializeLegacyAdvances()
     {
-        using var transaction = Database.BeginTransaction();
-        foreach (var order in Orders.Where(o => o.Advance == null).Include(o => o.Request).ToList())
+        Database.CreateExecutionStrategy().Execute(() =>
         {
-            order.Advance = AdvanceAccount.Create(null, order.Request.ConnectionCount);
-            order.Advance.Origin = "Legacy";
-        }
-        SaveChanges();
-        transaction.Commit();
+            using var transaction = Database.BeginTransaction();
+            foreach (var order in Orders.Where(o => o.Advance == null).Include(o => o.Request).ToList())
+            {
+                order.Advance = AdvanceAccount.Create(null, order.Request.ConnectionCount);
+                order.Advance.Origin = "Legacy";
+            }
+            SaveChanges();
+            transaction.Commit();
+        });
     }
 }
 

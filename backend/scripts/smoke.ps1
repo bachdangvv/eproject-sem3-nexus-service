@@ -13,6 +13,8 @@ $previousEventLogLevel = $env:Logging__EventLog__LogLevel__Default
 $server = $null
 $server2 = $null
 $data2 = $null
+$server3 = $null
+$data3 = $null
 $passed = $false
 
 function Check($condition, [string]$label) {
@@ -56,14 +58,18 @@ function Call($client, [string]$path, [string]$method = 'GET', $body = $null, [i
         $result = Invoke-WebRequest @parameters
         $content = $result.Content
         $statusCode = [int]$result.StatusCode
-    } catch [System.Net.WebException] {
+    } catch {
         $response = $_.Exception.Response
         if ($null -ne $response) {
             $statusCode = [int]$response.StatusCode
-            $stream = $response.GetResponseStream()
-            if ($null -ne $stream) {
-                $reader = New-Object System.IO.StreamReader($stream)
-                $content = $reader.ReadToEnd()
+            if ($response.PSObject.Properties['Content'] -and $null -ne $response.Content) {
+                $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            } else {
+                $stream = $response.GetResponseStream()
+                if ($null -ne $stream) {
+                    $reader = New-Object System.IO.StreamReader($stream)
+                    $content = $reader.ReadToEnd()
+                }
             }
         } else { throw }
     }
@@ -90,15 +96,60 @@ function SignIn([string]$role, [string]$username = "$($role.ToLowerInvariant()).
     return $client
 }
 
-function Collect-OrderDeposit($client, [string]$code) {
-    $deposit = Call $client "/deposits/$code"
-    if ($deposit.remainingToCollect -gt 0) {
-        return Call $client "/deposits/$code/collections" 'POST' @{
-            amount=$deposit.remainingToCollect;operationId=[Guid]::NewGuid().ToString();method='Cash';
-            reference=('SMOKE-' + [Guid]::NewGuid().ToString('N'));note='Fictitious test deposit receipt'
-        }
+function Advance-ToSurveyApproved([string]$code, [Nullable[bool]]$landlineFeasible = $null) {
+    $deposit = Call $retail "/deposits/$code"
+    $amount = [decimal]$deposit.remainingToCollect
+    $method = if ($amount -eq 0) { 'Waiver' } else { 'Cash' }
+    $null = Call $retail "/orders/$code/initial-payment" 'POST' @{
+        amount = $amount
+        operationId = "smoke-s1-$([Guid]::NewGuid().ToString('N').Substring(0, 16))"
+        method = $method
+        reference = "SMOKE-DEP-$code"
+        note = 'Smoke Stage 1 deposit submission'
     }
-    return $deposit
+    $null = Call $billing "/orders/$code/initial-payment/confirm" 'POST' @{ note = 'Smoke Stage 1 Billing confirm' }
+    $surveyBody = @{
+        distanceMeters = 120
+        distanceOk = $true
+        serverAvailable = $true
+        proposedEquipmentFee = 0
+        proposedInstallationFee = 0
+        siteNotes = 'Smoke field survey OK'
+    }
+    if ($null -ne $landlineFeasible) { $surveyBody.landlineFeasible = [bool]$landlineFeasible }
+    $null = Call $technical "/orders/$code/survey-report" 'POST' $surveyBody 201
+    return Call $techLead "/orders/$code/survey-report/review" 'POST' @{
+        decision = 'Approved'
+        approvedEquipmentFee = 0
+        approvedInstallationFee = 0
+        reviewNote = 'Smoke TechLead survey approved'
+    }
+}
+
+function Complete-FromFinalBilling([string]$code, [Nullable[int]]$productId = $null, [string]$serialNumber = $null, [Nullable[int]]$equipmentQuantity = $null) {
+    $null = Call $billing "/orders/$code/final-payment/confirm" 'POST' @{ note = 'Smoke Stage 2 $0 confirm' }
+    $installBody = @{
+        signalTestPassed = $true
+        measuredSpeedKbps = 128
+        signalNote = 'Smoke signal OK'
+        customerRepresentative = 'Smoke Rep'
+        customerAccepted = $true
+        handoverNote = 'Smoke handover complete'
+    }
+    if ($null -ne $productId) { $installBody.assignedProductId = [int]$productId }
+    if ($serialNumber) { $installBody.serialNumber = $serialNumber }
+    if ($null -ne $equipmentQuantity) { $installBody.equipmentQuantity = [int]$equipmentQuantity }
+    $null = Call $technical "/orders/$code/installation-report" 'POST' $installBody 201
+    $activated = Call $techLead "/orders/$code/installation-report/review" 'POST' @{
+        decision = 'Approved'
+        reviewNote = 'Smoke TechLead activation'
+    }
+    return $activated.order
+}
+
+function Complete-WorkflowOrder([string]$code, [Nullable[int]]$productId = $null, [string]$serialNumber = $null, [Nullable[int]]$equipmentQuantity = $null, [Nullable[bool]]$landlineFeasible = $null) {
+    $null = Advance-ToSurveyApproved $code $landlineFeasible
+    return Complete-FromFinalBilling $code $productId $serialNumber $equipmentQuantity
 }
 
 try {
@@ -117,6 +168,8 @@ try {
         } catch { Start-Sleep -Milliseconds 400 }
     }
     Check $ready 'fresh migration and seed'
+    $health = Invoke-WebRequest "$origin/healthz" -TimeoutSec 5 -UseBasicParsing
+    Check ($health.StatusCode -eq 200) 'unauthenticated /healthz returns 200'
     $guest = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
     $null = Call $guest '/customers' 'GET' $null 401
     $null = Call $guest '/login' 'POST' @{username='retail.demo';password='Nexus-Demo-2026!'} 400
@@ -128,6 +181,7 @@ try {
     $admin = SignIn 'Admin'
     $retail = SignIn 'Retail'
     $technical = SignIn 'Technical'
+    $techLead = SignIn 'TechLead'
     $billing = SignIn 'Billing'
     $employees = @(Call $admin '/employees')
     Check ($employees.Count -eq 6 -and (@($employees | Where-Object { $_.username -eq 'customer.demo' -and $_.role -eq 'Customer' -and $_.customerId -eq 1 }).Count -eq 1) -and (@($employees | Where-Object { $_.username -eq 'techlead.demo' -and $_.role -eq 'TechLead' }).Count -eq 1)) 'admin employee list includes seeded techlead.demo and customer.demo'
@@ -198,20 +252,19 @@ try {
     Check ($order.code -ceq 'B0000000004' -and $order.status -eq 'Pending' -and $retry.code -eq $order.code) 'Order ID, Pending and safe confirmation retry'
 
     $route = "/orders/$($order.code)"
-    $null = Call $technical "$route/connection" 'POST' $null 409
+    $null = Call $technical "$route/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true} 410
     $null = Call $retail "$route/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true} 403
+    $null = Call $technical "$route/connection" 'POST' $null 403
+    $null = Call $techLead "$route/connection" 'POST' $null 409
     $pending = @(Call $technical '/orders?status=Pending')
-    Check ($pending[0].code -eq $order.code) 'Technical Pending queue and transition guards'
-    $assessed = Call $technical "$route/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
-    Check ($assessed.status -eq 'Feasible') 'feasible assessment'
-    $null = Collect-OrderDeposit $retail $order.code
-    $connected = Call $technical "$route/connection" 'POST' $null 201
-    $again = Call $technical "$route/connection" 'POST'
+    Check ($pending[0].code -eq $order.code) 'Technical Pending queue, retired /assessment (410), and restricted /connection guards'
+    $connected = Complete-WorkflowOrder $order.code
+    $again = Call $techLead "$route/connection" 'POST'
     Check ($connected.status -eq 'Connected' -and $connected.accountId -ceq 'B101000000000004' -and
-        $again.accountId -eq $connected.accountId) 'Connected, Account ID and safe activation retry'
+        $again.accountId -eq $connected.accountId) 'Connected, Account ID and safe idempotent connection check'
     $tracking = Call $retail "$route"
     $found = @(Call $retail "/orders?code=$($order.code)")
-    Check (($tracking.history.status -join ',') -eq 'Pending,Feasible,Connected' -and $found[0].accountId -eq $connected.accountId) 'Retail order search and audit history'
+    Check (($tracking.history.status -join ',') -eq 'Pending,PendingInitialBilling,SurveyPending,SurveySubmitted,PendingFinalBilling,ReadyForInstallation,InstallationSubmitted,Connected' -and $found[0].accountId -eq $connected.accountId) 'Retail order search and full 8-step audit history'
     $public = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
     $publicOrder = Call $public "/public/track/order/$($order.code)"
     $publicAccount = Call $public "/public/track/account/$($connected.accountId)"
@@ -277,12 +330,15 @@ try {
     $dialRequest = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$dial.id;hasNexusLandline=$false} 201
     $dialOrder = Call $retail "/requests/$($dialRequest.id)/confirm" 'POST' $null 201
     $dialRoute = "/orders/$($dialOrder.code)"
-    $null = Call $technical "$dialRoute/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true} 400
-    $null = Call $technical "$dialRoute/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true;landlineFeasible=$false} 400
-    $rejected = Call $technical "$dialRoute/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true;landlineFeasible=$false;note='No line available.'}
-    $null = Call $technical "$dialRoute/connection" 'POST' $null 409
+    $null = Call $retail "$dialRoute/initial-payment" 'POST' @{amount=325;operationId="smoke-dial-s1-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='Cash';reference="SMOKE-DIAL-$($dialOrder.code)";note='Dial-up Stage 1'}
+    $null = Call $billing "$dialRoute/initial-payment/confirm" 'POST' @{note='Confirmed Dial-up deposit'}
+    $null = Call $technical "$dialRoute/survey-report" 'POST' @{distanceMeters=90;distanceOk=$true;serverAvailable=$true;proposedEquipmentFee=0;proposedInstallationFee=0;siteNotes='Missing landline flag'} 400
+    $null = Call $technical "$dialRoute/survey-report" 'POST' @{distanceMeters=90;distanceOk=$true;serverAvailable=$true;landlineFeasible=$false;proposedEquipmentFee=0;proposedInstallationFee=0;siteNotes='No copper pair'} 201
+    $null = Call $techLead "$dialRoute/survey-report/review" 'POST' @{decision='NotFeasible';approvedEquipmentFee=0;approvedInstallationFee=0} 400
+    $rejected = Call $techLead "$dialRoute/survey-report/review" 'POST' @{decision='NotFeasible';approvedEquipmentFee=0;approvedInstallationFee=0;reviewNote='No line available.'}
+    $null = Call $techLead "$dialRoute/connection" 'POST' $null 409
     $null = Call $retail "$dialRoute/feedback" 'POST' @{rating=5;comment='Too early'} 409
-    Check ($rejected.status -eq 'NotFeasible' -and $dialOrder.code -ceq 'D0000000005') 'Dial-up landline check, rejection and second serial'
+    Check ($rejected.order.status -eq 'NotFeasible' -and $dialOrder.code -ceq 'D0000000005') 'Dial-up landline check, TechLead NotFeasible and second serial'
 
     # ========================================================
     # Group 2: Retail Shops, Vendors & Equipment Inventory
@@ -357,13 +413,10 @@ try {
     Check ($equipSummary.pendingFeasibleOrders -ge 0) 'technical equipment summary returns global pending feasible orders'
     $null = Call $retail '/technical/equipment/summary' 'GET' $null 403
 
-    # Create new order, assess Feasible, and activate with equipment allocation
+    # Create new order and activate via 8-step workflow with equipment allocation
     $equipRequest = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false} 201
     $equipOrder = Call $retail "/requests/$($equipRequest.id)/confirm" 'POST' $null 201
-    $equipRoute = "/orders/$($equipOrder.code)"
-    $null = Call $technical "$equipRoute/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
-    $null = Collect-OrderDeposit $retail $equipOrder.code
-    $equipConnected = Call $technical "$equipRoute/connection" 'POST' @{productId=$invProduct.id} 201
+    $equipConnected = Complete-WorkflowOrder $equipOrder.code $invProduct.id
     Check ($equipConnected.status -eq 'Connected' -and $equipConnected.assignedProductId -eq $invProduct.id) 'connection activated with equipment allocation'
     $productAfterAllocation = (Call $admin '/products' | Where-Object id -eq $invProduct.id)
     Check ($productAfterAllocation.quantityInStock -eq 29) 'product stock automatically decremented on connection allocation (30 - 1 = 29)'
@@ -372,12 +425,13 @@ try {
     $bulkEquipProd = Call $technical '/products' 'POST' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=1;replacementPrice=50} 201
     $bulkReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=2} 201
     $bulkOrder = Call $retail "/requests/$($bulkReq.id)/confirm" 'POST' $null 201
-    $null = Call $technical "/orders/$($bulkOrder.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
-    $null = Collect-OrderDeposit $retail $bulkOrder.code
-    $null = Call $technical "/orders/$($bulkOrder.code)/connection" 'POST' @{productId=$bulkEquipProd.id} 400
+    $null = Advance-ToSurveyApproved $bulkOrder.code
+    $null = Call $billing "/orders/$($bulkOrder.code)/final-payment/confirm" 'POST' @{note='Confirm $0 Stage 2'}
+    $null = Call $technical "/orders/$($bulkOrder.code)/installation-report" 'POST' @{assignedProductId=$bulkEquipProd.id;signalTestPassed=$true;customerRepresentative='Bulk Rep';customerAccepted=$true} 400
     $null = Call $technical "/products/$($bulkEquipProd.id)" 'PUT' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=5;replacementPrice=50}
-    $bulkConn = Call $technical "/orders/$($bulkOrder.code)/connection" 'POST' @{productId=$bulkEquipProd.id} 201
-    Check ($bulkConn.status -eq 'Connected' -and ((Call $technical '/products' | Where-Object id -eq $bulkEquipProd.id).quantityInStock -eq 3)) 'ConnectAsync enforces and decrements stock by ConnectionCount (5 - 2 = 3)'
+    $null = Call $technical "/orders/$($bulkOrder.code)/installation-report" 'POST' @{assignedProductId=$bulkEquipProd.id;signalTestPassed=$true;customerRepresentative='Bulk Rep';customerAccepted=$true} 201
+    $bulkConn = (Call $techLead "/orders/$($bulkOrder.code)/installation-report/review" 'POST' @{decision='Approved';reviewNote='Bulk ONT approved'}).order
+    Check ($bulkConn.status -eq 'Connected' -and ((Call $technical '/products' | Where-Object id -eq $bulkEquipProd.id).quantityInStock -eq 3)) '8-step activation enforces and decrements stock by ConnectionCount (5 - 2 = 3)'
 
     # 6. Customer Damaged Equipment Incident Recording
     $incidentPayload = @{
@@ -547,9 +601,7 @@ try {
 
     $custOrder = Call $retail "/requests/$($custReq.id)/confirm" 'POST' $null 201
     $null = Call $regClient "/customer/orders/$($custOrder.code)/feedback" 'POST' @{rating=5;comment='Too early'} 409
-    $null = Call $technical "/orders/$($custOrder.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
-    $null = Collect-OrderDeposit $retail $custOrder.code
-    $custConnOrder = Call $technical "/orders/$($custOrder.code)/connection" 'POST' $null 201
+    $custConnOrder = Complete-WorkflowOrder $custOrder.code
     $custAccountId = $custConnOrder.accountId
 
     $custOrders = @(Call $regClient '/customer/orders')
@@ -612,9 +664,8 @@ try {
             $count = [int]$bulkCase.count
             $bulkRequest = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bulkPlan.plan.id;hasNexusLandline=$true;connectionCount=$count} 201
             $bulkTestOrder = Call $retail "/requests/$($bulkRequest.id)/confirm" 'POST' $null 201
-            $null = Call $technical "/orders/$($bulkTestOrder.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
-            $bulkDeposit = Collect-OrderDeposit $retail $bulkTestOrder.code
-            $bulkTestConnection = Call $technical "/orders/$($bulkTestOrder.code)/connection" 'POST' $null 201
+            $bulkTestConnection = Complete-WorkflowOrder $bulkTestOrder.code
+            $bulkDeposit = Call $retail "/deposits/$($bulkTestOrder.code)"
             $bulkRoute = "/billing/accounts/$($bulkTestConnection.accountId)"
             $expectedRental = $bulkPlan.rental * $count
             $expectedDeposit = [decimal]$bulkCase.deposit.($bulkPlan.type)
@@ -721,6 +772,17 @@ try {
     $null = Call $suspClient '/customer/profile'
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Employee Restored';category='General';question='Login active again'} 201
     Check $true 'reactivated customer employee login and self-service restored'
+
+    # Staff session immediate revocation on deactivation and role demotion (OnValidatePrincipal)
+    $revStaff = Call $admin2 '/employees' 'POST' @{username='staff.revoke';displayName='Revoke Test';role='Admin';password='Nexus-Revoke-2026!'} 201
+    $revSession = SignIn 'Admin' 'staff.revoke' 'Nexus-Revoke-2026!'
+    $null = Call $revSession '/employees'
+    $null = Call $admin2 "/employees/$($revStaff.id)" 'PUT' @{displayName='Revoke Test';role='Retail';active=$true}
+    $null = Call $revSession '/employees' 'GET' $null 401
+    $revSession2 = SignIn 'Retail' 'staff.revoke' 'Nexus-Revoke-2026!'
+    $null = Call $admin2 "/employees/$($revStaff.id)" 'DELETE' $null 200
+    $null = Call $revSession2 '/orders' 'GET' $null 401
+    Check $true 'staff cookie session immediately revoked (401) on role change or deactivation'
 
     # 17. TechLead 8-step order workflow, reports, equipment demand & overdue filter (on isolated server3)
     $data3 = Join-Path $project ('data/smoke-' + [Guid]::NewGuid().ToString('N'))

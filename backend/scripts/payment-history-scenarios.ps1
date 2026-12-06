@@ -5,10 +5,9 @@ $historyOwner = Call $historyClient '/register' 'POST' @{name='History Smoke Cus
 $historyClient.Token = (Call $historyClient '/session').csrfToken
 $historyRequest = Call $retail '/requests' 'POST' @{customerId=$historyOwner.customerId;planId=$advancePlan.id;connectionCount=1;hasNexusLandline=$false} 201
 $historyOrder = Call $retail "/requests/$($historyRequest.id)/confirm" 'POST' $null 201
-$null = Call $technical "/orders/$($historyOrder.code)/assessment" 'POST' @{distanceOk=$true;serverAvailable=$true}
+$null = Advance-ToSurveyApproved $historyOrder.code
 $null = Call $retail "/advances/$($historyOrder.code)/collections" 'POST' (New-DepositMoney 80 'History scenario advance receipt')
-$null = Collect-OrderDeposit $retail $historyOrder.code
-$historyConnection = Call $technical "/orders/$($historyOrder.code)/connection" 'POST' $null 201
+$historyConnection = Complete-FromFinalBilling $historyOrder.code
 $historyAccount = $historyConnection.accountId
 $historyRoute = "/billing/accounts/$historyAccount"
 $historyFirstBill = Call $billing $historyRoute 'POST'
@@ -19,7 +18,8 @@ $historyPaid = Call $historyClient "/customer/billing/$historyAccount/payments" 
 Check ($historyPaid.payments.Count -eq 4 -and $historyPaid.paidAmount -eq 100 -and $historyPaid.dueAmount -eq 152.54 -and
     @($historyPaid.payments.channel | Select-Object -Unique).Count -eq 4) 'history H01 four persisted payment channels, paid 100 and due 152.54'
 $historyIds = @($historyPaid.payments.id | Sort-Object)
-$historyRolled = Call $billing $historyRoute 'POST' @{periodStart='2027-05-01T00:00:00Z';periodEnd='2027-06-01T00:00:00Z'}
+$historySecondStart = ([DateTimeOffset]::Parse($historyFirstBill.billingPeriodEnd)).UtcDateTime
+$historyRolled = Call $billing $historyRoute 'POST' @{periodStart=$historySecondStart.ToString('o');periodEnd=$historySecondStart.AddMonths(1).ToString('o')}
 Check ($historyRolled.paidAmount -eq 0 -and $historyRolled.previousDueBalance -eq 152.54 -and $historyRolled.totalAmount -eq 405.08 -and
     $historyRolled.payments.Count -eq 4 -and @($historyRolled.payments | Where-Object invoiceStatus -eq 'RolledOver').Count -eq 4 -and
     (@($historyRolled.payments.id | Sort-Object) -join ',') -eq ($historyIds -join ',')) 'history H02 rollover retains original IDs and history while current invoice paid resets to zero'
@@ -35,7 +35,8 @@ $null = Call $billing "$historyRoute/payment" 'POST' @{amount=406;note='Should n
 $historyCurrent = Call $billing "$historyRoute/payment" 'POST' @{amount=25;note='H-OFFICE-002 new-period payment'}
 Check ($historyCurrent.payments.Count -eq 5 -and ($historyCurrent.payments | Measure-Object amount -Sum).Sum -eq 125 -and
     $historyCurrent.paidAmount -eq 25 -and $historyCurrent.dueAmount -eq 380.08) 'history H05 rejected overpayment adds nothing; historical total 125 differs from current paid 25'
-$historyThird = Call $billing $historyRoute 'POST' @{periodStart='2027-06-01T00:00:00Z';periodEnd='2027-07-01T00:00:00Z'}
+$historyThirdStart = ([DateTimeOffset]::Parse($historyRolled.billingPeriodEnd)).UtcDateTime
+$historyThird = Call $billing $historyRoute 'POST' @{periodStart=$historyThirdStart.ToString('o');periodEnd=$historyThirdStart.AddMonths(1).ToString('o')}
 Check ($historyThird.payments.Count -eq 5 -and $historyThird.paidAmount -eq 0 -and $historyThird.totalAmount -eq 632.62 -and
     ($historyThird.payments | Measure-Object amount -Sum).Sum -eq 125) 'history H06 third period retains receipts without paying carried debt twice'
 Check (@(Call $regClient '/customer/billing' | Where-Object accountId -eq $historyAccount).Count -eq 0) 'history H07 another customer cannot see this history'

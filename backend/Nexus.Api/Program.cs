@@ -2,21 +2,37 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Nexus.Api;
 using Nexus.Api.Endpoints;
 using Nexus.Application;
+using Nexus.Domain;
 using Nexus.Infrastructure;
 
 // Configure ASP.NET Core services: ProblemDetails, Antiforgery CSRF, Cookie Auth, and Rate Limiting.
 var demo = args.Contains("--demo");
 var builder = WebApplication.CreateBuilder(args.Where(argument => argument != "--demo").ToArray());
+var seedDemoData = string.Equals(builder.Configuration["NexusSeedDemoData"], "true", StringComparison.OrdinalIgnoreCase);
+var allowHttpCookies = demo || string.Equals(builder.Configuration["NexusAllowHttpCookies"], "true", StringComparison.OrdinalIgnoreCase);
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddValidation();
-builder.Services.AddAntiforgery(options => options.HeaderName = "X-CSRF-Token");
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+});
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-Token";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = allowHttpCookies ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+});
 builder.Services.Configure<FormOptions>(options =>
 {
     options.MultipartBodyLengthLimit = 12 * 1024 * 1024;
@@ -24,8 +40,39 @@ builder.Services.Configure<FormOptions>(options =>
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
 {
     options.Cookie.Name = "Nexus.Session";
-    options.Cookie.SecurePolicy = demo ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = allowHttpCookies ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     options.Cookie.SameSite = SameSiteMode.Lax;
+    options.ExpireTimeSpan = TimeSpan.FromHours(8);
+    options.SlidingExpiration = true;
+    options.Events.OnValidatePrincipal = async context =>
+    {
+        var user = context.Principal;
+        if (user is null) return;
+
+        var rawId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var claimRole = user.FindFirstValue(ClaimTypes.Role);
+        if (!int.TryParse(rawId, NumberStyles.None, CultureInfo.InvariantCulture, out var actorId) ||
+            actorId <= 0 ||
+            string.IsNullOrEmpty(claimRole))
+        {
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return;
+        }
+
+        var staffStore = context.HttpContext.RequestServices.GetRequiredService<IStaffStore>();
+        var employee = await staffStore.FindEmployeeByIdAsync(actorId);
+        // Staff sessions revoke immediately on deactivation or role change; Customer deactivation keeps 403 via CustomerPortalService.
+        var invalid = employee is null ||
+            !string.Equals(employee.Role, claimRole, StringComparison.Ordinal) ||
+            (!employee.Active && !string.Equals(employee.Role, Roles.Customer, StringComparison.Ordinal));
+        if (invalid)
+        {
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+    };
     options.Events.OnRedirectToLogin = context =>
     {
         context.Response.StatusCode = 401;
@@ -54,6 +101,12 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "local",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("register", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("public-track", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
 });
 if (demo)
 {
@@ -65,6 +118,15 @@ if (demo)
 }
 else
 {
+    var keysPath = builder.Configuration["NEXUS_DATA_PROTECTION_KEYS_PATH"]
+        ?? builder.Configuration["DataProtection:KeyDirectory"];
+    if (string.IsNullOrWhiteSpace(keysPath) && Directory.Exists("/app/data"))
+        keysPath = "/app/data/keys";
+    if (!string.IsNullOrWhiteSpace(keysPath))
+    {
+        var keyDirectory = Directory.CreateDirectory(keysPath.Trim());
+        builder.Services.AddDataProtection().SetApplicationName("Nexus").PersistKeysToFileSystem(keyDirectory);
+    }
     var sql = builder.Configuration.GetConnectionString("Nexus");
     if (string.IsNullOrWhiteSpace(sql))
         throw new InvalidOperationException("Set ConnectionStrings__Nexus or run the local demo with --demo.");
@@ -72,13 +134,23 @@ else
 }
 
 var app = builder.Build();
-app.Services.InitializeNexusDatabase(demo ? null : app.Configuration["NexusBootstrapPassword"]);
+if (!demo && app.Environment.IsProduction())
+{
+    if (seedDemoData)
+        app.Logger.LogCritical("SECURITY WARNING: NexusSeedDemoData=true is enabled in Production, seeding demo accounts with well-known passwords. Disable this flag in production deployments.");
+    if (allowHttpCookies)
+        app.Logger.LogCritical("SECURITY WARNING: NexusAllowHttpCookies=true is enabled in Production, downgrading session and CSRF cookies to SameAsRequest. Serve over HTTPS with NexusAllowHttpCookies=false.");
+}
+app.Services.InitializeNexusDatabase(demo ? null : app.Configuration["NexusBootstrapPassword"], seedDemoData);
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 
 // Enforce X-CSRF-Token validation on all non-GET /api routes and expose session/endpoint groups.
 var api = app.MapGroup("/api");

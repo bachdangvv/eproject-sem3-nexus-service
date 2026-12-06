@@ -38,6 +38,26 @@ public sealed class OrderStagePayment
     public Employee? RefundedBy { get; set; }
     public string? RefundReference { get; set; }
     public string? RefundNote { get; set; }
+    public List<OrderStagePaymentRefund> Refunds { get; set; } = [];
+}
+
+/// <summary>Append-only Stage 2 refund ledger entry enforcing idempotency via globally unique OperationId.</summary>
+public sealed class OrderStagePaymentRefund
+{
+    public long Id { get; set; }
+    public long OrderId { get; set; }
+    public ServiceOrder Order { get; set; } = null!;
+    public long StagePaymentId { get; set; }
+    public OrderStagePayment StagePayment { get; set; } = null!;
+    public required string OperationId { get; set; }
+    public decimal Amount { get; set; }
+    public required string Method { get; set; }
+    public required string Reference { get; set; }
+    public required string Note { get; set; }
+    public DateTime RefundedAt { get; set; } = DateTime.UtcNow;
+    public int RefundedById { get; set; }
+    public Employee RefundedBy { get; set; } = null!;
+    public decimal RefundedAfter { get; set; }
 }
 
 /// <summary>Structured field survey report submitted by Technical (Step 4) and reviewed/repriced by Tech Lead (Step 5).</summary>

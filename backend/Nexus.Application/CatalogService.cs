@@ -20,8 +20,9 @@ public sealed record PlanView(
 public sealed record ProductView(int Id, string Name, string Description, bool Active, int QuantityInStock, decimal ReplacementPrice);
 
 /// <summary>Application service managing cities, service plans, and equipment product catalog entries.</summary>
-public sealed class CatalogService(ICatalogStore store)
+public sealed class CatalogService(ICatalogStore store, IInventoryStore? inventory = null)
 {
+    private IInventoryStore? InventoryStore => inventory ?? store as IInventoryStore;
     public async Task<IReadOnlyList<CityView>> CitiesAsync() =>
         (await store.ListCitiesAsync()).Select(city => new CityView(city.Code, city.Name)).ToArray();
 
@@ -138,17 +139,36 @@ public sealed class CatalogService(ICatalogStore store)
         return ToView(product);
     }
 
-    public async Task<ProductView> UpdateProductAsync(int id, ProductInput input)
+    public async Task<ProductView> UpdateProductAsync(int id, ProductInput input, int? actorId = null)
     {
         ValidatePrice(input.ReplacementPrice);
         if (input.QuantityInStock < 0)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Quantity in stock cannot be negative.");
         var product = await FindProductAsync(id);
+        var previousStock = product.QuantityInStock;
         product.Name = input.Name.Trim();
         product.Description = input.Description?.Trim() ?? "";
         product.Active = input.Active;
         product.QuantityInStock = input.QuantityInStock;
         product.ReplacementPrice = input.ReplacementPrice;
+
+        var delta = input.QuantityInStock - previousStock;
+        if (delta != 0 && InventoryStore is not null)
+        {
+            InventoryStore.Add(new StockMovement
+            {
+                ProductId = product.Id,
+                MovementType = "Adjustment",
+                QuantityDelta = delta,
+                QuantityAfter = product.QuantityInStock,
+                ReferenceType = "Manual",
+                ReferenceId = $"PROD-{product.Id}",
+                Note = $"Manual stock adjustment via product update ({previousStock} -> {product.QuantityInStock}).",
+                ActorId = actorId,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
         await store.SaveChangesAsync();
         return ToView(product);
     }

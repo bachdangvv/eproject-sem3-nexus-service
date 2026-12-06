@@ -6,6 +6,7 @@ namespace Nexus.Application;
 public interface IStaffStore
 {
     Task<Employee?> FindEmployeeAsync(string username);
+    Task<Employee?> FindEmployeeByIdAsync(int id);
     Task<Employee?> FindTrackedEmployeeByIdAsync(int id);
     Task<IReadOnlyList<Employee>> ListEmployeesAsync();
     Task<int> CountActiveAdminsAsync();
@@ -49,6 +50,8 @@ public interface IOperationsStore
     Task<PagedResult<ServiceOrder>> ListOrdersPagedAsync(OrderNumber? number, OrderStatus? status, int page, int pageSize);
     Task<ServiceOrder?> FindOrderAsync(OrderNumber number);
     Task<ServiceOrder?> FindOrderByAccountIdAsync(string accountId);
+    Task<PublicTrackProjection?> FindPublicOrderTrackAsync(OrderNumber number);
+    Task<PublicTrackProjection?> FindPublicAccountTrackAsync(string accountId);
     Task<ServiceOrder?> ReadOrderByRequestAsync(int requestId);
     Task<ServiceOrder?> ReadOrderByIdAsync(long orderId);
     Task<IReadOnlyList<OrderEvent>> ReadHistoryAsync(long orderId);
@@ -94,6 +97,15 @@ public interface IOperationsStore
     void Add(ServiceFeedback feedback);
     Task SaveChangesAsync();
 }
+
+/// <summary>Zero-PII tracking projection for anonymous public order/account lookup.</summary>
+public sealed record PublicTrackProjection(
+    string OrderCode,
+    string ServiceTypeCode,
+    OrderStatus OrderStatus,
+    string CityCode,
+    string? AccountId,
+    string? ConnectionStatus);
 
 /// <summary>Persistence port for retail shops, vendors, purchase orders, vendor payments, and equipment incidents.</summary>
 public interface IInventoryStore

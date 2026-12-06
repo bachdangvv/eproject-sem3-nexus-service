@@ -21,7 +21,8 @@ public static class InfrastructureRegistration
         }
         else
         {
-            services.AddDbContext<NexusDb, SqlServerDb>(options => options.UseSqlServer(connection));
+            services.AddDbContext<NexusDb, SqlServerDb>(options =>
+                options.UseSqlServer(connection, sqlOptions => sqlOptions.EnableRetryOnFailure()));
         }
 
         services.AddScoped<EfNexusStore>();
@@ -40,14 +41,19 @@ public static class InfrastructureRegistration
     }
 
     /// <summary>Applies pending EF migrations and seeds the initial production admin if configured.</summary>
-    public static void InitializeNexusDatabase(this IServiceProvider services, string? initialPassword)
+    public static void InitializeNexusDatabase(this IServiceProvider services, string? initialPassword, bool seedDemoData = false)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NexusDb>();
         db.Database.Migrate();
+        if (seedDemoData)
+        {
+            NexusDb.SeedDemo(db, true);
+        }
         db.InitializeLegacyDeposits();
         db.InitializeLegacyAdvances();
-        if (string.IsNullOrEmpty(initialPassword) || db.Employees.Any()) return;
+        var hasNonDemoAdmin = db.Employees.Any(e => e.Role == Roles.Admin && (!seedDemoData || e.Username != "admin.demo"));
+        if (string.IsNullOrEmpty(initialPassword) || hasNonDemoAdmin || db.Employees.Any(e => e.Username == "admin")) return;
 
         if (initialPassword.Length is < 12 or > 128)
             throw new InvalidOperationException("NexusBootstrapPassword must be 12 to 128 characters.");

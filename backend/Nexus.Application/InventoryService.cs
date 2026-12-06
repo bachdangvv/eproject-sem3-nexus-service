@@ -395,6 +395,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
             Reference = input.Reference?.Trim(),
             Note = input.Note?.Trim()
         };
+        po.Version++;
         store.Add(payment);
 
         // Retry unique PaymentNumber collisions across concurrent VP insertions.
@@ -494,10 +495,19 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
     public async Task<IReadOnlyList<EquipmentIncidentView>> IncidentsAsync(bool? settled)
     {
         var incidents = await store.ListIncidentsAsync(settled);
+        if (incidents.Count == 0)
+            return [];
+
+        var connectionIds = incidents.Select(i => i.ConnectionId).Distinct().ToArray();
+        var orders = await operations.ListOrdersByConnectionIdsAsync(connectionIds);
+        var ordersByConnectionId = orders
+            .Where(o => o.Connection != null)
+            .ToDictionary(o => o.Connection!.Id);
+
         var results = new List<EquipmentIncidentView>(incidents.Count);
         foreach (var inc in incidents)
         {
-            var order = await operations.FindOrderByAccountIdAsync(inc.Connection.AccountId);
+            var order = ordersByConnectionId.GetValueOrDefault(inc.ConnectionId);
             results.Add(new EquipmentIncidentView(
                 inc.Id,
                 inc.ConnectionId,
@@ -614,7 +624,16 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
         assignment.ReturnedAt = now;
         assignment.ReturnedById = actorId;
         if (!string.IsNullOrWhiteSpace(input.Note))
-            assignment.Note = string.IsNullOrWhiteSpace(assignment.Note) ? input.Note.Trim() : $"{assignment.Note} | Return: {input.Note.Trim()}";
+        {
+            var combinedNote = string.IsNullOrWhiteSpace(assignment.Note)
+                ? input.Note.Trim()
+                : $"{assignment.Note} | Return: {input.Note.Trim()}";
+            assignment.Note = TextGuard.Truncate(combinedNote, 500);
+        }
+
+        var remainingActive = await store.ListEquipmentAssignmentsAsync(assignment.ConnectionId, "Assigned");
+        var otherActive = remainingActive.FirstOrDefault(a => a.Id != assignment.Id);
+        assignment.Connection.AssignedProductId = otherActive?.ProductId;
 
         if (input.Restock)
         {
@@ -630,7 +649,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
                 ReferenceType = "Assignment",
                 ReferenceId = $"ASG-{assignment.Id}",
                 SerialNumber = assignment.SerialNumber,
-                Note = string.IsNullOrWhiteSpace(input.Note) ? $"Returned from {assignment.Connection.AccountId}" : input.Note.Trim(),
+                Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(input.Note) ? $"Returned from {assignment.Connection.AccountId}" : input.Note.Trim(), 500),
                 ActorId = actorId,
                 CreatedAt = now
             });
@@ -661,7 +680,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
         if (newProduct.QuantityInStock < oldAssignment.Quantity)
             throw new UseCaseException(UseCaseFailure.InvalidInput, $"Insufficient stock for replacement (required {oldAssignment.Quantity}, available {newProduct.QuantityInStock}).");
 
-        var newSerial = string.IsNullOrWhiteSpace(input.NewSerialNumber) ? null : input.NewSerialNumber.Trim();
+        var newSerial = string.IsNullOrWhiteSpace(input.NewSerialNumber) ? null : input.NewSerialNumber.Trim().ToUpperInvariant();
         if (newSerial is not null && await store.ActiveSerialExistsAsync(newSerial, oldAssignment.Id))
             throw new UseCaseException(UseCaseFailure.Conflict, $"Equipment serial '{newSerial}' is already assigned to an active connection.");
 
@@ -671,7 +690,10 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
         oldAssignment.ReturnedById = actorId;
         var noteText = input.Note?.Trim();
         if (!string.IsNullOrWhiteSpace(noteText))
-            oldAssignment.Note = string.IsNullOrWhiteSpace(oldAssignment.Note) ? noteText : $"{oldAssignment.Note} | Replaced: {noteText}";
+        {
+            var combinedOldNote = string.IsNullOrWhiteSpace(oldAssignment.Note) ? noteText : $"{oldAssignment.Note} | Replaced: {noteText}";
+            oldAssignment.Note = TextGuard.Truncate(combinedOldNote, 500);
+        }
 
         if (input.RestockOld)
         {
@@ -705,7 +727,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
             Status = "Assigned",
             AssignedAt = now,
             AssignedById = actorId,
-            Note = string.IsNullOrWhiteSpace(noteText) ? $"Replaced assignment #{oldAssignment.Id}" : noteText
+            Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Replaced assignment #{oldAssignment.Id}" : noteText, 500)
         };
         store.Add(newAssignment);
         oldAssignment.Connection.AssignedProductId = newProduct.Id;
@@ -719,7 +741,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
             ReferenceType = "Connection",
             ReferenceId = oldAssignment.Connection.AccountId,
             SerialNumber = newSerial,
-            Note = $"Replacement issued for {oldAssignment.Connection.AccountId} (prev ASG-{oldAssignment.Id})",
+            Note = TextGuard.Truncate($"Replacement issued for {oldAssignment.Connection.AccountId} (prev ASG-{oldAssignment.Id})", 500),
             ActorId = actorId,
             CreatedAt = now
         });
@@ -731,7 +753,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
                 ConnectionId = oldAssignment.ConnectionId,
                 ProductId = newProduct.Id,
                 IncidentDate = now,
-                Description = string.IsNullOrWhiteSpace(noteText) ? $"Equipment replacement fee (ASG-{oldAssignment.Id})" : noteText,
+                Description = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Equipment replacement fee (ASG-{oldAssignment.Id})" : noteText, 500),
                 ReplacementFee = input.ReplacementFee,
                 RecordedById = actorId,
                 Settled = false

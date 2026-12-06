@@ -140,6 +140,10 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
             assignment.HasKey(a => a.Id);
             assignment.HasIndex(a => a.ConnectionId);
             assignment.HasIndex(a => a.SerialNumber);
+            assignment.HasIndex(a => a.SerialNumber)
+                .HasDatabaseName("IX_EquipmentAssignments_ActiveSerial")
+                .IsUnique()
+                .HasFilter("Status = 'Assigned' AND SerialNumber IS NOT NULL");
             assignment.HasOne(a => a.Connection).WithMany()
                 .HasForeignKey(a => a.ConnectionId).OnDelete(DeleteBehavior.Restrict);
             assignment.HasOne(a => a.Product).WithMany()
@@ -207,6 +211,10 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
         model.Entity<PlanChangeRequest>(pcr =>
         {
             pcr.HasKey(p => p.Id);
+            pcr.HasIndex(p => p.ConnectionId)
+                .HasDatabaseName("IX_PlanChangeRequests_ConnectionId_Pending")
+                .IsUnique()
+                .HasFilter("Status = 'Pending'");
             pcr.HasOne(p => p.Connection).WithMany().HasForeignKey(p => p.ConnectionId).OnDelete(DeleteBehavior.Restrict);
             pcr.HasOne(p => p.TargetPlan).WithMany().HasForeignKey(p => p.TargetPlanId).OnDelete(DeleteBehavior.Restrict);
             pcr.HasOne(p => p.RequestedBy).WithMany().HasForeignKey(p => p.RequestedById).OnDelete(DeleteBehavior.Restrict);
@@ -226,7 +234,23 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
     public static void SeedDemo(DbContext context, bool _)
     {
         var db = (NexusDb)context;
-        if (db.Employees.Any() || db.Cities.Any()) return;
+        if (db.Database.CurrentTransaction is null)
+        {
+            db.Database.CreateExecutionStrategy().Execute(() =>
+            {
+                using var transaction = db.Database.BeginTransaction();
+                SeedDemoCore(db);
+                transaction.Commit();
+            });
+            return;
+        }
+
+        SeedDemoCore(db);
+    }
+
+    private static void SeedDemoCore(NexusDb db)
+    {
+        if (db.Cities.Any() || db.Employees.Any(e => e.Username == "retail.demo")) return;
 
         var hasher = new PasswordHasher<Employee>();
         var empMap = new Dictionary<string, Employee>();

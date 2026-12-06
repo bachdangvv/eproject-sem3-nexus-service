@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
 using Nexus.Domain;
 
@@ -127,85 +128,85 @@ public sealed record OrderWorkflowView(
 
 /// <summary>Input for submitting Stage 1 (initial deposit) or Stage 2 (post-survey adjustment) payment.</summary>
 public sealed record StagePaymentSubmitInput(
-    decimal Amount,
-    string OperationId,
-    string Method,
-    string Reference,
-    string? Note);
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal Amount,
+    [property: Required, StringLength(70, MinimumLength = 8), RegularExpression("^[a-zA-Z0-9_-]{8,70}$")] string OperationId,
+    [property: StringLength(30), RegularExpression("^(Cash|BankTransfer|Cheque|Card|Online|Waiver|NoCharge)?$")] string Method,
+    [property: Required, StringLength(100)] string Reference,
+    [property: StringLength(500)] string? Note);
 
 /// <summary>Input for Billing confirmation of a Stage 1 or Stage 2 payment.</summary>
-public sealed record BillingConfirmInput(string? Note = null);
+public sealed record BillingConfirmInput([property: StringLength(500)] string? Note = null);
 
 /// <summary>Input for Billing rejection of a submitted Stage 1 or Stage 2 payment.</summary>
-public sealed record BillingRejectInput(string Reason);
+public sealed record BillingRejectInput([property: Required, StringLength(500)] string Reason);
 
 /// <summary>Input for Billing refund of a confirmed Stage 2 payment after order cancellation.</summary>
 public sealed record StagePaymentRefundInput(
-    decimal Amount,
-    string OperationId,
-    string Method,
-    string Reference,
-    string Note);
+    [property: Range(typeof(decimal), "0.01", "9999999999.99")] decimal Amount,
+    [property: Required, StringLength(70, MinimumLength = 8), RegularExpression("^[a-zA-Z0-9_-]{8,70}$")] string OperationId,
+    [property: Required, StringLength(30), RegularExpression("^(Cash|BankTransfer|Cheque|Card|Online)$")] string Method,
+    [property: Required, StringLength(100)] string Reference,
+    [property: Required, StringLength(500)] string Note);
 
 /// <summary>Material line item proposed by Technical during field survey.</summary>
 public sealed record SurveyMaterialInput(
-    string ItemName,
-    string? Unit,
-    decimal Quantity,
-    decimal UnitPrice,
-    string? Note = null);
+    [property: Required, StringLength(160)] string ItemName,
+    [property: StringLength(30)] string? Unit,
+    [property: Range(typeof(decimal), "0.01", "99999999.99")] decimal Quantity,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal UnitPrice,
+    [property: StringLength(300)] string? Note = null);
 
 /// <summary>Input for Technical submission of a structured SurveyReport (Step 4).</summary>
 public sealed record SubmitSurveyReportInput(
-    decimal? DistanceMeters,
+    [property: Range(typeof(decimal), "0", "99999999.99")] decimal? DistanceMeters,
     bool DistanceOk,
     bool ServerAvailable,
     bool? LandlineFeasible,
-    int? RecommendedProductId,
-    decimal ProposedEquipmentFee,
-    decimal ProposedInstallationFee,
-    string? SiteNotes,
+    [property: Range(1, int.MaxValue)] int? RecommendedProductId,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ProposedEquipmentFee,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ProposedInstallationFee,
+    [property: StringLength(1000)] string? SiteNotes,
     IReadOnlyList<SurveyMaterialInput>? Materials = null);
 
 /// <summary>Tech Lead approved quantity/price override for a survey material item.</summary>
 public sealed record ReviewSurveyMaterialInput(
-    long Id,
-    decimal ApprovedQuantity,
-    decimal ApprovedUnitPrice);
+    [property: Range(1, long.MaxValue)] long Id,
+    [property: Range(typeof(decimal), "0", "99999999.99")] decimal ApprovedQuantity,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ApprovedUnitPrice);
 
 /// <summary>Input for Tech Lead review and repricing of a SurveyReport (Step 5).</summary>
 public sealed record ReviewSurveyReportInput(
-    string Decision,
-    decimal ApprovedEquipmentFee,
-    decimal ApprovedInstallationFee,
-    string? ReviewNote = null,
+    [property: Required, RegularExpression("^(Approved|RejectedForResurvey|NotFeasible)$")] string Decision,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ApprovedEquipmentFee,
+    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal ApprovedInstallationFee,
+    [property: StringLength(1000)] string? ReviewNote = null,
     IReadOnlyList<ReviewSurveyMaterialInput>? Materials = null);
 
 /// <summary>Material line item delivered to customer during installation.</summary>
 public sealed record InstallationMaterialInput(
-    string ItemName,
-    string? Unit,
-    decimal Quantity,
-    string? Note = null);
+    [property: Required, StringLength(160)] string ItemName,
+    [property: StringLength(30)] string? Unit,
+    [property: Range(typeof(decimal), "0.01", "99999999.99")] decimal Quantity,
+    [property: StringLength(300)] string? Note = null);
 
 /// <summary>Input for Technical submission of a structured InstallationReport (Step 7).</summary>
 public sealed record SubmitInstallationReportInput(
-    int? AssignedProductId,
-    string? SerialNumber,
-    int? EquipmentQuantity,
-    string? PortOrLineCode,
+    [property: Range(1, int.MaxValue)] int? AssignedProductId,
+    [property: StringLength(80)] string? SerialNumber,
+    [property: Range(1, 10000)] int? EquipmentQuantity,
+    [property: StringLength(80)] string? PortOrLineCode,
     bool SignalTestPassed,
-    int? MeasuredSpeedKbps,
-    string? SignalNote,
-    string CustomerRepresentative,
+    [property: Range(0, 100000000)] int? MeasuredSpeedKbps,
+    [property: StringLength(500)] string? SignalNote,
+    [property: Required, StringLength(120)] string CustomerRepresentative,
     bool CustomerAccepted,
-    string? HandoverNote,
+    [property: StringLength(1000)] string? HandoverNote,
     IReadOnlyList<InstallationMaterialInput>? Materials = null);
 
 /// <summary>Input for Tech Lead acceptance/activation or rework rejection of an InstallationReport (Step 8).</summary>
 public sealed record ReviewInstallationReportInput(
-    string Decision,
-    string? ReviewNote = null);
+    [property: Required, RegularExpression("^(Approved|RejectedForRework)$")] string Decision,
+    [property: StringLength(1000)] string? ReviewNote = null);
 
 /// <summary>Persistence port for the 8-step TechLead order workflow, stage payments, survey reports, and installation reports.</summary>
 public interface IOrderWorkflowStore
@@ -213,6 +214,7 @@ public interface IOrderWorkflowStore
     Task<ServiceOrder?> FindWorkflowOrderAsync(OrderNumber number, bool tracking = true);
     Task<IReadOnlyList<ServiceOrder>> ListOrdersByStatusesAsync(OrderStatus[] statuses, string? q = null);
     Task<OrderStagePayment?> FindStagePaymentByOperationIdAsync(string operationId);
+    Task<OrderStagePaymentRefund?> FindStagePaymentRefundByOperationIdAsync(string operationId);
     Task SaveWorkflowAsync(ServiceOrder order);
 }
 
@@ -229,10 +231,18 @@ public sealed class OrderWorkflowService(
     IInventoryStore inventory,
     IDocumentStorage documentStorage)
 {
-    private static readonly Regex OperationIdPattern = new("^[a-zA-Z0-9_-]{8,80}$", RegexOptions.Compiled);
+    private static readonly Regex OperationIdPattern = new("^[a-zA-Z0-9_-]{8,70}$", RegexOptions.Compiled);
+    private static readonly HashSet<string> AllowedPaymentMethods = new(StringComparer.Ordinal)
+    {
+        "Cash", "BankTransfer", "Cheque", "Card", "Online"
+    };
     private static readonly HashSet<string> AllowedAttachmentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "application/pdf", "image/jpeg", "image/png", "image/webp"
+    };
+    private static readonly HashSet<string> AllowedAttachmentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".jpg", ".jpeg", ".png", ".webp"
     };
 
     /// <summary>Returns the full 8-step workflow details for an order (optionally verifying customer ownership).</summary>
@@ -267,13 +277,13 @@ public sealed class OrderWorkflowService(
     /// <summary>Step 2 (Retail): Submits Stage 1 security deposit payment receipt (or $0 bulk waiver) for Billing confirmation.</summary>
     public async Task<OrderWorkflowView> SubmitInitialPaymentAsync(string code, StagePaymentSubmitInput input, int actorId)
     {
-        ValidateOperationId(input.OperationId);
+        var operationId = ValidateOperationId(input.OperationId);
         ValidateMoney(input.Amount);
-        if (string.IsNullOrWhiteSpace(input.Reference))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "A payment receipt reference is required.");
+        var reference = ValidateRequiredText(input.Reference, 100, "A payment receipt reference is required (max 100 characters).");
+        var note = ValidateOptionalText(input.Note, 500, "Note cannot exceed 500 characters.");
 
         var order = await FindOrderAsync(code);
-        var existing = await store.FindStagePaymentByOperationIdAsync(input.OperationId);
+        var existing = await store.FindStagePaymentByOperationIdAsync(operationId);
         if (existing is not null)
         {
             EnsureSameStagePayment(existing, order.Id, "InitialDeposit", input, actorId);
@@ -296,17 +306,17 @@ public sealed class OrderWorkflowService(
 
         var method = requiredRemaining == 0m
             ? "Waiver"
-            : string.IsNullOrWhiteSpace(input.Method) ? "Cash" : input.Method.Trim();
+            : NormalizePaymentMethod(input.Method);
 
         order.StagePayments.Add(new OrderStagePayment
         {
             Stage = "InitialDeposit",
             Status = "PendingBilling",
-            OperationId = input.OperationId.Trim(),
+            OperationId = operationId,
             Amount = input.Amount,
             Method = method,
-            Reference = input.Reference.Trim(),
-            Note = input.Note?.Trim() ?? "",
+            Reference = reference,
+            Note = note,
             SubmittedById = actorId,
             SubmittedAt = DateTime.UtcNow,
             RetailShopId = actor.RetailShopId
@@ -314,16 +324,17 @@ public sealed class OrderWorkflowService(
 
         order.SubmitInitialPayment(actorId,
             requiredRemaining == 0m
-                ? $"Retail submitted 100% bulk deposit waiver declaration (Ref: {input.Reference.Trim()})."
-                : $"Retail submitted Stage 1 deposit receipt (${input.Amount:0.00}, {method}, Ref: {input.Reference.Trim()}).");
+                ? $"Retail submitted 100% bulk deposit waiver declaration (Ref: {reference})."
+                : $"Retail submitted Stage 1 deposit receipt (${input.Amount:0.00}, {method}, Ref: {reference}).");
 
-        await SaveWithConflictHandlingAsync(order, input.OperationId, "InitialDeposit", input, actorId);
+        await SaveWithConflictHandlingAsync(order, operationId, "InitialDeposit", input, actorId);
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
     /// <summary>Step 3 (Billing Approve): Confirms Stage 1 deposit, posts to SecurityDeposits ledger, and dispatches to Technical survey.</summary>
     public async Task<OrderWorkflowView> ConfirmInitialPaymentAsync(string code, BillingConfirmInput? input, int actorId)
     {
+        var confirmNote = ValidateOptionalText(input?.Note, 500, "Confirmation note cannot exceed 500 characters.");
         var order = await FindOrderAsync(code);
         var pending = order.StagePayments
             .Where(p => p.Stage == "InitialDeposit" && p.Status == "PendingBilling")
@@ -353,9 +364,9 @@ public sealed class OrderWorkflowService(
                 Amount = pending.Amount,
                 Method = pending.Method,
                 Reference = pending.Reference,
-                Note = string.IsNullOrWhiteSpace(input?.Note)
+                Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(confirmNote)
                     ? $"Billing confirmed Retail Stage 1 deposit receipt (Ref: {pending.Reference})."
-                    : input.Note.Trim(),
+                    : confirmNote, 500),
                 At = now,
                 ActorId = actorId,
                 RetailShopId = pending.RetailShopId,
@@ -365,9 +376,9 @@ public sealed class OrderWorkflowService(
         }
 
         order.ConfirmInitialPayment(actorId,
-            string.IsNullOrWhiteSpace(input?.Note)
+            string.IsNullOrWhiteSpace(confirmNote)
                 ? $"Billing confirmed Stage 1 deposit (${pending.Amount:0.00}, Ref: {pending.Reference}). Dispatched to Technical for field survey."
-                : input.Note.Trim());
+                : confirmNote);
 
         try { await store.SaveWorkflowAsync(order); }
         catch (StoreWriteException)
@@ -381,8 +392,7 @@ public sealed class OrderWorkflowService(
     /// <summary>Step 3 (Billing Reject): Rejects Stage 1 deposit submission and returns order to Retail (Pending).</summary>
     public async Task<OrderWorkflowView> RejectInitialPaymentAsync(string code, BillingRejectInput input, int actorId)
     {
-        if (string.IsNullOrWhiteSpace(input.Reason))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Enter a rejection reason.");
+        var reason = ValidateRequiredText(input.Reason, 500, "Enter a rejection reason (max 500 characters).");
 
         var order = await FindOrderAsync(code);
         var pending = order.StagePayments
@@ -394,9 +404,9 @@ public sealed class OrderWorkflowService(
         pending.Status = "Rejected";
         pending.ConfirmedById = actorId;
         pending.ConfirmedAt = DateTime.UtcNow;
-        pending.RejectionReason = input.Reason.Trim();
+        pending.RejectionReason = reason;
 
-        order.RejectInitialPayment(actorId, input.Reason);
+        order.RejectInitialPayment(actorId, reason);
 
         try { await store.SaveWorkflowAsync(order); }
         catch (StoreWriteException)
@@ -415,14 +425,19 @@ public sealed class OrderWorkflowService(
         WorkflowAttachmentUpload? attachment = null,
         CancellationToken cancellationToken = default)
     {
-        if (input.DistanceMeters is < 0)
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Distance meters cannot be negative.");
+        if (input.DistanceMeters is < 0 or > 99999999.99m || (input.DistanceMeters is { } dm && decimal.Round(dm, 2) != dm))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Distance meters must be between 0 and 99,999,999.99 with at most two decimal places.");
         ValidateMoney(input.ProposedEquipmentFee);
         ValidateMoney(input.ProposedInstallationFee);
+        var siteNotes = ValidateOptionalText(input.SiteNotes, 1000, "Site notes cannot exceed 1000 characters.");
 
         var order = await FindOrderAsync(code);
         if (order.Status != OrderStatus.SurveyPending)
             throw new UseCaseException(UseCaseFailure.Conflict, "Survey reports can only be submitted while the order is in SurveyPending.");
+
+        var needsLandline = order.Request.Type == "D" && !order.Request.HasNexusLandline;
+        if (needsLandline && input.LandlineFeasible is null)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Check landline feasibility for this Dial-Up order.");
 
         int? productId = input.RecommendedProductId ?? order.Request.RequestedProductId;
         if (productId.HasValue)
@@ -432,56 +447,66 @@ public sealed class OrderWorkflowService(
                 throw new UseCaseException(UseCaseFailure.InvalidInput, "Selected recommended equipment was not found or is inactive.");
         }
 
-        var nextVersion = (order.SurveyReports.Count > 0 ? order.SurveyReports.Max(r => r.Version) : 0) + 1;
-        var attachmentDoc = await SaveAttachmentDocumentAsync(order, "SurveyReport",
-            $"Survey Report v{nextVersion} - {order.Code}", actorId, attachment, cancellationToken);
-
-        var report = new SurveyReport
-        {
-            Version = nextVersion,
-            DistanceMeters = input.DistanceMeters,
-            DistanceOk = input.DistanceOk,
-            ServerAvailable = input.ServerAvailable,
-            LandlineFeasible = order.Request.Type == "D" && !order.Request.HasNexusLandline ? input.LandlineFeasible : null,
-            RecommendedProductId = productId,
-            ProposedEquipmentFee = decimal.Round(input.ProposedEquipmentFee, 2),
-            ProposedInstallationFee = decimal.Round(input.ProposedInstallationFee, 2),
-            SiteNotes = input.SiteNotes?.Trim() ?? "",
-            AttachmentDocument = attachmentDoc,
-            SurveyedById = actorId,
-            SurveyedAt = DateTime.UtcNow,
-            Decision = "Pending"
-        };
-
+        var validatedMaterials = new List<SurveyMaterialItem>();
         if (input.Materials is not null)
         {
             foreach (var item in input.Materials)
             {
-                if (string.IsNullOrWhiteSpace(item.ItemName))
-                    throw new UseCaseException(UseCaseFailure.InvalidInput, "Each survey material item requires a name.");
-                if (item.Quantity <= 0 || item.UnitPrice < 0 || decimal.Round(item.UnitPrice, 2) != item.UnitPrice)
-                    throw new UseCaseException(UseCaseFailure.InvalidInput, "Material quantity must be positive and unit price non-negative (max 2 decimals).");
+                var itemName = ValidateRequiredText(item.ItemName, 160, "Each survey material item requires a name (max 160 characters).");
+                var unit = string.IsNullOrWhiteSpace(item.Unit) ? "unit" : ValidateRequiredText(item.Unit, 30, "Material unit cannot exceed 30 characters.");
+                var matNote = string.IsNullOrWhiteSpace(item.Note) ? null : ValidateRequiredText(item.Note, 300, "Material note cannot exceed 300 characters.");
+                ValidateQuantity(item.Quantity);
+                ValidateMoney(item.UnitPrice);
 
-                report.Materials.Add(new SurveyMaterialItem
+                validatedMaterials.Add(new SurveyMaterialItem
                 {
-                    ItemName = item.ItemName.Trim(),
-                    Unit = string.IsNullOrWhiteSpace(item.Unit) ? "unit" : item.Unit.Trim(),
+                    ItemName = itemName,
+                    Unit = unit,
                     Quantity = item.Quantity,
                     UnitPrice = item.UnitPrice,
                     ApprovedQuantity = item.Quantity,
                     ApprovedUnitPrice = item.UnitPrice,
-                    Note = item.Note?.Trim()
+                    Note = matNote
                 });
             }
         }
 
-        order.SubmitSurveyReport(report, actorId);
+        var nextVersion = (order.SurveyReports.Count > 0 ? order.SurveyReports.Max(r => r.Version) : 0) + 1;
+        var attachmentDoc = await SaveAttachmentDocumentAsync(order, "SurveyReport",
+            $"Survey Report v{nextVersion} - {order.Code}", actorId, attachment, cancellationToken);
 
-        try { await store.SaveWorkflowAsync(order); }
+        try
+        {
+            var report = new SurveyReport
+            {
+                Version = nextVersion,
+                DistanceMeters = input.DistanceMeters,
+                DistanceOk = input.DistanceOk,
+                ServerAvailable = input.ServerAvailable,
+                LandlineFeasible = needsLandline ? input.LandlineFeasible : null,
+                RecommendedProductId = productId,
+                ProposedEquipmentFee = decimal.Round(input.ProposedEquipmentFee, 2),
+                ProposedInstallationFee = decimal.Round(input.ProposedInstallationFee, 2),
+                SiteNotes = siteNotes,
+                AttachmentDocument = attachmentDoc,
+                SurveyedById = actorId,
+                SurveyedAt = DateTime.UtcNow,
+                Decision = "Pending",
+                Materials = validatedMaterials
+            };
+
+            order.SubmitSurveyReport(report, actorId);
+            await store.SaveWorkflowAsync(order);
+        }
         catch (StoreWriteException)
         {
-            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, cancellationToken);
+            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, CancellationToken.None);
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
+        }
+        catch
+        {
+            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, CancellationToken.None);
+            throw;
         }
 
         return ToView(await FindOrderAsync(code, tracking: false));
@@ -492,6 +517,9 @@ public sealed class OrderWorkflowService(
     {
         ValidateMoney(input.ApprovedEquipmentFee);
         ValidateMoney(input.ApprovedInstallationFee);
+        var reviewNote = string.IsNullOrWhiteSpace(input.ReviewNote)
+            ? null
+            : ValidateRequiredText(input.ReviewNote, 1000, "Review note cannot exceed 1000 characters.");
 
         var order = await FindOrderAsync(code);
         var report = order.SurveyReports
@@ -503,13 +531,27 @@ public sealed class OrderWorkflowService(
         decimal approvedMaterialTotal = 0m;
         if (input.Decision == "Approved")
         {
-            var overrides = (input.Materials ?? []).ToDictionary(m => m.Id);
+            var overrides = new Dictionary<long, ReviewSurveyMaterialInput>();
+            foreach (var ov in input.Materials ?? [])
+            {
+                if (!overrides.TryAdd(ov.Id, ov))
+                    throw new UseCaseException(UseCaseFailure.InvalidInput, $"Duplicate material override ID {ov.Id}.");
+            }
+
+            var knownIds = report.Materials.Select(m => m.Id).ToHashSet();
+            foreach (var unknownId in overrides.Keys)
+            {
+                if (!knownIds.Contains(unknownId))
+                    throw new UseCaseException(UseCaseFailure.InvalidInput, $"Unknown survey material item ID {unknownId}.");
+            }
+
             foreach (var mat in report.Materials)
             {
                 if (overrides.TryGetValue(mat.Id, out var ov))
                 {
-                    if (ov.ApprovedQuantity < 0 || ov.ApprovedUnitPrice < 0 || decimal.Round(ov.ApprovedUnitPrice, 2) != ov.ApprovedUnitPrice)
-                        throw new UseCaseException(UseCaseFailure.InvalidInput, "Approved material quantity and unit price cannot be negative.");
+                    if (ov.ApprovedQuantity < 0m || ov.ApprovedQuantity > 99999999.99m || decimal.Round(ov.ApprovedQuantity, 2) != ov.ApprovedQuantity)
+                        throw new UseCaseException(UseCaseFailure.InvalidInput, "Approved material quantity must be non-negative (max 2 decimals).");
+                    ValidateMoney(ov.ApprovedUnitPrice);
                     mat.ApprovedQuantity = ov.ApprovedQuantity;
                     mat.ApprovedUnitPrice = ov.ApprovedUnitPrice;
                 }
@@ -523,7 +565,7 @@ public sealed class OrderWorkflowService(
             input.ApprovedEquipmentFee,
             approvedMaterialTotal,
             input.ApprovedInstallationFee,
-            input.ReviewNote,
+            reviewNote,
             actorId);
 
         try { await store.SaveWorkflowAsync(order); }
@@ -538,13 +580,13 @@ public sealed class OrderWorkflowService(
     /// <summary>Step 6a (Retail or Billing): Submits Stage 2 payment for Tech Lead-approved post-survey equipment/material/installation charges.</summary>
     public async Task<OrderWorkflowView> SubmitFinalPaymentAsync(string code, StagePaymentSubmitInput input, int actorId)
     {
-        ValidateOperationId(input.OperationId);
+        var operationId = ValidateOperationId(input.OperationId);
         ValidateMoney(input.Amount);
-        if (string.IsNullOrWhiteSpace(input.Reference))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "A payment reference is required.");
+        var reference = ValidateRequiredText(input.Reference, 100, "A payment reference is required (max 100 characters).");
+        var note = ValidateOptionalText(input.Note, 500, "Note cannot exceed 500 characters.");
 
         var order = await FindOrderAsync(code);
-        var existing = await store.FindStagePaymentByOperationIdAsync(input.OperationId);
+        var existing = await store.FindStagePaymentByOperationIdAsync(operationId);
         if (existing is not null)
         {
             EnsureSameStagePayment(existing, order.Id, "InstallationAdjustment", input, actorId);
@@ -567,29 +609,30 @@ public sealed class OrderWorkflowService(
 
         var method = remaining == 0m
             ? "NoCharge"
-            : string.IsNullOrWhiteSpace(input.Method) ? "Cash" : input.Method.Trim();
+            : NormalizePaymentMethod(input.Method);
 
         order.StagePayments.Add(new OrderStagePayment
         {
             Stage = "InstallationAdjustment",
             Status = "PendingBilling",
-            OperationId = input.OperationId.Trim(),
+            OperationId = operationId,
             Amount = input.Amount,
             Method = method,
-            Reference = input.Reference.Trim(),
-            Note = input.Note?.Trim() ?? "",
+            Reference = reference,
+            Note = note,
             SubmittedById = actorId,
             SubmittedAt = DateTime.UtcNow,
             RetailShopId = actor.RetailShopId
         });
 
-        await SaveWithConflictHandlingAsync(order, input.OperationId, "InstallationAdjustment", input, actorId);
+        await SaveWithConflictHandlingAsync(order, operationId, "InstallationAdjustment", input, actorId);
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
     /// <summary>Step 6b (Billing Approve): Confirms Stage 2 payment (or 1-click $0 confirmation) and dispatches Technical to install.</summary>
     public async Task<OrderWorkflowView> ConfirmFinalPaymentAsync(string code, BillingConfirmInput? input, int actorId)
     {
+        var confirmNote = ValidateOptionalText(input?.Note, 500, "Confirmation note cannot exceed 500 characters.");
         var order = await FindOrderAsync(code);
         if (order.Status != OrderStatus.PendingFinalBilling)
             throw new UseCaseException(UseCaseFailure.Conflict, "Final payment confirmation is only allowed in PendingFinalBilling.");
@@ -617,7 +660,7 @@ public sealed class OrderWorkflowService(
                 Amount = 0m,
                 Method = "NoCharge",
                 Reference = $"ZERO-{order.Code}",
-                Note = input?.Note?.Trim() ?? "No additional post-survey charges required.",
+                Note = string.IsNullOrWhiteSpace(confirmNote) ? "No additional post-survey charges required." : confirmNote,
                 SubmittedById = actorId,
                 SubmittedAt = now,
                 ConfirmedById = actorId,
@@ -633,9 +676,9 @@ public sealed class OrderWorkflowService(
         }
 
         order.ConfirmFinalPayment(actorId, pending.Amount,
-            string.IsNullOrWhiteSpace(input?.Note)
+            string.IsNullOrWhiteSpace(confirmNote)
                 ? $"Billing confirmed Stage 2 payment (${pending.Amount:0.00}, Ref: {pending.Reference}). Dispatched to Technical for installation."
-                : input.Note.Trim());
+                : confirmNote);
 
         try { await store.SaveWorkflowAsync(order); }
         catch (StoreWriteException)
@@ -649,10 +692,12 @@ public sealed class OrderWorkflowService(
     /// <summary>Step 6b (Billing Reject): Rejects Stage 2 payment submission so Retail/Billing can re-enter valid receipt details.</summary>
     public async Task<OrderWorkflowView> RejectFinalPaymentAsync(string code, BillingRejectInput input, int actorId)
     {
-        if (string.IsNullOrWhiteSpace(input.Reason))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Enter a rejection reason.");
+        var reason = ValidateRequiredText(input.Reason, 500, "Enter a rejection reason (max 500 characters).");
 
         var order = await FindOrderAsync(code);
+        if (order.Status != OrderStatus.PendingFinalBilling)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Stage 2 payments can only be rejected while the order is in PendingFinalBilling.");
+
         var pending = order.StagePayments
             .Where(p => p.Stage == "InstallationAdjustment" && p.Status == "PendingBilling")
             .OrderByDescending(p => p.Id)
@@ -662,12 +707,12 @@ public sealed class OrderWorkflowService(
         pending.Status = "Rejected";
         pending.ConfirmedById = actorId;
         pending.ConfirmedAt = DateTime.UtcNow;
-        pending.RejectionReason = input.Reason.Trim();
+        pending.RejectionReason = reason;
         order.History.Add(new OrderEvent
         {
             Status = order.Status,
             ActorId = actorId,
-            Note = $"Billing rejected Stage 2 payment (Ref: {pending.Reference}): {input.Reason.Trim()}"
+            Note = TextGuard.Truncate($"Billing rejected Stage 2 payment (Ref: {pending.Reference}): {reason}", 500)
         });
 
         try { await store.SaveWorkflowAsync(order); }
@@ -679,17 +724,27 @@ public sealed class OrderWorkflowService(
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
-    /// <summary>Refunds confirmed Stage 2 additional charges when an order is cancelled before activation.</summary>
+    /// <summary>Refunds confirmed Stage 2 additional charges when an order is cancelled or marked NotFeasible before activation.</summary>
     public async Task<OrderWorkflowView> RefundAdditionalChargeAsync(string code, StagePaymentRefundInput input, int actorId)
     {
-        ValidateOperationId(input.OperationId);
+        var operationId = ValidateOperationId(input.OperationId);
         ValidateMoney(input.Amount);
-        if (input.Amount <= 0 || string.IsNullOrWhiteSpace(input.Reference) || string.IsNullOrWhiteSpace(input.Note))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "A positive amount, refund reference, and reason are required.");
+        if (input.Amount <= 0m)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "A positive refund amount is required.");
+        var method = NormalizePaymentMethod(input.Method, required: true);
+        var reference = ValidateRequiredText(input.Reference, 100, "A refund reference is required (max 100 characters).");
+        var note = ValidateRequiredText(input.Note, 500, "A refund reason is required (max 500 characters).");
 
         var order = await FindOrderAsync(code);
-        if (!DepositService.IsClosed(order))
-            throw new UseCaseException(UseCaseFailure.Conflict, "Refund Stage 2 charges only after cancellation or non-feasibility.");
+        var existingRefund = await store.FindStagePaymentRefundByOperationIdAsync(operationId);
+        if (existingRefund is not null)
+        {
+            EnsureSameStageRefund(existingRefund, order.Id, input.Amount, method, reference, note, actorId);
+            return ToView(await FindOrderAsync(code, tracking: false));
+        }
+
+        if (order.Status is not (OrderStatus.Cancelled or OrderStatus.NotFeasible) || order.Connection is not null)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Refund Stage 2 charges only after cancellation or non-feasibility before activation.");
 
         var refundable = order.AdditionalChargePaid - order.AdditionalChargeRefunded;
         if (input.Amount > refundable)
@@ -701,25 +756,48 @@ public sealed class OrderWorkflowService(
             .FirstOrDefault()
             ?? throw new UseCaseException(UseCaseFailure.Conflict, "No confirmed Stage 2 payment found to refund.");
 
+        if (confirmed.RefundedAmount + input.Amount > confirmed.Amount)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Refund exceeds confirmed Stage 2 payment amount.");
+
+        var now = DateTime.UtcNow;
         order.AdditionalChargeRefunded = decimal.Round(order.AdditionalChargeRefunded + input.Amount, 2);
         confirmed.RefundedAmount = decimal.Round(confirmed.RefundedAmount + input.Amount, 2);
-        confirmed.RefundedAt = DateTime.UtcNow;
+        confirmed.RefundedAt = now;
         confirmed.RefundedById = actorId;
-        confirmed.RefundReference = input.Reference.Trim();
-        confirmed.RefundNote = input.Note.Trim();
+        confirmed.RefundReference = reference;
+        confirmed.RefundNote = note;
         if (confirmed.RefundedAmount >= confirmed.Amount) confirmed.Status = "Refunded";
+
+        var refundEntry = new OrderStagePaymentRefund
+        {
+            OrderId = order.Id,
+            StagePayment = confirmed,
+            OperationId = operationId,
+            Amount = input.Amount,
+            Method = method,
+            Reference = reference,
+            Note = note,
+            RefundedAt = now,
+            RefundedById = actorId,
+            RefundedAfter = order.AdditionalChargeRefunded
+        };
+        order.StagePaymentRefunds.Add(refundEntry);
+        confirmed.Refunds.Add(refundEntry);
 
         order.History.Add(new OrderEvent
         {
             Status = order.Status,
             ActorId = actorId,
-            Note = $"Billing refunded Stage 2 charge (${input.Amount:0.00}, Ref: {input.Reference.Trim()}): {input.Note.Trim()}"
+            Note = TextGuard.Truncate($"Billing refunded Stage 2 charge (${input.Amount:0.00}, {method}, Ref: {reference}): {note}", 500)
         });
 
         try { await store.SaveWorkflowAsync(order); }
         catch (StoreWriteException)
         {
-            throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
+            var retry = await store.FindStagePaymentRefundByOperationIdAsync(operationId);
+            if (retry is null)
+                throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and retry with the same operation ID.");
+            EnsureSameStageRefund(retry, order.Id, input.Amount, method, reference, note, actorId);
         }
 
         return ToView(await FindOrderAsync(code, tracking: false));
@@ -733,8 +811,18 @@ public sealed class OrderWorkflowService(
         WorkflowAttachmentUpload? attachment = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(input.CustomerRepresentative))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Enter the customer representative name who signed handover.");
+        var customerRep = ValidateRequiredText(input.CustomerRepresentative, 120, "Enter the customer representative name who signed handover (max 120 characters).");
+        var portOrLine = string.IsNullOrWhiteSpace(input.PortOrLineCode) ? null : ValidateRequiredText(input.PortOrLineCode, 80, "Port or line code cannot exceed 80 characters.");
+        var signalNote = ValidateOptionalText(input.SignalNote, 500, "Signal note cannot exceed 500 characters.");
+        var handoverNote = ValidateOptionalText(input.HandoverNote, 1000, "Handover note cannot exceed 1000 characters.");
+        if (input.EquipmentQuantity is <= 0 or > 10000)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Equipment quantity must be between 1 and 10,000.");
+        if (input.MeasuredSpeedKbps is < 0 or > 100000000)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Measured speed cannot be negative.");
+        if (!input.SignalTestPassed)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Signal test must pass before submitting the installation report.");
+        if (!input.CustomerAccepted)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Customer handover acceptance is required before submitting the installation report.");
 
         var order = await FindOrderAsync(code);
         if (order.Status != OrderStatus.ReadyForInstallation)
@@ -746,8 +834,10 @@ public sealed class OrderWorkflowService(
             .FirstOrDefault();
 
         int? productId = input.AssignedProductId ?? approvedSurvey?.RecommendedProductId ?? order.Request.RequestedProductId;
-        var qty = Math.Max(1, input.EquipmentQuantity ?? order.Request.ConnectionCount);
-        var normalizedSerial = string.IsNullOrWhiteSpace(input.SerialNumber) ? null : input.SerialNumber.Trim();
+        var qty = input.EquipmentQuantity ?? Math.Max(1, order.Request.ConnectionCount);
+        var normalizedSerial = string.IsNullOrWhiteSpace(input.SerialNumber)
+            ? null
+            : ValidateRequiredText(input.SerialNumber, 80, "Serial number cannot exceed 80 characters.").ToUpperInvariant();
 
         if (productId.HasValue)
         {
@@ -762,55 +852,64 @@ public sealed class OrderWorkflowService(
                     $"Equipment serial '{normalizedSerial}' is already assigned to an active connection.");
         }
 
-        var nextVersion = (order.InstallationReports.Count > 0 ? order.InstallationReports.Max(r => r.Version) : 0) + 1;
-        var attachmentDoc = await SaveAttachmentDocumentAsync(order, "InstallationReport",
-            $"Installation Report v{nextVersion} - {order.Code}", actorId, attachment, cancellationToken);
-
-        var report = new InstallationReport
-        {
-            Version = nextVersion,
-            AssignedProductId = productId,
-            SerialNumber = normalizedSerial,
-            EquipmentQuantity = qty,
-            PortOrLineCode = input.PortOrLineCode?.Trim(),
-            SignalTestPassed = input.SignalTestPassed,
-            MeasuredSpeedKbps = input.MeasuredSpeedKbps,
-            SignalNote = input.SignalNote?.Trim() ?? "",
-            CustomerRepresentative = input.CustomerRepresentative.Trim(),
-            CustomerAccepted = input.CustomerAccepted,
-            HandoverNote = input.HandoverNote?.Trim() ?? "",
-            AttachmentDocument = attachmentDoc,
-            InstalledById = actorId,
-            InstalledAt = DateTime.UtcNow,
-            Decision = "Pending"
-        };
-
+        var validatedMaterials = new List<InstallationMaterialItem>();
         if (input.Materials is not null)
         {
             foreach (var item in input.Materials)
             {
-                if (string.IsNullOrWhiteSpace(item.ItemName))
-                    throw new UseCaseException(UseCaseFailure.InvalidInput, "Each delivered material item requires a name.");
-                if (item.Quantity <= 0)
-                    throw new UseCaseException(UseCaseFailure.InvalidInput, "Delivered material quantity must be positive.");
+                var itemName = ValidateRequiredText(item.ItemName, 160, "Each delivered material item requires a name (max 160 characters).");
+                var unit = string.IsNullOrWhiteSpace(item.Unit) ? "unit" : ValidateRequiredText(item.Unit, 30, "Material unit cannot exceed 30 characters.");
+                var matNote = string.IsNullOrWhiteSpace(item.Note) ? null : ValidateRequiredText(item.Note, 300, "Material note cannot exceed 300 characters.");
+                ValidateQuantity(item.Quantity);
 
-                report.Materials.Add(new InstallationMaterialItem
+                validatedMaterials.Add(new InstallationMaterialItem
                 {
-                    ItemName = item.ItemName.Trim(),
-                    Unit = string.IsNullOrWhiteSpace(item.Unit) ? "unit" : item.Unit.Trim(),
+                    ItemName = itemName,
+                    Unit = unit,
                     Quantity = item.Quantity,
-                    Note = item.Note?.Trim()
+                    Note = matNote
                 });
             }
         }
 
-        order.SubmitInstallationReport(report, actorId);
+        var nextVersion = (order.InstallationReports.Count > 0 ? order.InstallationReports.Max(r => r.Version) : 0) + 1;
+        var attachmentDoc = await SaveAttachmentDocumentAsync(order, "InstallationReport",
+            $"Installation Report v{nextVersion} - {order.Code}", actorId, attachment, cancellationToken);
 
-        try { await store.SaveWorkflowAsync(order); }
+        try
+        {
+            var report = new InstallationReport
+            {
+                Version = nextVersion,
+                AssignedProductId = productId,
+                SerialNumber = normalizedSerial,
+                EquipmentQuantity = qty,
+                PortOrLineCode = portOrLine,
+                SignalTestPassed = input.SignalTestPassed,
+                MeasuredSpeedKbps = input.MeasuredSpeedKbps,
+                SignalNote = signalNote,
+                CustomerRepresentative = customerRep,
+                CustomerAccepted = input.CustomerAccepted,
+                HandoverNote = handoverNote,
+                AttachmentDocument = attachmentDoc,
+                InstalledById = actorId,
+                InstalledAt = DateTime.UtcNow,
+                Decision = "Pending",
+                Materials = validatedMaterials
+            };
+
+            order.SubmitInstallationReport(report, actorId);
+            await store.SaveWorkflowAsync(order);
+        }
         catch (StoreWriteException)
         {
-            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, cancellationToken);
+            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, CancellationToken.None);
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
+        }
+        catch
+        {
+            if (attachmentDoc is not null) await documentStorage.DeleteAsync(attachmentDoc.FilePathOrUrl, CancellationToken.None);
+            throw;
         }
 
         return ToView(await FindOrderAsync(code, tracking: false));
@@ -819,6 +918,10 @@ public sealed class OrderWorkflowService(
     /// <summary>Step 8 (Tech Lead): Approves InstallationReport to activate the Connection (generating 16-char Account ID & deducting stock), or returns for rework.</summary>
     public async Task<OrderWorkflowView> ReviewInstallationReportAsync(string code, ReviewInstallationReportInput input, int actorId)
     {
+        var reviewNote = string.IsNullOrWhiteSpace(input.ReviewNote)
+            ? null
+            : ValidateRequiredText(input.ReviewNote, 1000, "Review note cannot exceed 1000 characters.");
+
         var order = await FindOrderAsync(code);
         var report = order.InstallationReports
             .Where(r => r.Decision == "Pending")
@@ -828,7 +931,7 @@ public sealed class OrderWorkflowService(
 
         if (input.Decision == "RejectedForRework")
         {
-            order.RejectInstallationReport(report, input.ReviewNote ?? "", actorId);
+            order.RejectInstallationReport(report, reviewNote ?? "", actorId);
             try { await store.SaveWorkflowAsync(order); }
             catch (StoreWriteException)
             {
@@ -842,6 +945,7 @@ public sealed class OrderWorkflowService(
 
         Product? product = null;
         var qty = Math.Max(1, report.EquipmentQuantity);
+        var normalizedSerial = string.IsNullOrWhiteSpace(report.SerialNumber) ? null : report.SerialNumber.Trim().ToUpperInvariant();
         if (report.AssignedProductId.HasValue)
         {
             product = await catalog.FindProductAsync(report.AssignedProductId.Value);
@@ -850,13 +954,13 @@ public sealed class OrderWorkflowService(
             if (product.QuantityInStock < qty)
                 throw new UseCaseException(UseCaseFailure.Conflict,
                     $"Insufficient stock for '{product.Name}' (required {qty}, available {product.QuantityInStock}). Replenish stock before activation.");
-            if (!string.IsNullOrWhiteSpace(report.SerialNumber) && await inventory.ActiveSerialExistsAsync(report.SerialNumber))
+            if (normalizedSerial is not null && await inventory.ActiveSerialExistsAsync(normalizedSerial))
                 throw new UseCaseException(UseCaseFailure.Conflict,
-                    $"Equipment serial '{report.SerialNumber}' is already assigned to an active connection.");
+                    $"Equipment serial '{normalizedSerial}' is already assigned to an active connection.");
         }
 
         // Validate domain invariants and create Connection before mutating tracked stock.
-        order.ApproveInstallationAndActivate(report, input.ReviewNote, actorId);
+        order.ApproveInstallationAndActivate(report, reviewNote, actorId);
 
         if (product is not null && order.Connection is not null)
         {
@@ -865,12 +969,12 @@ public sealed class OrderWorkflowService(
             {
                 Connection = order.Connection,
                 ProductId = product.Id,
-                SerialNumber = report.SerialNumber,
+                SerialNumber = normalizedSerial,
                 Quantity = qty,
                 Status = "Assigned",
                 AssignedAt = DateTime.UtcNow,
                 AssignedById = actorId,
-                Note = $"Issued upon Tech Lead activation of order {order.Code} (Installation Report v{report.Version})."
+                Note = TextGuard.Truncate($"Issued upon Tech Lead activation of order {order.Code} (Installation Report v{report.Version}).", 500)
             });
             inventory.Add(new StockMovement
             {
@@ -880,8 +984,8 @@ public sealed class OrderWorkflowService(
                 QuantityAfter = product.QuantityInStock,
                 ReferenceType = "Order",
                 ReferenceId = order.Code,
-                SerialNumber = report.SerialNumber,
-                Note = $"Issued {qty} unit(s) for order {order.Code} (Installation Report v{report.Version}).",
+                SerialNumber = normalizedSerial,
+                Note = TextGuard.Truncate($"Issued {qty} unit(s) for order {order.Code} (Installation Report v{report.Version}).", 500),
                 ActorId = actorId,
                 CreatedAt = DateTime.UtcNow
             });
@@ -910,11 +1014,15 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Attachment size cannot exceed 10 MB.");
         if (string.IsNullOrWhiteSpace(attachment.ContentType) || !AllowedAttachmentTypes.Contains(attachment.ContentType))
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Attachment must be a PDF, JPEG, PNG, or WEBP file.");
+        var fileName = attachment.FileName?.Trim() ?? "";
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrEmpty(ext) || !AllowedAttachmentExtensions.Contains(ext))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Attachment file extension must be .pdf, .jpg, .jpeg, .png, or .webp.");
 
         var now = DateTime.UtcNow;
         var stored = await documentStorage.SaveAsync(
             attachment.Content,
-            attachment.FileName,
+            fileName,
             attachment.ContentType,
             now.Year,
             order.Request.CityCode,
@@ -924,7 +1032,7 @@ public sealed class OrderWorkflowService(
         {
             CustomerId = order.Request.CustomerId,
             DocumentType = documentType,
-            Title = title,
+            Title = TextGuard.Truncate(title, 200),
             FilePathOrUrl = stored.RelativePath,
             OriginalFileName = stored.OriginalFileName,
             ContentType = stored.ContentType,
@@ -967,16 +1075,68 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Operation ID was already used with different payment details.");
     }
 
-    private static void ValidateOperationId(string? operationId)
+    private static void EnsureSameStageRefund(
+        OrderStagePaymentRefund existing,
+        long orderId,
+        decimal amount,
+        string method,
+        string reference,
+        string note,
+        int actorId)
     {
-        if (string.IsNullOrWhiteSpace(operationId) || !OperationIdPattern.IsMatch(operationId.Trim()))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "A stable operationId (8-80 alphanumeric/hyphen chars) is required.");
+        if (existing.OrderId != orderId || existing.RefundedById != actorId || existing.Amount != amount ||
+            existing.Method != method || existing.Reference != reference || existing.Note != note)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Operation ID was already used with different refund details.");
+    }
+
+    private static string ValidateOperationId(string? operationId)
+    {
+        var trimmed = operationId?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmed) || !OperationIdPattern.IsMatch(trimmed))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "A stable operationId (8-70 alphanumeric/hyphen/underscore chars) is required.");
+        return trimmed;
     }
 
     private static void ValidateMoney(decimal amount)
     {
-        if (amount < 0m || decimal.Round(amount, 2) != amount)
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Amounts must be non-negative with at most two decimal places.");
+        if (amount < 0m || amount > 9999999999.99m || decimal.Round(amount, 2) != amount)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Amounts must be non-negative (max 9,999,999,999.99) with at most two decimal places.");
+    }
+
+    private static void ValidateQuantity(decimal quantity)
+    {
+        if (quantity <= 0m || quantity > 99999999.99m || decimal.Round(quantity, 2) != quantity)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Material quantity must be positive (max 99,999,999.99) with at most two decimal places.");
+    }
+
+    private static string NormalizePaymentMethod(string? method, bool required = false)
+    {
+        var trimmed = method?.Trim() ?? "";
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (required)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Select a valid payment method (Cash, BankTransfer, Cheque, Card, Online).");
+            return "Cash";
+        }
+        if (!AllowedPaymentMethods.Contains(trimmed))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Payment method must be Cash, BankTransfer, Cheque, Card, or Online.");
+        return trimmed;
+    }
+
+    private static string ValidateRequiredText(string? value, int maxLength, string errorMessage)
+    {
+        var trimmed = value?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > maxLength)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, errorMessage);
+        return trimmed;
+    }
+
+    private static string ValidateOptionalText(string? value, int maxLength, string errorMessage)
+    {
+        var trimmed = value?.Trim() ?? "";
+        if (trimmed.Length > maxLength)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, errorMessage);
+        return trimmed;
     }
 
     private async Task<ServiceOrder> FindOrderAsync(string code, bool tracking = true)

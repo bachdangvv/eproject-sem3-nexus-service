@@ -145,7 +145,9 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
     public async Task<BillingView> CreateAsync(string accountId, CreateInvoiceInput? input, int actorId)
     {
         var order = await FindConnectedOrderAsync(accountId);
-        var connectionId = order.Connection!.Id;
+        if (order.Connection!.Status == "PermanentlyInactive")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot generate new invoices for a permanently terminated connection.");
+        var connectionId = order.Connection.Id;
         var existingInvoices = await bills.ListInvoicesAsync(connectionId);
 
         // If any invoice already exists and no specific cycle input was provided, preserve idempotency
@@ -277,10 +279,15 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
 
         var order = await FindConnectedOrderAsync(accountId);
         var connectionId = order.Connection!.Id;
+        var method = string.IsNullOrWhiteSpace(input.Method)
+            ? (channel == "CustomerPortal" ? "Online" : "Cash")
+            : input.Method.Trim();
+        var reference = string.IsNullOrWhiteSpace(input.Reference) ? null : input.Reference.Trim();
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             AccountId = order.Connection.AccountId, ActorId = actorId, Channel = channel,
-            input.InvoiceId, Amount = input.Amount?.ToString("0.00", CultureInfo.InvariantCulture), Note = input.Note?.Trim() ?? ""
+            input.InvoiceId, Amount = input.Amount?.ToString("0.00", CultureInfo.InvariantCulture),
+            Note = input.Note?.Trim() ?? "", Method = method, Reference = reference ?? ""
         }))));
         var replay = await bills.FindPaymentByOperationIdAsync(operationId);
         if (replay is not null)
@@ -321,10 +328,6 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
 
         var paidTimestamp = DateTime.UtcNow;
 
-        var method = string.IsNullOrWhiteSpace(input.Method)
-            ? (channel == "CustomerPortal" ? "Online" : "Cash")
-            : input.Method.Trim();
-        var reference = string.IsNullOrWhiteSpace(input.Reference) ? null : input.Reference.Trim();
         var payment = new PaymentTransaction
         {
             InvoiceId = invoice.Id,
@@ -386,6 +389,10 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
         if (invoice.Status == "RolledOver")
             throw new UseCaseException(UseCaseFailure.Conflict, "Cannot reverse a payment on a rolled-over invoice.");
 
+        var latest = await bills.FindLatestInvoiceAsync(invoice.ConnectionId);
+        if (latest is null || latest.Id != invoice.Id)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Only payments on the latest active invoice can be reversed.");
+
         var now = DateTime.UtcNow;
         payment.ReversedAt = now;
         payment.ReversedById = actorId;
@@ -399,6 +406,7 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
             invoice.PaidAt = null;
             invoice.PaidById = null;
         }
+        invoice.Connection.BillingVersion++;
 
         try { await bills.SaveChangesAsync(); }
         catch (StoreWriteException)

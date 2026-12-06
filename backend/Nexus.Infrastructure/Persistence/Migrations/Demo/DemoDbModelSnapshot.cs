@@ -601,7 +601,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
 
                     b.HasIndex("ReturnedById");
 
-                    b.HasIndex("SerialNumber");
+                    b.HasIndex("SerialNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_EquipmentAssignments_ActiveSerial")
+                        .HasFilter("Status = 'Assigned' AND SerialNumber IS NOT NULL");
 
                     b.ToTable("EquipmentAssignments");
                 });
@@ -982,6 +985,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("RefundedAmount")
+                        .IsConcurrencyToken()
                         .HasPrecision(12, 2)
                         .HasColumnType("TEXT");
 
@@ -1028,9 +1032,74 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
 
                     b.HasIndex("SubmittedById");
 
+                    b.HasIndex("OrderId", "Stage")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OrderStagePayments_OrderId_Stage_PendingBilling")
+                        .HasFilter("Status = 'PendingBilling'");
+
                     b.HasIndex("OrderId", "Stage", "Status");
 
                     b.ToTable("OrderStagePayments");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.OrderStagePaymentRefund", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("RefundedAfter")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("RefundedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RefundedById")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("StagePaymentId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("RefundedById");
+
+                    b.HasIndex("StagePaymentId");
+
+                    b.ToTable("OrderStagePaymentRefunds");
                 });
 
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
@@ -1136,6 +1205,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
@@ -1145,7 +1215,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ConnectionId");
+                    b.HasIndex("ConnectionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PlanChangeRequests_ConnectionId_Pending")
+                        .HasFilter("Status = 'Pending'");
 
                     b.HasIndex("RequestedById");
 
@@ -1230,6 +1303,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasColumnType("TEXT");
 
                     b.Property<int>("VendorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
@@ -1375,6 +1452,7 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("AdditionalChargeRefunded")
+                        .IsConcurrencyToken()
                         .HasPrecision(12, 2)
                         .HasColumnType("TEXT");
 
@@ -2253,6 +2331,33 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("SubmittedBy");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderStagePaymentRefund", b =>
+                {
+                    b.HasOne("Nexus.Domain.ServiceOrder", "Order")
+                        .WithMany("StagePaymentRefunds")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Employee", "RefundedBy")
+                        .WithMany()
+                        .HasForeignKey("RefundedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.OrderStagePayment", "StagePayment")
+                        .WithMany("Refunds")
+                        .HasForeignKey("StagePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RefundedBy");
+
+                    b.Navigation("StagePayment");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PaymentTransaction", b =>
                 {
                     b.HasOne("Nexus.Domain.Invoice", "Invoice")
@@ -2537,6 +2642,11 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("Payments");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.OrderStagePayment", b =>
+                {
+                    b.Navigation("Refunds");
+                });
+
             modelBuilder.Entity("Nexus.Domain.PurchaseOrder", b =>
                 {
                     b.Navigation("Payments");
@@ -2560,6 +2670,8 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("History");
 
                     b.Navigation("InstallationReports");
+
+                    b.Navigation("StagePaymentRefunds");
 
                     b.Navigation("StagePayments");
 

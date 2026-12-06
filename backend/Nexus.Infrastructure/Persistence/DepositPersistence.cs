@@ -57,63 +57,66 @@ public abstract partial class NexusDb
     /// <summary>Idempotent startup backfill. Ambiguous legacy payments never become invented cash receipts.</summary>
     public void InitializeLegacyDeposits()
     {
-        using var transaction = Database.BeginTransaction();
-        var missing = Orders.Where(o => o.Deposit == null)
-            .Include(o => o.Request).ThenInclude(r => r.Customer)
-            .Include(o => o.Connection)!.ThenInclude(c => c!.Invoices).ThenInclude(i => i.Payments)
-            .ToList();
-        foreach (var order in missing)
+        Database.CreateExecutionStrategy().Execute(() =>
         {
-            var deposit = SecurityDeposit.Create(order.Request.Type, order.Request.ConnectionCount);
-            deposit.Origin = "Legacy";
-            deposit.NeedsReconciliation = true;
-            order.Deposit = deposit;
-            var invoices = order.Connection?.Invoices.Where(i => i.DepositAmount > 0).OrderBy(i => i.Id).ToList() ?? [];
-            if (invoices.Count > 0)
+            using var transaction = Database.BeginTransaction();
+            var missing = Orders.Where(o => o.Deposit == null)
+                .Include(o => o.Request).ThenInclude(r => r.Customer)
+                .Include(o => o.Connection)!.ThenInclude(c => c!.Invoices).ThenInclude(i => i.Payments)
+                .ToList();
+            foreach (var order in missing)
             {
-                // Historical billed deposit is evidence of the obligation, not proof of receipt.
-                deposit.RequiredAmount = invoices[0].DepositAmount;
-                deposit.GrossAmount = Math.Max(deposit.GrossAmount, deposit.RequiredAmount);
-                var invoice = invoices[0];
-                if (invoices.Count == 1 && invoice.Status == "Paid" && invoice.PaidAt.HasValue &&
-                    invoice.PaidAmount == invoice.TotalAmount && invoice.TotalAmount >= deposit.RequiredAmount &&
-                    invoice.Payments.Sum(p => p.Amount) == invoice.PaidAmount)
+                var deposit = SecurityDeposit.Create(order.Request.Type, order.Request.ConnectionCount);
+                deposit.Origin = "Legacy";
+                deposit.NeedsReconciliation = true;
+                order.Deposit = deposit;
+                var invoices = order.Connection?.Invoices.Where(i => i.DepositAmount > 0).OrderBy(i => i.Id).ToList() ?? [];
+                if (invoices.Count > 0)
                 {
-                    deposit.CollectedAmount = deposit.RequiredAmount;
-                    deposit.NeedsReconciliation = false;
-                    deposit.Transactions.Add(new DepositTransaction
+                    // Historical billed deposit is evidence of the obligation, not proof of receipt.
+                    deposit.RequiredAmount = invoices[0].DepositAmount;
+                    deposit.GrossAmount = Math.Max(deposit.GrossAmount, deposit.RequiredAmount);
+                    var invoice = invoices[0];
+                    if (invoices.Count == 1 && invoice.Status == "Paid" && invoice.PaidAt.HasValue &&
+                        invoice.PaidAmount == invoice.TotalAmount && invoice.TotalAmount >= deposit.RequiredAmount &&
+                        invoice.Payments.Sum(p => p.Amount) == invoice.PaidAmount)
                     {
-                        OperationId = $"legacy-invoice-{invoice.Id}", Kind = "Collection", Amount = deposit.RequiredAmount,
-                        Method = "LegacyInvoice", Reference = invoice.InvoiceNumber,
-                        Note = "Imported allocation from a fully settled legacy invoice; no new cash was received.",
-                        At = invoice.PaidAt.Value, ActorId = invoice.PaidById, SourceInvoiceId = invoice.Id,
-                        CollectedAfter = deposit.CollectedAmount
-                    });
-                    if (order.Connection?.RefundStatus == "Refunded")
-                    {
-                        var conn = order.Connection;
-                        if (conn.RefundedAt.HasValue && conn.RefundedById.HasValue && conn.RefundAmount > 0 &&
-                            conn.RefundAmount <= deposit.CollectedAmount && DepositService.IsClosed(order))
+                        deposit.CollectedAmount = deposit.RequiredAmount;
+                        deposit.NeedsReconciliation = false;
+                        deposit.Transactions.Add(new DepositTransaction
                         {
-                            deposit.RefundedAmount = conn.RefundAmount.Value;
-                            deposit.Transactions.Add(new DepositTransaction
+                            OperationId = $"legacy-invoice-{invoice.Id}", Kind = "Collection", Amount = deposit.RequiredAmount,
+                            Method = "LegacyInvoice", Reference = invoice.InvoiceNumber,
+                            Note = "Imported allocation from a fully settled legacy invoice; no new cash was received.",
+                            At = invoice.PaidAt.Value, ActorId = invoice.PaidById, SourceInvoiceId = invoice.Id,
+                            CollectedAfter = deposit.CollectedAmount
+                        });
+                        if (order.Connection?.RefundStatus == "Refunded")
+                        {
+                            var conn = order.Connection;
+                            if (conn.RefundedAt.HasValue && conn.RefundedById.HasValue && conn.RefundAmount > 0 &&
+                                conn.RefundAmount <= deposit.CollectedAmount && DepositService.IsClosed(order))
                             {
-                                OperationId = $"legacy-refund-{order.Id}", Kind = "Refund", Amount = deposit.RefundedAmount,
-                                Method = "LegacyEvidence", Reference = $"LEGACY-REFUND-{order.Id}",
-                                Note = conn.RefundNote ?? "Imported legacy disbursement record; no new refund was made.",
-                                At = conn.RefundedAt.Value, ActorId = conn.RefundedById,
-                                CollectedAfter = deposit.CollectedAmount, RefundedAfter = deposit.RefundedAmount
-                            });
+                                deposit.RefundedAmount = conn.RefundAmount.Value;
+                                deposit.Transactions.Add(new DepositTransaction
+                                {
+                                    OperationId = $"legacy-refund-{order.Id}", Kind = "Refund", Amount = deposit.RefundedAmount,
+                                    Method = "LegacyEvidence", Reference = $"LEGACY-REFUND-{order.Id}",
+                                    Note = conn.RefundNote ?? "Imported legacy disbursement record; no new refund was made.",
+                                    At = conn.RefundedAt.Value, ActorId = conn.RefundedById,
+                                    CollectedAfter = deposit.CollectedAmount, RefundedAfter = deposit.RefundedAmount
+                                });
+                            }
+                            else deposit.NeedsReconciliation = true;
                         }
-                        else deposit.NeedsReconciliation = true;
                     }
                 }
+                // No invoice/partial/rolled-over/multiple deposits require evidence, including old refund claims.
+                if (!deposit.NeedsReconciliation) DepositService.ApplyRefundSummary(order);
             }
-            // No invoice/partial/rolled-over/multiple deposits require evidence, including old refund claims.
-            if (!deposit.NeedsReconciliation) DepositService.ApplyRefundSummary(order);
-        }
-        SaveChanges();
-        transaction.Commit();
+            SaveChanges();
+            transaction.Commit();
+        });
     }
 }
 

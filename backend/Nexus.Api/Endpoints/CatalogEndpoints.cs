@@ -33,8 +33,8 @@ public static class CatalogEndpoints
         technicalOrAdmin.MapGet("/products", (CatalogService service) => service.ProductsAsync());
         technicalOrAdmin.MapPost("/products", async (ProductInput input, CatalogService service) =>
             Results.Json(await service.CreateProductAsync(input), statusCode: 201));
-        technicalOrAdmin.MapPut("/products/{id:int}", (int id, ProductInput input, CatalogService service) =>
-            service.UpdateProductAsync(id, input));
+        technicalOrAdmin.MapPut("/products/{id:int}", (int id, ProductInput input, CatalogService service, ClaimsPrincipal user) =>
+            service.UpdateProductAsync(id, input, EndpointHelpers.ActorId(user)));
         admin.MapDelete("/products/{id:int}", async (int id, CatalogService service) =>
         {
             await service.ArchiveProductAsync(id);

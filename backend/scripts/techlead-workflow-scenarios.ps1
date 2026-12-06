@@ -1,3 +1,4 @@
+# Dot-sourced by smoke.ps1 against isolated server3.
 # End-to-end HTTP smoke tests for TechLead role, 8-step order workflow, Survey/Installation reports,
 # Equipment Demand vs Stock, Overdue filtering, and strict RBAC enforcement.
 
@@ -48,20 +49,25 @@ $st4 = Call $technical "/orders/$tlCode/survey-report" 'POST' @{
 Check ($st4.order.status -eq 'SurveySubmitted' -and $st4.surveyReports.Count -eq 1) 'TL09 Step 4 Technical submits Survey Report'
 $surveyMatId = $st4.surveyReports[0].materials[0].id
 
-# RBAC check: Technical cannot self-approve survey report
+# RBAC & validation check: Technical cannot self-approve; duplicate material IDs return 400 (not 500)
 $null = Call $technical "/orders/$tlCode/survey-report/review" 'POST' @{decision='Approved';approvedEquipmentFee=20;approvedInstallationFee=30} 403
+$null = Call $techLead "/orders/$tlCode/survey-report/review" 'POST' @{
+    decision='Approved'; approvedEquipmentFee=25; approvedInstallationFee=25; reviewNote='Duplicate material check';
+    materials=@(@{id=$surveyMatId;approvedQuantity=10;approvedUnitPrice=1.00}, @{id=$surveyMatId;approvedQuantity=20;approvedUnitPrice=1.00})
+} 400
 
 # Step 5: Tech Lead approves survey & locks repriced surcharges ($25 equip + $25 install + $50 materials = $100 + 12.24% tax = $112.24)
 $st5 = Call $techLead "/orders/$tlCode/survey-report/review" 'POST' @{
     decision='Approved'; approvedEquipmentFee=25; approvedInstallationFee=25; reviewNote='Approved with repricing';
     materials=@(@{id=$surveyMatId;approvedQuantity=50;approvedUnitPrice=1.00})
 }
-Check ($st5.order.status -eq 'PendingFinalBilling' -and $st5.additionalChargeSubtotal -eq 100 -and $st5.additionalChargeTax -eq 12.24 -and $st5.additionalChargeTotal -eq 112.24) 'TL10 Step 5 Tech Lead reprices surcharges with 12.24% service tax ($112.24)'
+Check ($st5.order.status -eq 'PendingFinalBilling' -and $st5.additionalChargeSubtotal -eq 100 -and $st5.additionalChargeTax -eq 12.24 -and $st5.additionalChargeTotal -eq 112.24 -and $st5.order.hasPendingStage2Payment -eq $false) 'TL10 Step 5 Tech Lead reprices surcharges with 12.24% service tax ($112.24)'
 
-# Step 6: Retail submits Stage 2 payment & Billing confirms -> ReadyForInstallation
-$null = Call $retail "/orders/$tlCode/final-payment" 'POST' @{amount=112.24;operationId="smoke-tl-s2-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='BankTransfer';reference="TL-STG2-$tlCode";note='Paid Stage 2 adjustment'}
+# Step 6: Retail submits Stage 2 payment (sets hasPendingStage2Payment = true) & Billing confirms -> ReadyForInstallation
+$st6Submitted = Call $retail "/orders/$tlCode/final-payment" 'POST' @{amount=112.24;operationId="smoke-tl-s2-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='BankTransfer';reference="TL-STG2-$tlCode";note='Paid Stage 2 adjustment'}
+Check ($st6Submitted.order.hasPendingStage2Payment -eq $true) 'TL10b OrderView exposes hasPendingStage2Payment=true while Stage 2 awaits Billing'
 $st6 = Call $billing "/orders/$tlCode/final-payment/confirm" 'POST' @{note='Stage 2 verified'}
-Check ($st6.order.status -eq 'ReadyForInstallation' -and $st6.additionalChargePaid -eq 112.24) 'TL11 Step 6 Billing confirms Stage 2 payment and dispatches installation'
+Check ($st6.order.status -eq 'ReadyForInstallation' -and $st6.additionalChargePaid -eq 112.24 -and $st6.order.hasPendingStage2Payment -eq $false) 'TL11 Step 6 Billing confirms Stage 2 payment and dispatches installation'
 
 # Step 7: Technical submits Installation Report with serial & delivered materials
 $tlSerial = "SN-SMOKE-$tlCode"
@@ -82,7 +88,46 @@ Check ($st8.order.status -eq 'Connected' -and $st8.order.accountId.Length -eq 16
 $tlProdAfter = @((Call $admin '/products') | Where-Object id -eq $tlProd.id)[0]
 Check ($tlProdAfter.quantityInStock -eq 1) 'TL14 Tech Lead activation deducts hardware stock atomically'
 
-# Verify Tech Lead Overdue lifecycle filtering
-$null = Call $billing "/billing/accounts/$($st8.order.accountId)" 'POST' @{periodStart='2026-09-01T00:00:00Z';periodEnd='2026-10-01T00:00:00Z';dueDate='2026-10-15T00:00:00Z'}
+# Verify Tech Lead Overdue lifecycle filtering with dynamic dates
+$tlNow = [DateTime]::UtcNow
+$null = Call $billing "/billing/accounts/$($st8.order.accountId)" 'POST' @{
+    periodStart = $tlNow.AddDays(-45).ToString('o')
+    periodEnd = $tlNow.AddDays(-15).ToString('o')
+    dueDate = $tlNow.AddDays(-2).ToString('o')
+}
 $overdueList = @(Call $techLead "/connections?code=$($st8.order.accountId)&overdueOnly=true")
 Check ($overdueList.Count -eq 1 -and $overdueList[0].isOverdue -eq $true -and $overdueList[0].overdueAmount -gt 0) 'TL15 Tech Lead overdueOnly filter flags past-due subscriber accounts'
+
+# Verify Customer owner workflow read vs cross-customer IDOR 404
+$custDemo3 = SignIn 'Customer' 'customer.demo'
+$custWf = Call $custDemo3 "/customer/orders/$tlCode/workflow"
+Check ($custWf.order.code -eq $tlCode -and $custWf.additionalChargePaid -eq 112.24) 'TL16 customer.demo reads own 8-step order workflow'
+$otherCust3 = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
+$otherCust3.Token = (Call $otherCust3 '/session').csrfToken
+$null = Call $otherCust3 '/register' 'POST' @{name='Other Workflow Cust';phone='0900000188';address='88 Other St';cityCode='101';username='other.wf.cust';password='Nexus-Other-2026!'} 201
+$null = Call $otherCust3 "/customer/orders/$tlCode/workflow" 'GET' $null 404
+Check $true 'TL17 cross-customer /customer/orders/{code}/workflow returns 404'
+
+# Terminate activated connection -> Stage 2 installation fee refund must be rejected (409)
+$null = Call $technical "/technical/connections/$($st8.order.accountId)/terminate" 'POST' @{note='Terminate after activation'}
+$null = Call $billing "/orders/$tlCode/final-payment/refund" 'POST' @{
+    amount=50; operationId="tl-bad-ref-$([Guid]::NewGuid().ToString('N').Substring(0,12))";
+    method='Cash'; reference='BAD-TERM-REF'; note='Should fail after activation'
+} 409
+Check $true 'TL18 Stage 2 installation charge refund blocked after connection activation and termination'
+
+# Cancelled pre-activation order -> Stage 2 refund is idempotent on operationId replay
+$cancelReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 201
+$cancelOrd = Call $retail "/requests/$($cancelReq.id)/confirm" 'POST' $null 201
+$cCode = $cancelOrd.code
+$null = Call $retail "/orders/$cCode/initial-payment" 'POST' @{amount=500;operationId="tl-c1-$([Guid]::NewGuid().ToString('N').Substring(0,14))";method='Cash';reference="C1-$cCode";note='Dep'}
+$null = Call $billing "/orders/$cCode/initial-payment/confirm" 'POST' @{}
+$null = Call $technical "/orders/$cCode/survey-report" 'POST' @{distanceMeters=60;distanceOk=$true;serverAvailable=$true;proposedEquipmentFee=50;proposedInstallationFee=50;siteNotes='OK'} 201
+$null = Call $techLead "/orders/$cCode/survey-report/review" 'POST' @{decision='Approved';approvedEquipmentFee=50;approvedInstallationFee=50;reviewNote='OK'}
+$null = Call $retail "/orders/$cCode/final-payment" 'POST' @{amount=112.24;operationId="tl-c2-$([Guid]::NewGuid().ToString('N').Substring(0,14))";method='BankTransfer';reference="C2-$cCode";note='Stage 2'}
+$null = Call $billing "/orders/$cCode/final-payment/confirm" 'POST' @{}
+$null = Call $retail "/orders/$cCode/cancel" 'POST' @{reason='Customer cancelled pre-install'}
+$s2RefPayload = @{amount=50;operationId="tl-s2ref-$([Guid]::NewGuid().ToString('N').Substring(0,12))";method='BankTransfer';reference="S2REF-$cCode";note='Partial refund'}
+$s2Ref1 = Call $billing "/orders/$cCode/final-payment/refund" 'POST' $s2RefPayload
+$s2RefReplay = Call $billing "/orders/$cCode/final-payment/refund" 'POST' $s2RefPayload
+Check ($s2Ref1.additionalChargeRefunded -eq 50 -and $s2RefReplay.additionalChargeRefunded -eq 50) 'TL19 Stage 2 refund on cancelled pre-activation order is idempotent on operationId replay'
