@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/data/
+**/appsettings.Development.json
+**/Properties/launchSettings.json
+scripts/
+Nexus.DepositChecks/
+Dockerfile
+.dockerignore
+.vs/
+*.user
+*.md

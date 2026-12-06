@@ -6,6 +6,12 @@ backend/Nexus.Api/data/
 *.user
 TestResults/
 
+# Local environment secrets (copy .env.example -> .env)
+.env
+.env.local
+.env.*.local
+!.env.example
+
 # Local specification docs, design references, local E2E/test harnesses & AI agent configs
 debai/
 UI_UX_Design_Specification.md

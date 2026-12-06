@@ -1,0 +1,94 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+    container_name: nexus-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${NEXUS_SQL_PASSWORD:?Set NEXUS_SQL_PASSWORD in .env}"
+    ports:
+      - "127.0.0.1:${NEXUS_SQL_PORT:-14333}:1433"
+    volumes:
+      - nexus_sql_data:/var/opt/mssql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "(/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\") >/dev/null 2>&1"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexus-api
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: "http://+:5168"
+      AllowedHosts: "${NEXUS_ALLOWED_HOSTS:-localhost;127.0.0.1;api}"
+      ConnectionStrings__Nexus: "Server=sqlserver,1433;Database=NexusService;User Id=${NEXUS_SQL_USER:-sa};Password=${NEXUS_SQL_PASSWORD:?Set NEXUS_SQL_PASSWORD in .env};Encrypt=True;TrustServerCertificate=True"
+      NexusBootstrapPassword: "${NEXUS_ADMIN_PASSWORD:?Set NEXUS_ADMIN_PASSWORD in .env}"
+      NexusSeedDemoData: "${NEXUS_SEED_DEMO:-false}"
+      NexusAllowHttpCookies: "${NEXUS_ALLOW_HTTP_COOKIES:-false}"
+      NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/keys"
+    ports:
+      - "127.0.0.1:${NEXUS_API_PORT:-5168}:5168"
+    volumes:
+      - nexus_api_data:/app/data
+      - nexus_dataprotection:/app/data/keys
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          'exec 3<>/dev/tcp/127.0.0.1/5168 && printf "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && IFS= read -r status <&3 && [[ "$$status" == *" 200 "* ]]'
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+  api-demo:
+    profiles: ["demo"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexus-api-demo
+    command: ["--demo"]
+    environment:
+      ASPNETCORE_URLS: "http://+:5168"
+      AllowedHosts: "${NEXUS_ALLOWED_HOSTS:-localhost;127.0.0.1;api;api-demo}"
+      ConnectionStrings__Demo: "Data Source=/app/data/demo.db;Foreign Keys=True"
+      NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/demo-keys"
+    ports:
+      - "127.0.0.1:${NEXUS_DEMO_PORT:-5169}:5168"
+    volumes:
+      - nexus_demo_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          'exec 3<>/dev/tcp/127.0.0.1/5168 && printf "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && IFS= read -r status <&3 && [[ "$$status" == *" 200 "* ]]'
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  nexus_sql_data:
+  nexus_api_data:
+  nexus_dataprotection:
+  nexus_demo_data:
