@@ -194,6 +194,7 @@ export interface OrderView {
   assignedProductId?: number | null;
   additionalChargeTotal?: number;
   additionalChargePaid?: number;
+  hasPendingStage2Payment?: boolean;
 }
 
 export interface OrderHistoryView {
@@ -487,11 +488,6 @@ export interface EquipmentIncidentInput {
   replacementFee?: number;
 }
 
-export interface ConnectOrderInput {
-  productId?: number | null;
-  serialNumber?: string | null;
-}
-
 export interface StockMovementView {
   id: number;
   productId: number;
@@ -656,13 +652,6 @@ export interface ReversePaymentInput {
 }
 
 export interface RefundDepositInput {
-  note?: string | null;
-}
-
-export interface AssessmentInput {
-  distanceOk: boolean;
-  serverAvailable: boolean;
-  landlineFeasible?: boolean | null;
   note?: string | null;
 }
 

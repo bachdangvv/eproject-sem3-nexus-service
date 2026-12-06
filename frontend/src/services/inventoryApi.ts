@@ -2,14 +2,12 @@
  * Inventory, retail shop, vendor, purchase order, vendor payment, and technical equipment API client.
  */
 import type {
-  ConnectOrderInput,
   EquipmentAssignmentView,
   EquipmentDemandView,
   EquipmentIncidentInput,
   EquipmentIncidentView,
   EquipmentInventorySummaryView,
   EquipmentStockView,
-  OrderView,
   PurchaseOrderInput,
   PurchaseOrderView,
   ReplaceEquipmentInput,
@@ -184,17 +182,6 @@ export function recordEquipmentIncident(input: EquipmentIncidentInput): Promise<
       description: input.description.trim(),
       replacementFee: input.replacementFee ?? 0,
     }),
-  });
-}
-
-export function connectOrderWithEquipment(code: string, input?: ConnectOrderInput): Promise<OrderView> {
-  const normalizedCode = encodeURIComponent(code.trim().toUpperCase());
-  const payload = input?.productId
-    ? { productId: input.productId, serialNumber: normalizeOptionalString(input.serialNumber) }
-    : undefined;
-  return apiRequest<OrderView>(`/orders/${normalizedCode}/connection`, {
-    method: 'POST',
-    body: payload ? JSON.stringify(payload) : undefined,
   });
 }
 

@@ -2,7 +2,7 @@
  * Tech Lead workspace portal covering Step 5 (Survey Report review & post-survey repricing with 12.24% tax),
  * Step 8 (Installation Report acceptance & Connection activation), Overdue lifecycle controls, orders, and plan changes.
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -20,6 +20,7 @@ import { Section } from '@astryxdesign/core/Section';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -34,7 +35,9 @@ import {
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
+import { TablePaginationFooter } from '../../components/TablePagination';
 import { SERVICE_TAX_RATE } from '../../data/tariffs';
+import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
 import {
   getTechLeadWorkflowQueue,
@@ -49,6 +52,24 @@ import { TechnicalLifecycleSection } from '../technical/TechnicalLifecycleSectio
 import { TechnicalOrdersSection } from '../technical/TechnicalOrdersSection';
 
 export type TechLeadSection = 'surveys' | 'activations' | 'lifecycle' | 'orders' | 'plan-changes';
+
+type WorkflowQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+
+const USD_AMOUNT_REGEX = /^\d+(\.\d{1,2})?$/;
+
+function parseNonNegativeUsd(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !USD_AMOUNT_REGEX.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function parseNonNegativeNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
 
 const SECTION_META: Record<
   TechLeadSection,
@@ -111,24 +132,88 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
   const [submittingInstall, setSubmittingInstall] = useState(false);
   const [installReviewError, setInstallReviewError] = useState<string | null>(null);
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  const [prevSection, setPrevSection] = useState<TechLeadSection>(section);
+  if (prevSection !== section) {
+    setPrevSection(section);
+    setError(null);
+    setQueue([]);
+    setSectionCount(null);
+  }
+
   const loadQueue = useCallback(async () => {
     if (section !== 'surveys' && section !== 'activations') return;
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getTechLeadWorkflowQueue(section);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setQueue(data);
       setSectionCount(data.length);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load Tech Lead queue.');
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [section]);
 
   useEffect(() => {
-    void loadQueue();
-  }, [loadQueue, refreshTrigger]);
+    if (section !== 'surveys' && section !== 'activations') return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadQueue();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
+  }, [loadQueue, refreshTrigger, section]);
+
+  const queueRows: WorkflowQueueRow[] = useMemo(
+    () => queue.map((wf) => ({ ...wf, code: wf.order.code })),
+    [queue],
+  );
+  const queuePagination = useClientPagination(queueRows, {
+    defaultPageSize: 10,
+    resetKey: section,
+  });
+
+  const handlePrintSurvey = useCallback(
+    (wf: OrderWorkflowView, report: SurveyReportView) => {
+      if (!printSurveyReport(wf, report)) {
+        toast({
+          type: 'error',
+          body: 'Pop-up blocked. Allow pop-ups for this site to print the survey report.',
+        });
+      }
+    },
+    [toast],
+  );
+
+  const handlePrintInstallation = useCallback(
+    (wf: OrderWorkflowView, report: OrderWorkflowView['installationReports'][number]) => {
+      if (!printInstallationReport(wf, report)) {
+        toast({
+          type: 'error',
+          body: 'Pop-up blocked. Allow pop-ups for this site to print the installation report.',
+        });
+      }
+    },
+    [toast],
+  );
 
   const openSurveyModal = (wf: OrderWorkflowView) => {
     const latest = wf.surveyReports[wf.surveyReports.length - 1];
@@ -176,23 +261,61 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const handleSubmitSurveyReview = async () => {
     if (!reviewingSurveyOrder || !latestReviewSurvey) return;
+    if (surveyDecision !== 'Approved' && !surveyReviewNote.trim()) {
+      setSurveyReviewError('Please enter a reason or instructions before submitting this decision.');
+      return;
+    }
+
+    let parsedEquipFee = 0;
+    let parsedInstallFee = 0;
+    let materialsPayload:
+      | Array<{ id: number; approvedQuantity: number; approvedUnitPrice: number }>
+      | undefined;
+
+    if (surveyDecision === 'Approved') {
+      const equip = parseNonNegativeUsd(approvedEquipFee);
+      if (equip === null) {
+        setSurveyReviewError('Approved Equipment Surcharge must be a valid non-negative USD amount (up to 2 decimals).');
+        return;
+      }
+      const install = parseNonNegativeUsd(approvedInstallFee);
+      if (install === null) {
+        setSurveyReviewError('Approved Installation Fee must be a valid non-negative USD amount (up to 2 decimals).');
+        return;
+      }
+      parsedEquipFee = equip;
+      parsedInstallFee = install;
+
+      materialsPayload = [];
+      for (const m of latestReviewSurvey.materials) {
+        const edit = materialEdits[m.id];
+        const qty = parseNonNegativeNumber(edit?.qty ?? String(m.approvedQuantity));
+        if (qty === null) {
+          setSurveyReviewError(`Approved quantity for "${m.itemName}" must be a valid non-negative number.`);
+          return;
+        }
+        const price = parseNonNegativeUsd(edit?.price ?? String(m.approvedUnitPrice));
+        if (price === null) {
+          setSurveyReviewError(`Approved unit price for "${m.itemName}" must be a valid non-negative USD amount (up to 2 decimals).`);
+          return;
+        }
+        materialsPayload.push({
+          id: m.id,
+          approvedQuantity: qty,
+          approvedUnitPrice: price,
+        });
+      }
+    }
+
     setSubmittingSurvey(true);
     setSurveyReviewError(null);
     try {
-      const materialsPayload = latestReviewSurvey.materials.map((m) => {
-        const edit = materialEdits[m.id];
-        return {
-          id: m.id,
-          approvedQuantity: Math.max(0, Number(edit?.qty ?? m.approvedQuantity) || 0),
-          approvedUnitPrice: Math.max(0, Number(edit?.price ?? m.approvedUnitPrice) || 0),
-        };
-      });
       await reviewSurveyReport(reviewingSurveyOrder.order.code, {
         decision: surveyDecision,
-        approvedEquipmentFee: Math.max(0, Number(approvedEquipFee) || 0),
-        approvedInstallationFee: Math.max(0, Number(approvedInstallFee) || 0),
+        approvedEquipmentFee: parsedEquipFee,
+        approvedInstallationFee: parsedInstallFee,
         reviewNote: surveyReviewNote.trim() || null,
-        materials: surveyDecision === 'Approved' ? materialsPayload : undefined,
+        materials: materialsPayload,
       });
       toast({
         body:
@@ -211,6 +334,10 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const handleSubmitInstallReview = async () => {
     if (!reviewingInstallOrder) return;
+    if (installDecision === 'RejectedForRework' && !installReviewNote.trim()) {
+      setInstallReviewError('Please enter rework instructions before returning this installation.');
+      return;
+    }
     setSubmittingInstall(true);
     setInstallReviewError(null);
     try {
@@ -232,6 +359,128 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       setSubmittingInstall(false);
     }
   };
+
+  const queueColumns: TableColumn<WorkflowQueueRow>[] = [
+    {
+      key: 'code',
+      header: 'Order',
+      width: pixel(215),
+      renderCell: (wf) => (
+        <VStack gap={1}>
+          <CopyableId value={wf.order.code} label="Order Code" />
+          <HStack gap={1.5} vAlign="center" wrap="wrap">
+            <ServiceTypeToken type={wf.order.request.type} />
+            <OrderStatusPill status={wf.order.status} />
+          </HStack>
+        </VStack>
+      ),
+    },
+    {
+      key: 'customer',
+      header: 'Customer & Plan',
+      width: proportional(1.4, { minWidth: 200 }),
+      renderCell: (wf) => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{wf.order.request.customerName}</Text>
+          <Text type="supporting">{wf.order.request.address}</Text>
+          <Text type="supporting" hasTabularNumbers>
+            {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1} · Deposit ${formatUsd(wf.depositCollected)}/${formatUsd(wf.depositRequired)}`}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'details',
+      header: section === 'surveys' ? 'Survey Findings & Surcharges' : 'Installation & Handover',
+      width: proportional(1.7, { minWidth: 240 }),
+      renderCell: (wf) => {
+        if (section === 'surveys') {
+          const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+          if (!latestSurvey) return <Text type="supporting">No survey report</Text>;
+          return (
+            <VStack gap={0.5}>
+              <Text weight="medium">
+                {`Survey v${latestSurvey.version} by ${latestSurvey.surveyedBy}`}
+              </Text>
+              <Text type="supporting">
+                {`Distance ${latestSurvey.distanceOk ? 'OK' : 'FAIL'}${latestSurvey.distanceMeters != null ? ` (${latestSurvey.distanceMeters}m)` : ''} · Server ${latestSurvey.serverAvailable ? 'OK' : 'FAIL'}${latestSurvey.landlineFeasible !== null ? ` · Landline ${latestSurvey.landlineFeasible ? 'OK' : 'FAIL'}` : ''}`}
+              </Text>
+              <Text type="supporting" hasTabularNumbers>
+                {`Equip ${formatUsd(latestSurvey.proposedEquipmentFee)} · Install ${formatUsd(latestSurvey.proposedInstallationFee)} · ${latestSurvey.materials.length} material(s)`}
+              </Text>
+            </VStack>
+          );
+        }
+        const latestInstall = wf.installationReports[wf.installationReports.length - 1];
+        if (!latestInstall) return <Text type="supporting">No installation report</Text>;
+        return (
+          <VStack gap={0.5}>
+            <Text weight="medium">
+              {`Installation v${latestInstall.version} by ${latestInstall.installedBy}`}
+            </Text>
+            <Text type="supporting">
+              {`Equipment: ${latestInstall.assignedProductName || 'None'} × ${latestInstall.equipmentQuantity}${latestInstall.serialNumber ? ` (S/N ${latestInstall.serialNumber})` : ''}`}
+            </Text>
+            <Text type="supporting">
+              {`Signal ${latestInstall.signalTestPassed ? 'PASSED' : 'FAILED'}${latestInstall.measuredSpeedKbps ? ` (${latestInstall.measuredSpeedKbps} Kbps)` : ''} · Rep: ${latestInstall.customerRepresentative}`}
+            </Text>
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(310),
+      align: 'end',
+      renderCell: (wf) => {
+        const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+        const latestInstall = wf.installationReports[wf.installationReports.length - 1];
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Workflow"
+              onClick={() => setDrawerOrderCode(wf.order.code)}
+            />
+            {section === 'surveys' && latestSurvey && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label="Print Survey"
+                  onClick={() => handlePrintSurvey(wf, latestSurvey)}
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  label="Review & Reprice"
+                  onClick={() => openSurveyModal(wf)}
+                />
+              </>
+            )}
+            {section === 'activations' && latestInstall && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label="Print Installation"
+                  onClick={() => handlePrintInstallation(wf, latestInstall)}
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  label="Review & Activate"
+                  onClick={() => openInstallModal(wf)}
+                />
+              </>
+            )}
+          </HStack>
+        );
+      },
+    },
+  ];
 
   const meta = SECTION_META[section];
 
@@ -295,94 +544,28 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
               />
             </Card>
           ) : (
-            <VStack gap={4}>
-              {queue.map((wf) => {
-                const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
-                const latestInstall = wf.installationReports[wf.installationReports.length - 1];
-                return (
-                  <Card key={wf.order.code} padding={4}>
-                    <VStack gap={3}>
-                      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                        <HStack gap={2} vAlign="center" wrap="wrap">
-                          <CopyableId value={wf.order.code} label="Order Code" />
-                          <ServiceTypeToken type={wf.order.request.type} />
-                          <OrderStatusPill status={wf.order.status} />
-                        </HStack>
-                        <HStack gap={2} wrap="wrap">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            label="Workflow"
-                            onClick={() => setDrawerOrderCode(wf.order.code)}
-                          />
-                          {section === 'surveys' && latestSurvey && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                label="Print Survey"
-                                onClick={() => printSurveyReport(wf, latestSurvey)}
-                              />
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                label="Review & Reprice"
-                                onClick={() => openSurveyModal(wf)}
-                              />
-                            </>
-                          )}
-                          {section === 'activations' && latestInstall && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                label="Print Installation"
-                                onClick={() => printInstallationReport(wf, latestInstall)}
-                              />
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                label="Review & Activate"
-                                onClick={() => openInstallModal(wf)}
-                              />
-                            </>
-                          )}
-                        </HStack>
-                      </HStack>
-
-                      <MetadataList columns={2}>
-                        <MetadataListItem label="Customer">
-                          {`${wf.order.request.customerName} (${wf.order.request.address})`}
-                        </MetadataListItem>
-                        <MetadataListItem label="Plan & Deposit">
-                          {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1} · Deposit ${formatUsd(wf.depositCollected)}/${formatUsd(wf.depositRequired)}`}
-                        </MetadataListItem>
-                        {section === 'surveys' && latestSurvey && (
-                          <>
-                            <MetadataListItem label={`Survey v${latestSurvey.version} Findings`}>
-                              {`By ${latestSurvey.surveyedBy} · Distance ${latestSurvey.distanceOk ? 'OK' : 'FAIL'}${latestSurvey.distanceMeters != null ? ` (${latestSurvey.distanceMeters}m)` : ''} · Server ${latestSurvey.serverAvailable ? 'OK' : 'FAIL'}${latestSurvey.landlineFeasible !== null ? ` · Landline ${latestSurvey.landlineFeasible ? 'OK' : 'FAIL'}` : ''}`}
-                            </MetadataListItem>
-                            <MetadataListItem label="Proposed Surcharges">
-                              {`Equipment ${formatUsd(latestSurvey.proposedEquipmentFee)} · Install ${formatUsd(latestSurvey.proposedInstallationFee)} · ${latestSurvey.materials.length} material item(s)`}
-                            </MetadataListItem>
-                          </>
-                        )}
-                        {section === 'activations' && latestInstall && (
-                          <>
-                            <MetadataListItem label={`Installation v${latestInstall.version}`}>
-                              {`By ${latestInstall.installedBy} · Equipment: ${latestInstall.assignedProductName || 'None'} × ${latestInstall.equipmentQuantity}${latestInstall.serialNumber ? ` (S/N ${latestInstall.serialNumber})` : ''}`}
-                            </MetadataListItem>
-                            <MetadataListItem label="Handover & Test">
-                              {`Signal ${latestInstall.signalTestPassed ? 'PASSED' : 'FAILED'}${latestInstall.measuredSpeedKbps ? ` (${latestInstall.measuredSpeedKbps} Kbps)` : ''} · Customer rep: ${latestInstall.customerRepresentative}`}
-                            </MetadataListItem>
-                          </>
-                        )}
-                      </MetadataList>
-                    </VStack>
-                  </Card>
-                );
-              })}
-            </VStack>
+            <Card padding={4}>
+              <VStack gap={3}>
+                <Table<WorkflowQueueRow>
+                  aria-label={section === 'surveys' ? 'Pending Survey Reviews' : 'Pending Installation Activations'}
+                  idKey="code"
+                  density="compact"
+                  dividers="rows"
+                  columns={queueColumns}
+                  data={queuePagination.paginatedItems}
+                  rowIndexStart={queuePagination.rowIndexStart}
+                  rowCount={queuePagination.totalItems}
+                />
+                <TablePaginationFooter
+                  page={queuePagination.page}
+                  pageSize={queuePagination.pageSize}
+                  totalItems={queuePagination.totalItems}
+                  onPageChange={queuePagination.setPage}
+                  onPageSizeChange={queuePagination.setPageSize}
+                  label={section === 'surveys' ? 'Survey review pagination' : 'Activation review pagination'}
+                />
+              </VStack>
+            </Card>
           )}
         </>
       )}
@@ -511,10 +694,13 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                                     inputMode="decimal"
                                     value={edit.qty}
                                     onChange={(v) =>
-                                      setMaterialEdits((prev) => ({
-                                        ...prev,
-                                        [m.id]: { ...edit, qty: v },
-                                      }))
+                                      setMaterialEdits((prev) => {
+                                        const current = prev[m.id] ?? {
+                                          qty: String(m.approvedQuantity),
+                                          price: String(m.approvedUnitPrice),
+                                        };
+                                        return { ...prev, [m.id]: { ...current, qty: v } };
+                                      })
                                     }
                                   />
                                   <TextInput
@@ -522,10 +708,13 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                                     inputMode="decimal"
                                     value={edit.price}
                                     onChange={(v) =>
-                                      setMaterialEdits((prev) => ({
-                                        ...prev,
-                                        [m.id]: { ...edit, price: v },
-                                      }))
+                                      setMaterialEdits((prev) => {
+                                        const current = prev[m.id] ?? {
+                                          qty: String(m.approvedQuantity),
+                                          price: String(m.approvedUnitPrice),
+                                        };
+                                        return { ...prev, [m.id]: { ...current, price: v } };
+                                      })
                                     }
                                   />
                                 </Grid>

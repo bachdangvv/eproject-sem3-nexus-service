@@ -26,10 +26,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ApiErrorBanner, CopyableId, CustomerStatusPill } from '../../components/StatusViews';
+import { ApiErrorBanner, CopyableId, CustomerStatusPill, ServerTruncationBanner } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import { getCities } from '../../services/catalogApi';
 import { createCustomer, getCustomers, updateCustomer } from '../../services/operationsApi';
 import type { CityView, CustomerInput, CustomerStatus, CustomerView } from '../../types/nexus';
@@ -165,6 +166,7 @@ export function RetailCustomersSection({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [customers, setCustomers] = useState<CustomerView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [cities, setCities] = useState<CityView[]>([]);
   const [citiesLoaded, setCitiesLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -243,6 +245,7 @@ export function RetailCustomersSection({
         const data = await getCustomers(query || undefined);
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setCustomers(data);
+        setServerTotal(getCollectionTotalCount(data));
         onCountChange(data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -605,6 +608,7 @@ export function RetailCustomersSection({
           </Center>
         ) : (
           <>
+            <ServerTruncationBanner shown={customers.length} total={serverTotal} entityLabel="customers" />
             <Table<CustomerRow>
               aria-label="Retail Customer Directory"
               density="compact"

@@ -3,6 +3,7 @@
  * Survey Reports (with Tech Lead repricing & 12.24% tax), Installation Reports, attachment downloads, and print actions.
  */
 import { useEffect, useState } from 'react';
+import { AspectRatio } from '@astryxdesign/core/AspectRatio';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -10,11 +11,13 @@ import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { Link } from '@astryxdesign/core/Link';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Section } from '@astryxdesign/core/Section';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
+import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
@@ -50,28 +53,16 @@ export function WorkflowAttachmentPreview({
   return (
     <VStack gap={2}>
       {isImage && (
-        <a href={url} target="_blank" rel="noreferrer">
-          <img
-            src={url}
-            alt={fileName || 'Workflow attachment'}
-            style={{
-              maxWidth: '100%',
-              maxHeight: 220,
-              objectFit: 'contain',
-              borderRadius: 8,
-              border: '1px solid var(--astryx-border-subtle, #e4e4e7)',
-              display: 'block',
-            }}
-          />
-        </a>
+        <Card variant="muted" padding={2}>
+          <AspectRatio ratio={16 / 9} fit="contain">
+            <img src={url} alt={fileName || 'Workflow attachment'} />
+          </AspectRatio>
+        </Card>
       )}
       <HStack gap={2} vAlign="center">
-        <Button
-          size="sm"
-          variant="secondary"
-          label={fileName ? `Open ${fileName}` : 'Open Attachment'}
-          onClick={() => window.open(url, '_blank')}
-        />
+        <Link href={url} isExternalLink>
+          {fileName ? `Open ${fileName}` : 'Open Attachment'}
+        </Link>
       </HStack>
     </VStack>
   );
@@ -82,37 +73,66 @@ export function OrderWorkflowDrawer({
   customerMode = false,
   onClose,
 }: OrderWorkflowDrawerProps) {
-  const [workflow, setWorkflow] = useState<OrderWorkflowView | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  const [fetchState, setFetchState] = useState<{
+    key: string | null;
+    workflow: OrderWorkflowView | null;
+    error: string | null;
+  }>({ key: null, workflow: null, error: null });
+  const requestKey = orderCode ? `${customerMode ? 'c' : 's'}:${orderCode}` : null;
 
   useEffect(() => {
-    if (!orderCode) {
-      setWorkflow(null);
-      setError(null);
-      return;
-    }
+    if (!orderCode || !requestKey) return;
     let active = true;
-    setLoading(true);
-    setError(null);
     const fetcher = customerMode ? getCustomerOrderWorkflow : getOrderWorkflow;
     fetcher(orderCode)
       .then((res) => {
-        if (active) setWorkflow(res);
+        if (active) setFetchState({ key: requestKey, workflow: res, error: null });
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load order workflow.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setFetchState({
+            key: requestKey,
+            workflow: null,
+            error: err instanceof Error ? err.message : 'Unable to load order workflow.',
+          });
+        }
       });
     return () => {
       active = false;
     };
-  }, [customerMode, orderCode]);
+  }, [customerMode, orderCode, requestKey]);
+
+  const loading = Boolean(requestKey) && fetchState.key !== requestKey;
+  const workflow = requestKey && fetchState.key === requestKey ? fetchState.workflow : null;
+  const error = requestKey && fetchState.key === requestKey ? fetchState.error : null;
 
   const handleOpenChange = (open: boolean) => {
     if (!open) onClose();
+  };
+
+  const handlePrintSurvey = (
+    wf: OrderWorkflowView,
+    report: OrderWorkflowView['surveyReports'][number],
+  ) => {
+    if (!printSurveyReport(wf, report)) {
+      toast({
+        type: 'error',
+        body: 'Pop-up blocked. Allow pop-ups for this site to print the survey report.',
+      });
+    }
+  };
+
+  const handlePrintInstallation = (
+    wf: OrderWorkflowView,
+    report: OrderWorkflowView['installationReports'][number],
+  ) => {
+    if (!printInstallationReport(wf, report)) {
+      toast({
+        type: 'error',
+        body: 'Pop-up blocked. Allow pop-ups for this site to print the installation report.',
+      });
+    }
   };
 
   return (
@@ -137,7 +157,11 @@ export function OrderWorkflowDrawer({
                 <Text type="supporting">Loading workflow details...</Text>
               </HStack>
             )}
-            <ApiErrorBanner title="Failed to load workflow" error={error} onDismiss={() => setError(null)} />
+            <ApiErrorBanner
+              title="Failed to load workflow"
+              error={error}
+              onDismiss={() => setFetchState((prev) => ({ ...prev, error: null }))}
+            />
 
             {workflow && (
               <VStack gap={5}>
@@ -252,7 +276,7 @@ export function OrderWorkflowDrawer({
                                 size="sm"
                                 variant="secondary"
                                 label="Print Survey Report"
-                                onClick={() => printSurveyReport(workflow, r)}
+                                onClick={() => handlePrintSurvey(workflow, r)}
                               />
                             </HStack>
                           </HStack>
@@ -328,7 +352,7 @@ export function OrderWorkflowDrawer({
                                 size="sm"
                                 variant="secondary"
                                 label="Print Installation Report"
-                                onClick={() => printInstallationReport(workflow, r)}
+                                onClick={() => handlePrintInstallation(workflow, r)}
                               />
                             </HStack>
                           </HStack>

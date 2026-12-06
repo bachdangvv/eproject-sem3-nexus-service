@@ -2,7 +2,8 @@
  * Billing department confirmation queue for Stage 1 (initial security deposit) and Stage 2
  * (post-survey equipment/material/installation surcharges + 12.24% tax).
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -11,10 +12,10 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -28,6 +29,8 @@ import {
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
+import { TablePaginationFooter } from '../../components/TablePagination';
+import { useClientPagination } from '../../hooks/useClientPagination';
 import {
   confirmFinalPayment,
   confirmInitialPayment,
@@ -45,6 +48,8 @@ export interface BillingConfirmationsSectionProps {
   onChanged?: () => void;
 }
 
+type ConfirmationRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+
 export function BillingConfirmationsSection({
   refreshTrigger,
   onCountChange,
@@ -55,6 +60,8 @@ export function BillingConfirmationsSection({
   const [items, setItems] = useState<OrderWorkflowView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [partialConfirmWarning, setPartialConfirmWarning] = useState<string | null>(null);
   const [busyCode, setBusyCode] = useState<string | null>(null);
   const [drawerCode, setDrawerCode] = useState<string | null>(null);
 
@@ -66,29 +73,69 @@ export function BillingConfirmationsSection({
   const [payReference, setPayReference] = useState('');
   const [payNote, setPayNote] = useState('');
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getPendingBillingConfirmations(
         stageFilter === 'all' ? undefined : stageFilter,
       );
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setItems(data);
       onCountChange?.(data.length);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load Billing confirmations.');
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [onCountChange, stageFilter]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
   }, [load, refreshTrigger]);
+
+  const rows: ConfirmationRow[] = useMemo(
+    () => items.map((wf) => ({ ...wf, code: wf.order.code })),
+    [items],
+  );
+  const pagination = useClientPagination(rows, {
+    defaultPageSize: 10,
+    resetKey: stageFilter,
+  });
+
+  const refreshQueue = async () => {
+    if (onChanged) {
+      onChanged();
+    } else {
+      await load();
+    }
+  };
 
   const handleConfirm = async (wf: OrderWorkflowView) => {
     setBusyCode(wf.order.code);
     setError(null);
+    setPartialConfirmWarning(null);
     try {
       if (wf.order.status === 'PendingInitialBilling') {
         await confirmInitialPayment(wf.order.code);
@@ -97,8 +144,7 @@ export function BillingConfirmationsSection({
         await confirmFinalPayment(wf.order.code);
         toast({ body: `Confirmed Stage 2 payment for ${wf.order.code}. Dispatched to Technical installation.` });
       }
-      onChanged?.();
-      await load();
+      await refreshQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Confirmation failed.');
     } finally {
@@ -109,20 +155,20 @@ export function BillingConfirmationsSection({
   const handleRejectSubmit = async () => {
     if (!rejectTarget || !rejectReason.trim()) return;
     setBusyCode(rejectTarget.code);
-    setError(null);
+    setDialogError(null);
     try {
       if (rejectTarget.stage === 'initial') {
-        await rejectInitialPayment(rejectTarget.code, rejectReason);
+        await rejectInitialPayment(rejectTarget.code, rejectReason.trim());
       } else {
-        await rejectFinalPayment(rejectTarget.code, rejectReason);
+        await rejectFinalPayment(rejectTarget.code, rejectReason.trim());
       }
       toast({ body: `Rejected payment submission for ${rejectTarget.code}.` });
       setRejectTarget(null);
       setRejectReason('');
-      onChanged?.();
-      await load();
+      setDialogError(null);
+      await refreshQueue();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Rejection failed.');
+      setDialogError(err instanceof Error ? err.message : 'Rejection failed.');
     } finally {
       setBusyCode(null);
     }
@@ -130,30 +176,204 @@ export function BillingConfirmationsSection({
 
   const handleCollectAndConfirmStage2 = async () => {
     if (!collectStage2Target || !payReference.trim()) return;
-    setBusyCode(collectStage2Target.order.code);
+    const targetOrder = collectStage2Target;
+    const trimmedRef = payReference.trim();
+    setBusyCode(targetOrder.order.code);
+    setDialogError(null);
     setError(null);
+    setPartialConfirmWarning(null);
     try {
-      await submitFinalPayment(collectStage2Target.order.code, {
-        amount: collectStage2Target.additionalChargeRemaining,
+      await submitFinalPayment(targetOrder.order.code, {
+        amount: targetOrder.additionalChargeRemaining,
         method: payMethod,
-        reference: payReference,
-        note: payNote || 'Collected at Billing City Office',
+        reference: trimmedRef,
+        note: payNote.trim() || 'Collected at Billing City Office',
       });
-      await confirmFinalPayment(collectStage2Target.order.code, 'Collected and confirmed at Billing office.');
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : 'Failed to record Stage 2 payment receipt.');
+      setBusyCode(null);
+      return;
+    }
+
+    try {
+      await confirmFinalPayment(targetOrder.order.code, 'Collected and confirmed at Billing office.');
       toast({
-        body: `Collected & confirmed ${formatUsd(collectStage2Target.additionalChargeRemaining)} for ${collectStage2Target.order.code}. Dispatched to Technical installation.`,
+        body: `Collected & confirmed ${formatUsd(targetOrder.additionalChargeRemaining)} for ${targetOrder.order.code}. Dispatched to Technical installation.`,
       });
       setCollectStage2Target(null);
       setPayReference('');
       setPayNote('');
-      onChanged?.();
-      await load();
+      setDialogError(null);
+      await refreshQueue();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to collect & confirm Stage 2 payment.');
+      const reason = err instanceof Error ? err.message : 'Unknown confirmation error.';
+      setCollectStage2Target(null);
+      setPayReference('');
+      setPayNote('');
+      setDialogError(null);
+      setPartialConfirmWarning(
+        `Receipt ${trimmedRef} (${formatUsd(targetOrder.additionalChargeRemaining)}) was recorded for ${targetOrder.order.code}, but confirmation failed: ${reason} Use "Confirm Stage 2" in the queue below to complete confirmation without collecting again.`,
+      );
+      await refreshQueue();
     } finally {
       setBusyCode(null);
     }
   };
+
+  const columns: TableColumn<ConfirmationRow>[] = [
+    {
+      key: 'code',
+      header: 'Order',
+      width: pixel(220),
+      renderCell: (wf) => {
+        const isStage1 = wf.order.status === 'PendingInitialBilling';
+        return (
+          <VStack gap={1}>
+            <CopyableId value={wf.order.code} label="Order Code" />
+            <HStack gap={1.5} vAlign="center" wrap="wrap">
+              <ServiceTypeToken type={wf.order.request.type} />
+              <OrderStatusPill status={wf.order.status} />
+              <Token
+                size="sm"
+                color={isStage1 ? 'blue' : 'purple'}
+                label={isStage1 ? 'Stage 1 Deposit' : 'Stage 2 Charges'}
+              />
+            </HStack>
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'customer',
+      header: 'Customer & Plan',
+      width: proportional(1.2, { minWidth: 180 }),
+      renderCell: (wf) => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{wf.order.request.customerName}</Text>
+          <Text type="supporting">
+            {`${wf.order.request.planName} (${wf.order.request.connectionCount ?? 1} line)`}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'payment',
+      header: 'Payment Details',
+      width: proportional(1.8, { minWidth: 250 }),
+      renderCell: (wf) => {
+        const isStage1 = wf.order.status === 'PendingInitialBilling';
+        const pendingPayment = wf.stagePayments
+          .filter(
+            (p) =>
+              p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
+              p.status === 'PendingBilling',
+          )
+          .slice(-1)[0];
+
+        if (isStage1) {
+          return (
+            <VStack gap={0.5}>
+              <Text weight="medium" hasTabularNumbers>
+                {pendingPayment
+                  ? `${formatUsd(pendingPayment.amount)} (${pendingPayment.method})`
+                  : `Required ${formatUsd(wf.depositRequired)}`}
+              </Text>
+              {pendingPayment && (
+                <Text type="supporting">
+                  {`Ref ${pendingPayment.reference} · by ${pendingPayment.submittedBy}`}
+                </Text>
+              )}
+            </VStack>
+          );
+        }
+
+        return (
+          <VStack gap={0.5}>
+            <Text weight="medium" hasTabularNumbers>
+              {`Subtotal ${formatUsd(wf.additionalChargeSubtotal)} + 12.24% tax ${formatUsd(wf.additionalChargeTax)} = ${formatUsd(wf.additionalChargeTotal)}`}
+            </Text>
+            <Text type="supporting" hasTabularNumbers>
+              {pendingPayment
+                ? `Receipt: ${formatUsd(pendingPayment.amount)} (${pendingPayment.method}, Ref ${pendingPayment.reference})`
+                : wf.additionalChargeRemaining > 0
+                  ? 'Awaiting receipt submission'
+                  : '$0 No additional charge'}
+            </Text>
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(290),
+      align: 'end',
+      renderCell: (wf) => {
+        const isStage1 = wf.order.status === 'PendingInitialBilling';
+        const pendingPayment = wf.stagePayments
+          .filter(
+            (p) =>
+              p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
+              p.status === 'PendingBilling',
+          )
+          .slice(-1)[0];
+        const needsStage2Receipt = !isStage1 && wf.additionalChargeRemaining > 0 && !pendingPayment;
+
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Workflow"
+              onClick={() => setDrawerCode(wf.order.code)}
+            />
+            {pendingPayment && (
+              <Button
+                size="sm"
+                variant="secondary"
+                label="Reject"
+                isDisabled={busyCode === wf.order.code}
+                onClick={() => {
+                  setRejectTarget({ code: wf.order.code, stage: isStage1 ? 'initial' : 'final' });
+                  setRejectReason('');
+                  setDialogError(null);
+                }}
+              />
+            )}
+            {needsStage2Receipt ? (
+              <Button
+                size="sm"
+                variant="primary"
+                label={`Collect & Confirm (${formatUsd(wf.additionalChargeRemaining)})`}
+                isDisabled={busyCode === wf.order.code}
+                onClick={() => {
+                  setCollectStage2Target(wf);
+                  setPayMethod('Cash');
+                  setPayReference('');
+                  setPayNote('');
+                  setDialogError(null);
+                }}
+              />
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                label={
+                  isStage1
+                    ? 'Confirm Deposit'
+                    : wf.additionalChargeRemaining === 0 && !pendingPayment
+                      ? 'Confirm $0'
+                      : 'Confirm Stage 2'
+                }
+                isLoading={busyCode === wf.order.code}
+                onClick={() => void handleConfirm(wf)}
+              />
+            )}
+          </HStack>
+        );
+      },
+    },
+  ];
 
   return (
     <VStack gap={4}>
@@ -170,6 +390,17 @@ export function BillingConfirmationsSection({
       </HStack>
 
       <ApiErrorBanner title="Confirmation error" error={error} onDismiss={() => setError(null)} />
+      {partialConfirmWarning && (
+        <Banner
+          status="warning"
+          container="card"
+          collapsible={false}
+          title="Stage 2 receipt recorded — confirmation still pending"
+          description={partialConfirmWarning}
+          isDismissable
+          onDismiss={() => setPartialConfirmWarning(null)}
+        />
+      )}
 
       {loading ? (
         <HStack gap={2} vAlign="center">
@@ -181,136 +412,90 @@ export function BillingConfirmationsSection({
           <EmptyState title="No pending confirmations" icon={<Icon icon="info" />} />
         </Card>
       ) : (
-        <VStack gap={3}>
-          {items.map((wf) => {
-            const isStage1 = wf.order.status === 'PendingInitialBilling';
-            const pendingPayment = wf.stagePayments
-              .filter(
-                (p) =>
-                  p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
-                  p.status === 'PendingBilling',
-              )
-              .slice(-1)[0];
-            const needsStage2Receipt = !isStage1 && wf.additionalChargeRemaining > 0 && !pendingPayment;
-
-            return (
-              <Card key={wf.order.code} padding={4}>
-                <VStack gap={3}>
-                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                    <HStack gap={2} vAlign="center" wrap="wrap">
-                      <CopyableId value={wf.order.code} label="Order Code" />
-                      <ServiceTypeToken type={wf.order.request.type} />
-                      <OrderStatusPill status={wf.order.status} />
-                      <Token
-                        size="sm"
-                        color={isStage1 ? 'blue' : 'purple'}
-                        label={isStage1 ? 'Stage 1 Deposit' : 'Stage 2 Charges'}
-                      />
-                    </HStack>
-                    <HStack gap={2} wrap="wrap">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label="Workflow"
-                        onClick={() => setDrawerCode(wf.order.code)}
-                      />
-                      {pendingPayment && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          label="Reject"
-                          isDisabled={busyCode === wf.order.code}
-                          onClick={() => {
-                            setRejectTarget({ code: wf.order.code, stage: isStage1 ? 'initial' : 'final' });
-                            setRejectReason('');
-                          }}
-                        />
-                      )}
-                      {needsStage2Receipt ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          label={`Collect & Confirm (${formatUsd(wf.additionalChargeRemaining)})`}
-                          isDisabled={busyCode === wf.order.code}
-                          onClick={() => {
-                            setCollectStage2Target(wf);
-                            setPayMethod('Cash');
-                            setPayReference('');
-                            setPayNote('');
-                          }}
-                        />
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          label={
-                            isStage1
-                              ? 'Confirm Deposit'
-                              : wf.additionalChargeRemaining === 0 && !pendingPayment
-                                ? 'Confirm $0'
-                                : 'Confirm Stage 2'
-                          }
-                          isLoading={busyCode === wf.order.code}
-                          onClick={() => void handleConfirm(wf)}
-                        />
-                      )}
-                    </HStack>
-                  </HStack>
-
-                  <MetadataList columns={2}>
-                    <MetadataListItem label="Customer">{wf.order.request.customerName}</MetadataListItem>
-                    <MetadataListItem label="Plan & Lines">
-                      {`${wf.order.request.planName} (${wf.order.request.connectionCount ?? 1} line)`}
-                    </MetadataListItem>
-                    {isStage1 ? (
-                      <MetadataListItem label="Submitted Stage 1 Deposit">
-                        {pendingPayment
-                          ? `${formatUsd(pendingPayment.amount)} (${pendingPayment.method} · Ref ${pendingPayment.reference} · by ${pendingPayment.submittedBy})`
-                          : `Required ${formatUsd(wf.depositRequired)}`}
-                      </MetadataListItem>
-                    ) : (
-                      <MetadataListItem label="Approved Stage 2 Post-Survey Charges">
-                        {`Subtotal ${formatUsd(wf.additionalChargeSubtotal)} + 12.24% tax ${formatUsd(wf.additionalChargeTax)} = ${formatUsd(wf.additionalChargeTotal)}${pendingPayment ? ` · Receipt: ${formatUsd(pendingPayment.amount)} (${pendingPayment.method}, Ref ${pendingPayment.reference})` : wf.additionalChargeRemaining > 0 ? ' · Awaiting receipt submission' : ' · $0 No additional charge'}`}
-                      </MetadataListItem>
-                    )}
-                  </MetadataList>
-                </VStack>
-              </Card>
-            );
-          })}
-        </VStack>
+        <Card padding={4}>
+          <VStack gap={3}>
+            <Table<ConfirmationRow>
+              aria-label="Pending Billing Confirmations"
+              idKey="code"
+              density="compact"
+              dividers="rows"
+              columns={columns}
+              data={pagination.paginatedItems}
+              rowIndexStart={pagination.rowIndexStart}
+              rowCount={pagination.totalItems}
+            />
+            <TablePaginationFooter
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              label="Billing confirmations pagination"
+            />
+          </VStack>
+        </Card>
       )}
 
       {/* Reject Dialog */}
       <Dialog
         isOpen={Boolean(rejectTarget)}
         onOpenChange={(open) => {
-          if (!open) setRejectTarget(null);
+          if (!open && !busyCode) {
+            setRejectTarget(null);
+            setDialogError(null);
+          }
         }}
         width={480}
       >
         <Layout
-          header={<DialogHeader title={`Reject Payment · ${rejectTarget?.code ?? ''}`} />}
+          header={
+            <DialogHeader
+              title={`Reject Payment · ${rejectTarget?.code ?? ''}`}
+              onOpenChange={(open) => {
+                if (!open && !busyCode) {
+                  setRejectTarget(null);
+                  setDialogError(null);
+                }
+              }}
+            />
+          }
           content={
             <LayoutContent>
-              <FormLayout>
-                <TextArea
-                  label="Rejection Reason"
-                  value={rejectReason}
-                  onChange={setRejectReason}
-                  placeholder="Explain why the receipt was rejected..."
-                  isRequired
+              <VStack gap={3}>
+                <ApiErrorBanner
+                  title="Rejection failed"
+                  error={dialogError}
+                  onDismiss={() => setDialogError(null)}
                 />
-              </FormLayout>
+                <FormLayout>
+                  <TextArea
+                    label="Rejection Reason"
+                    value={rejectReason}
+                    onChange={setRejectReason}
+                    placeholder="Explain why the receipt was rejected..."
+                    isDisabled={Boolean(busyCode)}
+                    isRequired
+                  />
+                </FormLayout>
+              </VStack>
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
-                <Button variant="secondary" label="Cancel" onClick={() => setRejectTarget(null)} />
+                <Button
+                  variant="secondary"
+                  label="Cancel"
+                  isDisabled={Boolean(busyCode)}
+                  onClick={() => {
+                    setRejectTarget(null);
+                    setDialogError(null);
+                  }}
+                />
                 <Button
                   variant="primary"
                   label="Reject Submission"
+                  isLoading={Boolean(busyCode)}
                   isDisabled={!rejectReason.trim() || Boolean(busyCode)}
                   onClick={() => void handleRejectSubmit()}
                 />
@@ -324,7 +509,10 @@ export function BillingConfirmationsSection({
       <Dialog
         isOpen={Boolean(collectStage2Target)}
         onOpenChange={(open) => {
-          if (!open) setCollectStage2Target(null);
+          if (!open && !busyCode) {
+            setCollectStage2Target(null);
+            setDialogError(null);
+          }
         }}
         width={480}
       >
@@ -337,39 +525,68 @@ export function BillingConfirmationsSection({
                   ? `Amount due: ${formatUsd(collectStage2Target.additionalChargeRemaining)} (incl. 12.24% service tax)`
                   : undefined
               }
+              onOpenChange={(open) => {
+                if (!open && !busyCode) {
+                  setCollectStage2Target(null);
+                  setDialogError(null);
+                }
+              }}
             />
           }
           content={
             <LayoutContent>
-              <FormLayout>
-                <Selector
-                  label="Payment Method"
-                  value={payMethod}
-                  onChange={setPayMethod}
-                  options={[
-                    { value: 'Cash', label: 'Cash' },
-                    { value: 'BankTransfer', label: 'Bank Transfer' },
-                    { value: 'Cheque', label: 'Cheque' },
-                  ]}
+              <VStack gap={3}>
+                <ApiErrorBanner
+                  title="Collection failed"
+                  error={dialogError}
+                  onDismiss={() => setDialogError(null)}
                 />
-                <TextInput
-                  label="Receipt Reference"
-                  value={payReference}
-                  onChange={setPayReference}
-                  placeholder="e.g. RCP-STAGE2-001"
-                  isRequired
-                />
-                <TextArea label="Note (optional)" value={payNote} onChange={setPayNote} />
-              </FormLayout>
+                <FormLayout>
+                  <Selector
+                    label="Payment Method"
+                    value={payMethod}
+                    isDisabled={Boolean(busyCode)}
+                    onChange={setPayMethod}
+                    options={[
+                      { value: 'Cash', label: 'Cash' },
+                      { value: 'BankTransfer', label: 'Bank Transfer' },
+                      { value: 'Cheque', label: 'Cheque' },
+                    ]}
+                  />
+                  <TextInput
+                    label="Receipt Reference"
+                    value={payReference}
+                    isDisabled={Boolean(busyCode)}
+                    onChange={setPayReference}
+                    placeholder="e.g. RCP-STAGE2-001"
+                    isRequired
+                  />
+                  <TextArea
+                    label="Note (optional)"
+                    value={payNote}
+                    isDisabled={Boolean(busyCode)}
+                    onChange={setPayNote}
+                  />
+                </FormLayout>
+              </VStack>
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
-                <Button variant="secondary" label="Cancel" onClick={() => setCollectStage2Target(null)} />
+                <Button
+                  variant="secondary"
+                  label="Cancel"
+                  isDisabled={Boolean(busyCode)}
+                  onClick={() => {
+                    setCollectStage2Target(null);
+                    setDialogError(null);
+                  }}
+                />
                 <Button
                   variant="primary"
                   label="Collect & Confirm"
+                  isLoading={Boolean(busyCode)}
                   isDisabled={!payReference.trim() || Boolean(busyCode)}
                   onClick={() => void handleCollectAndConfirmStage2()}
                 />

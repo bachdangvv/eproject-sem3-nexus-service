@@ -12,7 +12,6 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -30,10 +29,12 @@ import {
   formatUsd,
   OrderDetailDrawer,
   OrderStatusPill,
+  ServerTruncationBanner,
   ServiceTypeToken,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import {
   getOrderDetail,
   getOrders,
@@ -72,6 +73,7 @@ export function RetailOrdersSection({
   const toast = useToast();
 
   const [orders, setOrders] = useState<OrderView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -161,6 +163,7 @@ export function RetailOrdersSection({
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setOrders(data);
+        setServerTotal(getCollectionTotalCount(data));
         onCountChange(data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -201,6 +204,7 @@ export function RetailOrdersSection({
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setOrders(data);
+        setServerTotal(getCollectionTotalCount(data));
         onCountChange(data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -238,6 +242,7 @@ export function RetailOrdersSection({
     isAdvancedSearchActive,
     refreshTrigger,
     runAdvancedSearchQuery,
+    searchExecutionId,
     statusFilter,
   ]);
 
@@ -256,19 +261,16 @@ export function RetailOrdersSection({
       .map((order) => ({ ...order }));
   }, [orders, trimmedSearch]);
 
-  const handleExecuteAdvancedSearch = async (filters: OrderAdvancedSearchFilters) => {
+  const handleExecuteAdvancedSearch = (filters: OrderAdvancedSearchFilters) => {
+    setAdvancedFilters(filters);
     setIsAdvancedSearchActive(true);
-    await runAdvancedSearchQuery(filters, statusFilter, false);
-    if (isMountedRef.current) {
-      setSearchExecutionId((c) => c + 1);
-    }
+    setSearchExecutionId((c) => c + 1);
   };
 
   const handleResetAdvancedSearch = () => {
     setIsAdvancedSearchActive(false);
     setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
     setSearchExecutionId((c) => c + 1);
-    void fetchOrders(statusFilter, exactServerCode, false);
   };
 
   const hasActiveAdvancedFilters = Boolean(
@@ -280,7 +282,8 @@ export function RetailOrdersSection({
       advancedFilters.phone.trim(),
   );
 
-  const hasAnyFilter = statusFilter !== 'ALL' || Boolean(trimmedSearch) || hasActiveAdvancedFilters;
+  const hasAnyFilter =
+    statusFilter !== 'ALL' || Boolean(trimmedSearch) || hasActiveAdvancedFilters || isAdvancedSearchActive;
 
   const pagination = useClientPagination(filteredOrders, {
     resetKey: `${statusFilter}::${trimmedSearch.toLowerCase()}::${searchExecutionId}`,
@@ -458,9 +461,20 @@ export function RetailOrdersSection({
             {row.status === 'PendingFinalBilling' && stage2Remaining > 0 && (
               <ActionIconButton
                 action="pay"
-                variant="primary"
-                label="Submit Stage 2 Payment"
+                variant={row.hasPendingStage2Payment ? 'secondary' : 'primary'}
+                label={
+                  row.hasPendingStage2Payment
+                    ? 'Stage 2 Awaiting Billing'
+                    : 'Submit Stage 2 Payment'
+                }
+                tooltip={
+                  row.hasPendingStage2Payment
+                    ? 'Stage 2 payment submitted — awaiting Billing confirmation'
+                    : 'Submit Stage 2 Payment'
+                }
+                isDisabled={Boolean(row.hasPendingStage2Payment)}
                 onClick={() => {
+                  if (row.hasPendingStage2Payment) return;
                   setStagePayTarget({ order: row, stage: 'final', amountDue: stage2Remaining });
                   setStagePayMethod('Cash');
                   setStagePayReference('');
@@ -492,19 +506,14 @@ export function RetailOrdersSection({
       <VStack gap={4}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <HStack gap={2} vAlign="center" wrap="wrap">
-            <SegmentedControl
+            <Selector
               label="Filter orders by status"
+              isLabelHidden
+              options={ORDER_STATUS_FILTER_ITEMS}
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as OrderStatusFilter)}
-            >
-              {ORDER_STATUS_FILTER_ITEMS.map((item) => (
-                <SegmentedControlItem
-                  key={item.value}
-                  value={item.value}
-                  label={item.label}
-                />
-              ))}
-            </SegmentedControl>
+              width={200}
+            />
           </HStack>
 
           <HStack gap={2} vAlign="center" wrap="wrap">
@@ -538,7 +547,7 @@ export function RetailOrdersSection({
           <OrderAdvancedSearchPanel
             filters={advancedFilters}
             onChange={setAdvancedFilters}
-            onSearch={(f) => void handleExecuteAdvancedSearch(f)}
+            onSearch={(f) => handleExecuteAdvancedSearch(f)}
             onReset={handleResetAdvancedSearch}
             isLoading={loading}
           />
@@ -549,6 +558,7 @@ export function RetailOrdersSection({
           error={loadError}
           onDismiss={() => setLoadError(null)}
         />
+        <ServerTruncationBanner shown={orders.length} total={serverTotal} entityLabel="orders" />
 
         {loading && orders.length === 0 ? (
           <Center padding={8}>
@@ -584,18 +594,12 @@ export function RetailOrdersSection({
                         variant="secondary"
                         label="Reset Filters"
                         onClick={() => {
-                          const willTriggerEffectFetch =
-                            statusFilter !== 'ALL' || exactServerCode !== undefined;
                           setStatusFilter('ALL');
                           setSearchInput('');
                           setDebouncedSearch('');
-                          if (hasActiveAdvancedFilters) {
-                            setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
-                            setSearchExecutionId((c) => c + 1);
-                            if (!willTriggerEffectFetch) {
-                              void fetchOrders('ALL', undefined, false);
-                            }
-                          }
+                          setIsAdvancedSearchActive(false);
+                          setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
+                          setSearchExecutionId((c) => c + 1);
                         }}
                       />
                     ) : undefined
@@ -754,6 +758,9 @@ export function RetailOrdersSection({
                   ? `Amount to submit for Billing confirmation: ${formatUsd(stagePayTarget.amountDue)}`
                   : undefined
               }
+              onOpenChange={(open) => {
+                if (!open && !stagePaySubmitting) setStagePayTarget(null);
+              }}
             />
           }
           content={
@@ -836,14 +843,22 @@ export function RetailOrdersSection({
                           body: `Submitted Stage 2 payment for ${stagePayTarget.order.code} to Billing for confirmation.`,
                         });
                       }
+                      if (!isMountedRef.current) return;
                       setStagePayTarget(null);
-                      void fetchOrders(statusFilter, exactServerCode, true);
+                      if (isAdvancedSearchActive) {
+                        void runAdvancedSearchQuery(advancedFilters, statusFilter, true);
+                      } else {
+                        void fetchOrders(statusFilter, exactServerCode, true);
+                      }
                     } catch (err) {
+                      if (!isMountedRef.current) return;
                       setStagePayError(
                         err instanceof Error ? err.message : 'Unable to submit payment.',
                       );
                     } finally {
-                      setStagePaySubmitting(false);
+                      if (isMountedRef.current) {
+                        setStagePaySubmitting(false);
+                      }
                     }
                   }}
                 />

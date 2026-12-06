@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { withPaymentOperation } from '../src/services/paymentRetry.ts';
+import { generateOperationId, withPaymentOperation } from '../src/services/paymentRetry.ts';
 
 test('lost response retries the same receipt and permits a new receipt after success', async () => {
   const saved = new Map();
@@ -62,4 +62,69 @@ test('a definite rejection clears the rejected operation instead of replaying it
   }));
   await withPaymentOperation(scope, { amount: 10 }, async body => ids.push(body.operationId));
   assert.notEqual(ids[0], ids[1]);
+});
+
+test('preserves trimmed payment method and reference and differentiates retry keys by method/reference', async () => {
+  const scope = `billing:${crypto.randomUUID()}`;
+  const seen = [];
+  const postFail = async body => {
+    seen.push(body);
+    throw { status: 503 };
+  };
+  await assert.rejects(
+    withPaymentOperation(scope, { invoiceId: 7, amount: 55.5, method: ' Cheque ', reference: ' CHQ-4501 ', note: ' Counter 1 ' }, postFail),
+  );
+  await assert.rejects(
+    withPaymentOperation(scope, { invoiceId: 7, amount: 55.5, method: 'BankTransfer', reference: 'CHQ-4501', note: 'Counter 1' }, postFail),
+  );
+  await assert.rejects(
+    withPaymentOperation(scope, { invoiceId: 7, amount: 55.5, method: 'Cheque', reference: 'CHQ-4502', note: 'Counter 1' }, postFail),
+  );
+  assert.equal(seen[0].method, 'Cheque');
+  assert.equal(seen[0].reference, 'CHQ-4501');
+  assert.equal(seen[0].note, 'Counter 1');
+  assert.equal(new Set(seen.map(item => item.operationId)).size, 3);
+
+  const replayed = await withPaymentOperation(
+    scope,
+    { invoiceId: 7, amount: 55.5, method: 'Cheque', reference: 'CHQ-4501', note: 'Counter 1' },
+    async body => body,
+  );
+  assert.equal(replayed.operationId, seen[0].operationId);
+  assert.equal(replayed.method, 'Cheque');
+  assert.equal(replayed.reference, 'CHQ-4501');
+});
+
+test('falls back cleanly in non-HTTPS contexts when crypto.subtle and crypto.randomUUID are unavailable', async () => {
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues: arr => {
+        for (let i = 0; i < arr.length; i++) arr[i] = (i * 17 + 42) & 0xff;
+        return arr;
+      },
+    },
+  });
+  try {
+    const opId = generateOperationId('dep');
+    assert.match(opId, /^[a-zA-Z0-9-]{16,64}$/);
+    const ids = [];
+    const scope = 'http-lan:billing:/billing/accounts/B101/payment';
+    const payload = { invoiceId: 12, amount: 99, method: 'Card', reference: 'POS-99' };
+    await assert.rejects(withPaymentOperation(scope, payload, async body => {
+      ids.push(body.operationId);
+      throw { status: 504 };
+    }));
+    const retried = await withPaymentOperation(scope, payload, async body => {
+      ids.push(body.operationId);
+      return body;
+    });
+    assert.equal(ids[0], ids[1]);
+    assert.match(retried.operationId, /^[a-zA-Z0-9-]{16,64}$/);
+    assert.equal(retried.method, 'Card');
+    assert.equal(retried.reference, 'POS-99');
+  } finally {
+    if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+  }
 });

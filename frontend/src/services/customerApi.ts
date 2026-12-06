@@ -56,6 +56,7 @@ export function createRequest(input: CustomerRequestInput): Promise<RequestView>
       connectionCount: input.connectionCount ?? 1,
       address: normalizeOptionalString(input.address),
       cityCode: normalizeOptionalString(input.cityCode),
+      requestedProductId: input.requestedProductId ?? null,
     }),
   });
 }

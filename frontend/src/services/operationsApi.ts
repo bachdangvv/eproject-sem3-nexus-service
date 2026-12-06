@@ -3,7 +3,6 @@
  * connection lifecycle transitions, document archival, and plan-change workflows.
  */
 import type {
-  AssessmentInput,
   ConnectionLifecycleView,
   ConnectionQueryParams,
   CreatedFeedbackView,
@@ -94,21 +93,6 @@ export function getOrders(params?: OrderQueryParams): Promise<OrderView[]> {
 
 export function getOrderDetail(code: string): Promise<OrderDetailView> {
   return apiRequest<OrderDetailView>(`/orders/${encodeURIComponent(code.trim().toUpperCase())}`);
-}
-
-export function assessOrder(code: string, input: AssessmentInput): Promise<OrderView> {
-  return apiRequest<OrderView>(
-    `/orders/${encodeURIComponent(code.trim().toUpperCase())}/assessment`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        distanceOk: input.distanceOk,
-        serverAvailable: input.serverAvailable,
-        landlineFeasible: input.landlineFeasible ?? null,
-        note: normalizeOptionalString(input.note),
-      }),
-    },
-  );
 }
 
 export function submitFeedback(code: string, input: FeedbackInput): Promise<CreatedFeedbackView> {

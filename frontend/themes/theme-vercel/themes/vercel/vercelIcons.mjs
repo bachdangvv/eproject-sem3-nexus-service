@@ -236,4 +236,147 @@ export const vercelIconRegistry = {
     createElement('path', { d: 'M9.75 9a2.25 2.25 0 0 1 4.5 0c0 1.5-2.25 2-2.25 3.25' }),
     createElement('circle', { cx: 12, cy: 15.5, r: 0.6 }),
   ),
+
+  // ActionIconButton glyphs (24x24 uniform stroke)
+  'nexus:action-view': svgIcon(
+    createElement('path', { d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z' }),
+    createElement('circle', { cx: 12, cy: 12, r: 3 }),
+  ),
+  'nexus:action-edit': svgIcon(
+    createElement('path', {
+      d: 'M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3Z',
+    }),
+  ),
+  'nexus:action-delete': svgIcon(
+    createElement('path', { d: 'M3 6h18' }),
+    createElement('path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6' }),
+    createElement('path', { d: 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }),
+    createElement('line', { x1: 10, y1: 11, x2: 10, y2: 17 }),
+    createElement('line', { x1: 14, y1: 11, x2: 14, y2: 17 }),
+  ),
+  'nexus:action-archive': svgIcon(
+    createElement('rect', { x: 2, y: 3, width: 20, height: 5, rx: 1 }),
+    createElement('path', { d: 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8' }),
+    createElement('line', { x1: 10, y1: 12, x2: 14, y2: 12 }),
+  ),
+  'nexus:action-deactivate': svgIcon(
+    createElement('circle', { cx: 12, cy: 12, r: 10 }),
+    createElement('line', { x1: 4.93, y1: 4.93, x2: 19.07, y2: 19.07 }),
+  ),
+  'nexus:action-reactivate': svgIcon(
+    createElement('path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }),
+    createElement('circle', { cx: 9, cy: 7, r: 4 }),
+    createElement('polyline', { points: '16 11 18 13 22 9' }),
+  ),
+  'nexus:action-reports': svgIcon(
+    createElement('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }),
+    createElement('polyline', { points: '14 2 14 8 20 8' }),
+    createElement('line', { x1: 8, y1: 13, x2: 16, y2: 13 }),
+    createElement('line', { x1: 8, y1: 17, x2: 13, y2: 17 }),
+  ),
+  'nexus:action-receipt': svgIcon(
+    createElement('path', { d: 'M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z' }),
+    createElement('line', { x1: 8, y1: 8, x2: 16, y2: 8 }),
+    createElement('line', { x1: 8, y1: 12, x2: 16, y2: 12 }),
+    createElement('line', { x1: 8, y1: 16, x2: 12, y2: 16 }),
+  ),
+  'nexus:action-feedback': svgIcon(
+    createElement('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }),
+    createElement('line', { x1: 12, y1: 7, x2: 12, y2: 13 }),
+    createElement('line', { x1: 9, y1: 10, x2: 15, y2: 10 }),
+  ),
+  'nexus:action-rate': svgIcon(
+    createElement('polygon', {
+      points: '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2',
+    }),
+  ),
+  'nexus:action-pay': svgIcon(
+    createElement('rect', { x: 2, y: 5, width: 20, height: 14, rx: 2 }),
+    createElement('line', { x1: 2, y1: 10, x2: 22, y2: 10 }),
+  ),
+  'nexus:action-create-bill': svgIcon(
+    createElement('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }),
+    createElement('polyline', { points: '14 2 14 8 20 8' }),
+    createElement('line', { x1: 12, y1: 12, x2: 12, y2: 18 }),
+    createElement('line', { x1: 9, y1: 15, x2: 15, y2: 15 }),
+  ),
+  'nexus:action-reverse': svgIcon(
+    createElement('path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
+    createElement('polyline', { points: '3 3 3 8 8 8' }),
+  ),
+  'nexus:action-reconcile': svgIcon(
+    createElement('line', { x1: 12, y1: 3, x2: 12, y2: 21 }),
+    createElement('line', { x1: 8, y1: 21, x2: 16, y2: 21 }),
+    createElement('path', { d: 'M4 7h16' }),
+    createElement('path', { d: 'M4 7l-2 6h6l-2-6' }),
+    createElement('path', { d: 'M20 7l-2 6h6l-2-6' }),
+  ),
+  'nexus:action-approve': svgIcon(
+    createElement('circle', { cx: 12, cy: 12, r: 9 }),
+    createElement('polyline', { points: '9 12 11 14 15 10' }),
+  ),
+  'nexus:action-receive': svgIcon(
+    createElement('path', { d: 'M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14' }),
+    createElement('polyline', { points: '3.29 7 12 12 20.71 7' }),
+    createElement('line', { x1: 12, y1: 22, x2: 12, y2: 12 }),
+    createElement('polyline', { points: '16 18 18 20 22 16' }),
+  ),
+  'nexus:action-reject': svgIcon(
+    createElement('circle', { cx: 12, cy: 12, r: 9 }),
+    createElement('line', { x1: 15, y1: 9, x2: 9, y2: 15 }),
+    createElement('line', { x1: 9, y1: 9, x2: 15, y2: 15 }),
+  ),
+  'nexus:action-survey': svgIcon(
+    createElement('rect', { x: 4, y: 4, width: 16, height: 17, rx: 2 }),
+    createElement('path', { d: 'M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1' }),
+    createElement('polyline', { points: '9 13 11 15 15 11' }),
+  ),
+  'nexus:action-install': svgIcon(
+    createElement('path', {
+      d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z',
+    }),
+  ),
+  'nexus:action-review': svgIcon(
+    createElement('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }),
+    createElement('polyline', { points: '9 12 11 14 15 10' }),
+  ),
+  'nexus:action-activate': svgIcon(
+    createElement('polygon', { points: '13 2 3 14 12 14 11 22 21 10 12 10 13 2' }),
+  ),
+  'nexus:action-power-on': svgIcon(
+    createElement('path', { d: 'M18.36 6.64a9 9 0 1 1-12.73 0' }),
+    createElement('line', { x1: 12, y1: 2, x2: 12, y2: 12 }),
+  ),
+  'nexus:action-suspend': svgIcon(
+    createElement('circle', { cx: 12, cy: 12, r: 9 }),
+    createElement('line', { x1: 10, y1: 9, x2: 10, y2: 15 }),
+    createElement('line', { x1: 14, y1: 9, x2: 14, y2: 15 }),
+  ),
+  'nexus:action-terminate': svgIcon(
+    createElement('path', { d: 'M18.36 6.64A9 9 0 0 1 20.77 15' }),
+    createElement('path', { d: 'M6.16 6.16a9 9 0 1 0 12.68 12.68' }),
+    createElement('line', { x1: 12, y1: 2, x2: 12, y2: 8 }),
+    createElement('line', { x1: 2, y1: 2, x2: 22, y2: 22 }),
+  ),
+  'nexus:action-replace': svgIcon(
+    createElement('polyline', { points: '17 2 21 6 17 10' }),
+    createElement('line', { x1: 3, y1: 6, x2: 21, y2: 6 }),
+    createElement('polyline', { points: '7 22 3 18 7 14' }),
+    createElement('line', { x1: 21, y1: 18, x2: 3, y2: 18 }),
+  ),
+  'nexus:action-download': svgIcon(
+    createElement('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }),
+    createElement('polyline', { points: '7 10 12 15 17 10' }),
+    createElement('line', { x1: 12, y1: 15, x2: 12, y2: 3 }),
+  ),
+  'nexus:action-answer': svgIcon(
+    createElement('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }),
+    createElement('polyline', { points: '10 8 7 11 10 14' }),
+    createElement('path', { d: 'M7 11h7a3 3 0 0 1 3 3v1' }),
+  ),
+  'nexus:action-timeline': svgIcon(
+    createElement('path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
+    createElement('polyline', { points: '3 3 3 8 8 8' }),
+    createElement('polyline', { points: '12 7 12 12 16 14' }),
+  ),
 };

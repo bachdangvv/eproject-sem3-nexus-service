@@ -10,9 +10,9 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
 import { getBillingAccounts } from '../../services/billingApi';
 import { getCities } from '../../services/catalogApi';
-import { apiRequest } from '../../services/apiClient';
+import { apiRequest, getCollectionTotalCount } from '../../services/apiClient';
 import type { BillingView, DepositView } from '../../types/nexus';
-import { StatusLabel } from '../../components/StatusViews';
+import { ServerTruncationBanner, StatusLabel } from '../../components/StatusViews';
 import { BillingRegistrySection } from './BillingRegistrySection';
 import { BillingConfirmationsSection } from './BillingConfirmationsSection';
 import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
@@ -32,6 +32,7 @@ export function BillingPortal({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [records, setRecords] = useState<BillingView[]>([]);
+  const [recordsServerTotal, setRecordsServerTotal] = useState<number | null>(null);
   const [depositRecords, setDepositRecords] = useState<DepositView[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [citiesByCode, setCitiesByCode] = useState<Record<string, string>>({});
@@ -80,6 +81,7 @@ export function BillingPortal({
       .then((data) => {
         if (!cancelled && isMountedRef.current) {
           setRecords(data);
+          setRecordsServerTotal(getCollectionTotalCount(data));
         }
       })
       .catch(() => {});
@@ -225,11 +227,18 @@ export function BillingPortal({
       )}
 
       {(section === 'accounts' || section === 'payments') && (
-        <BillingRegistrySection
-          key={section}
-          initialStatusFilter={section === 'payments' ? 'Unpaid' : 'ALL'}
-          {...sharedProps}
-        />
+        <>
+          <ServerTruncationBanner
+            shown={records.length}
+            total={recordsServerTotal}
+            entityLabel="billing accounts"
+          />
+          <BillingRegistrySection
+            key={section}
+            initialStatusFilter={section === 'payments' ? 'Unpaid' : 'ALL'}
+            {...sharedProps}
+          />
+        </>
       )}
       {section === 'confirmations' && (
         <BillingConfirmationsSection

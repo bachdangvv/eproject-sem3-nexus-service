@@ -1,36 +1,7 @@
 import type { JSX, MouseEventHandler } from 'react';
+import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import type { ButtonVariant } from '@astryxdesign/core/Button';
-import {
-  Archive,
-  ArrowLeftRight,
-  Ban,
-  CheckCircle2,
-  ClipboardCheck,
-  CreditCard,
-  Download,
-  Eye,
-  FilePlus2,
-  FileText,
-  History,
-  MessageSquarePlus,
-  MessageSquareReply,
-  PackageCheck,
-  PauseCircle,
-  Pencil,
-  Power,
-  PowerOff,
-  ReceiptText,
-  RotateCcw,
-  Scale,
-  ShieldCheck,
-  Star,
-  Trash2,
-  UserCheck,
-  Wrench,
-  XCircle,
-  Zap,
-} from 'lucide-react';
 
 export type ActionIconName =
   | 'view'
@@ -65,70 +36,39 @@ export type ActionIconName =
   | 'answer'
   | 'timeline';
 
-function renderActionGlyph(action: ActionIconName): JSX.Element {
-  const props = { size: 15, strokeWidth: 2, 'aria-hidden': true as const };
-  switch (action) {
-    case 'view':
-      return <Eye {...props} />;
-    case 'edit':
-      return <Pencil {...props} />;
-    case 'delete':
-      return <Trash2 {...props} />;
-    case 'archive':
-      return <Archive {...props} />;
-    case 'deactivate':
-      return <Ban {...props} />;
-    case 'reactivate':
-      return <UserCheck {...props} />;
-    case 'reports':
-      return <FileText {...props} />;
-    case 'receipt':
-      return <ReceiptText {...props} />;
-    case 'feedback':
-      return <MessageSquarePlus {...props} />;
-    case 'rate':
-      return <Star {...props} />;
-    case 'pay':
-      return <CreditCard {...props} />;
-    case 'createBill':
-      return <FilePlus2 {...props} />;
-    case 'reverse':
-    case 'refund':
-      return <RotateCcw {...props} />;
-    case 'reconcile':
-      return <Scale {...props} />;
-    case 'approve':
-    case 'confirm':
-      return <CheckCircle2 {...props} />;
-    case 'receive':
-      return <PackageCheck {...props} />;
-    case 'reject':
-    case 'cancel':
-      return <XCircle {...props} />;
-    case 'survey':
-      return <ClipboardCheck {...props} />;
-    case 'install':
-      return <Wrench {...props} />;
-    case 'review':
-      return <ShieldCheck {...props} />;
-    case 'activate':
-      return <Zap {...props} />;
-    case 'powerOn':
-      return <Power {...props} />;
-    case 'suspend':
-      return <PauseCircle {...props} />;
-    case 'terminate':
-      return <PowerOff {...props} />;
-    case 'replace':
-      return <ArrowLeftRight {...props} />;
-    case 'download':
-      return <Download {...props} />;
-    case 'answer':
-      return <MessageSquareReply {...props} />;
-    case 'timeline':
-      return <History {...props} />;
-  }
-}
+const ACTION_ICON_MAP: Record<ActionIconName, `nexus:${string}`> = {
+  view: 'nexus:action-view',
+  edit: 'nexus:action-edit',
+  delete: 'nexus:action-delete',
+  archive: 'nexus:action-archive',
+  deactivate: 'nexus:action-deactivate',
+  reactivate: 'nexus:action-reactivate',
+  reports: 'nexus:action-reports',
+  receipt: 'nexus:action-receipt',
+  feedback: 'nexus:action-feedback',
+  rate: 'nexus:action-rate',
+  pay: 'nexus:action-pay',
+  createBill: 'nexus:action-create-bill',
+  reverse: 'nexus:action-reverse',
+  refund: 'nexus:action-reverse',
+  reconcile: 'nexus:action-reconcile',
+  approve: 'nexus:action-approve',
+  confirm: 'nexus:action-approve',
+  receive: 'nexus:action-receive',
+  reject: 'nexus:action-reject',
+  cancel: 'nexus:action-reject',
+  survey: 'nexus:action-survey',
+  install: 'nexus:action-install',
+  review: 'nexus:action-review',
+  activate: 'nexus:action-activate',
+  powerOn: 'nexus:action-power-on',
+  suspend: 'nexus:action-suspend',
+  terminate: 'nexus:action-terminate',
+  replace: 'nexus:action-replace',
+  download: 'nexus:action-download',
+  answer: 'nexus:action-answer',
+  timeline: 'nexus:action-timeline',
+};
 
 export interface ActionIconButtonProps {
   action: ActionIconName;
@@ -156,7 +96,7 @@ export function ActionIconButton({
       variant={variant}
       label={label}
       tooltip={tooltip ?? label}
-      icon={renderActionGlyph(action)}
+      icon={<Icon icon={ACTION_ICON_MAP[action]} size="sm" />}
       isDisabled={isDisabled}
       isLoading={isLoading}
       onClick={onClick}

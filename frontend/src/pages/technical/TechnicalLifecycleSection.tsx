@@ -193,7 +193,7 @@ export function TechnicalLifecycleSection({
   }, [connections, debouncedSearch, serviceFilter]);
 
   const pagination = useClientPagination(filteredConnections, {
-    resetKey: `${statusFilter}::${serviceFilter}::${fromDate}::${toDate}::${debouncedSearch}`,
+    resetKey: `${statusFilter}::${serviceFilter}::${fromDate}::${toDate}::${overdueOnly}::${debouncedSearch}`,
   });
 
   // Action Handlers
@@ -214,7 +214,7 @@ export function TechnicalLifecycleSection({
       if (!isMountedRef.current) return;
       toast({ body: `Connection ${updated.accountId} suspended: ${updated.suspendReason}` });
       setSuspendTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate }, true);
+      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setSuspendError(extractErrorMessage(err, 'Failed to suspend connection.'));
@@ -237,7 +237,7 @@ export function TechnicalLifecycleSection({
       if (!isMountedRef.current) return;
       toast({ body: `Connection ${updated.accountId} reactivated successfully.` });
       setReactivateTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate }, true);
+      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setReactivateError(extractErrorMessage(err, 'Failed to reactivate connection.'));
@@ -266,7 +266,7 @@ export function TechnicalLifecycleSection({
         : 'Terminated';
       toast({ body: `Connection ${updated.accountId} permanently terminated. ${refundNotice}` });
       setTerminateTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate }, true);
+      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setTerminateError(extractErrorMessage(err, 'Failed to terminate connection.'));

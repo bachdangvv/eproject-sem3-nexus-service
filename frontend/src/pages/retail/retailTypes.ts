@@ -44,7 +44,7 @@ export const RETAIL_SECTION_META: Record<RetailSection, RetailSectionMeta> = {
     title: 'Service Connection Requests',
     tokenLabel: 'Requests',
     subtitle:
-      'Submit Dial-Up, Broadband, or Landline requests for active subscribers and confirm them into Pending orders.',
+      'Review and confirm online customer requests, or create walk-in service orders directly into Stage 1.',
     countLabel: 'pending',
   },
   orders: {
@@ -147,9 +147,15 @@ export const ORDER_STATUS_FILTER_ITEMS: Array<{
   value: OrderStatusFilter;
   label: string;
 }> = [
-  { value: 'ALL', label: 'All' },
-  { value: 'Pending', label: 'Pending' },
-  { value: 'Feasible', label: 'Feasible' },
+  { value: 'ALL', label: 'All Statuses' },
+  { value: 'Pending', label: 'Pending Deposit' },
+  { value: 'PendingInitialBilling', label: 'Stage 1 Confirm' },
+  { value: 'SurveyPending', label: 'Survey Pending' },
+  { value: 'SurveySubmitted', label: 'Survey Review' },
+  { value: 'PendingFinalBilling', label: 'Stage 2 Confirm' },
+  { value: 'ReadyForInstallation', label: 'Ready to Install' },
+  { value: 'InstallationSubmitted', label: 'Activation Review' },
+  { value: 'Feasible', label: 'Feasible (Legacy)' },
   { value: 'NotFeasible', label: 'Not Feasible' },
   { value: 'Connected', label: 'Connected' },
   { value: 'Cancelled', label: 'Cancelled' },

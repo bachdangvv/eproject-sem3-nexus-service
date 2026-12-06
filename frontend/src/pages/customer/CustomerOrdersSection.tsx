@@ -59,6 +59,7 @@ import type {
   PlanView,
   RequestView,
 } from '../../types/nexus';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import {
   FEEDBACK_RATING_OPTIONS,
   extractErrorMessage,
@@ -69,6 +70,21 @@ import {
 } from './customerTypes';
 
 type OrderFilter = 'ALL' | OrderStatus;
+
+const CUSTOMER_ORDER_STATUS_OPTIONS: Array<{ value: OrderFilter; label: string }> = [
+  { value: 'ALL', label: 'All Statuses' },
+  { value: 'Pending', label: 'Pending Deposit' },
+  { value: 'PendingInitialBilling', label: 'Stage 1 Confirm' },
+  { value: 'SurveyPending', label: 'Survey Pending' },
+  { value: 'SurveySubmitted', label: 'Survey Review' },
+  { value: 'PendingFinalBilling', label: 'Stage 2 Confirm' },
+  { value: 'ReadyForInstallation', label: 'Ready to Install' },
+  { value: 'InstallationSubmitted', label: 'Activation Review' },
+  { value: 'Feasible', label: 'Feasible (Legacy)' },
+  { value: 'NotFeasible', label: 'Not Feasible' },
+  { value: 'Connected', label: 'Connected' },
+  { value: 'Cancelled', label: 'Cancelled' },
+];
 
 export function CustomerOrdersSection({
   refreshTrigger,
@@ -100,11 +116,12 @@ export function CustomerOrdersSection({
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  // Order Detail drawer state
+  // Order Detail & Workflow drawer state
   const [detailOpen, setDetailOpen] = useState(false);
   const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [workflowCode, setWorkflowCode] = useState<string | null>(null);
 
   // Feedback state (both drawer inline & row dialog)
   const [feedbackDialogOrder, setFeedbackDialogOrder] = useState<OrderView | null>(null);
@@ -523,12 +540,18 @@ export function CustomerOrdersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(210),
+      width: pixel(285),
       align: 'end',
       renderCell: (o) => {
         const alreadySubmitted = Boolean(submittedFeedbackCodes[o.code]);
         return (
-          <HStack gap={2} hAlign="end" wrap="nowrap">
+          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Workflow"
+              onClick={() => setWorkflowCode(o.code)}
+            />
             <Button
               size="sm"
               variant="secondary"
@@ -656,18 +679,14 @@ export function CustomerOrdersSection({
               </HStack>
 
               <HStack gap={3} vAlign="center" wrap="wrap">
-                <SegmentedControl
+                <Selector
                   label="Filter orders by status"
+                  isLabelHidden
+                  options={CUSTOMER_ORDER_STATUS_OPTIONS}
                   value={statusFilter}
                   onChange={(val) => setStatusFilter(val as OrderFilter)}
-                  size="sm"
-                >
-                  <SegmentedControlItem value="ALL" label="All" />
-                  <SegmentedControlItem value="Pending" label="Pending" />
-                  <SegmentedControlItem value="Feasible" label="Feasible" />
-                  <SegmentedControlItem value="NotFeasible" label="Not Feasible" />
-                  <SegmentedControlItem value="Connected" label="Connected" />
-                </SegmentedControl>
+                  width={200}
+                />
                 <TextInput
                   type="search"
                   label="Search My Orders"
@@ -978,6 +997,12 @@ export function CustomerOrdersSection({
           }
         />
       </Dialog>
+
+      <OrderWorkflowDrawer
+        orderCode={workflowCode}
+        customerMode
+        onClose={() => setWorkflowCode(null)}
+      />
     </VStack>
   );
 }

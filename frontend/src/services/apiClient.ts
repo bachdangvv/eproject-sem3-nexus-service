@@ -4,6 +4,13 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 
 let cachedCsrfToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
+const collectionTotalCounts = new WeakMap<object, number>();
+
+/** Returns the X-Total-Count header value recorded for a server-paginated array response, if any. */
+export function getCollectionTotalCount(collection: object | null | undefined): number | null {
+  if (!collection || typeof collection !== 'object') return null;
+  return collectionTotalCounts.get(collection) ?? null;
+}
 
 export function getCsrfToken(): string | null {
   return cachedCsrfToken;
@@ -191,6 +198,13 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     }
 
     const data = JSON.parse(text) as T;
+    const totalCountHeader = response.headers.get('X-Total-Count');
+    if (totalCountHeader !== null && data && typeof data === 'object') {
+      const parsedTotal = Number.parseInt(totalCountHeader, 10);
+      if (Number.isFinite(parsedTotal) && parsedTotal >= 0) {
+        collectionTotalCounts.set(data as object, parsedTotal);
+      }
+    }
     if (
       normalizedPath.split('?')[0] === '/session' &&
       data &&

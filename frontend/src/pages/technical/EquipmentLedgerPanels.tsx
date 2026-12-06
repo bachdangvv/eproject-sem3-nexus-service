@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
@@ -18,9 +18,10 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ApiErrorBanner, CopyableId } from '../../components/StatusViews';
+import { ApiErrorBanner, CopyableId, ServerTruncationBanner } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import {
   getEquipmentAssignments,
   getStockMovements,
@@ -39,25 +40,49 @@ type AssignmentRow = EquipmentAssignmentView & Record<string, unknown>;
 
 export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number }): JSX.Element {
   const [items, setItems] = useState<StockMovementView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [movementType, setMovementType] = useState('ALL');
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getStockMovements({ movementType, page: 1, pageSize: 200 });
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setItems(data);
+      setServerTotal(getCollectionTotalCount(data));
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof ApiError ? err.message : 'Unable to load stock movements.');
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [movementType]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
   }, [load, refreshTrigger]);
 
   const rows = items as MovementRow[];
@@ -135,6 +160,7 @@ export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number })
       </HStack>
 
       <ApiErrorBanner title="Stock ledger error" error={error} onDismiss={() => setError(null)} />
+      <ServerTruncationBanner shown={items.length} total={serverTotal} entityLabel="stock movements" />
 
       {loading && items.length === 0 ? (
         <Center padding={6}><Spinner size="lg" label="Loading stock movements..." /></Center>
@@ -176,10 +202,29 @@ export function EquipmentAssignmentsPanel({
 }): JSX.Element {
   const toast = useToast();
   const [items, setItems] = useState<EquipmentAssignmentView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [accountSearch, setAccountSearch] = useState('');
+  const [debouncedAccountSearch, setDebouncedAccountSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedAccountSearch(accountSearch.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [accountSearch]);
+
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
   // Return dialog
   const [returningItem, setReturningItem] = useState<EquipmentAssignmentView | null>(null);
@@ -197,23 +242,36 @@ export function EquipmentAssignmentsPanel({
   const [replaceNote, setReplaceNote] = useState('');
 
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getEquipmentAssignments({
-        accountId: accountSearch.trim() || undefined,
+        accountId: debouncedAccountSearch || undefined,
         status: statusFilter,
       });
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setItems(data);
+      setServerTotal(getCollectionTotalCount(data));
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof ApiError ? err.message : 'Unable to load equipment assignments.');
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [accountSearch, statusFilter]);
+  }, [debouncedAccountSearch, statusFilter]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
   }, [load, refreshTrigger]);
 
   async function handleReturnConfirm() {
@@ -239,12 +297,12 @@ export function EquipmentAssignmentsPanel({
   async function handleReplaceConfirm() {
     if (!replacingItem) return;
     const prodId = Number(newProductId);
-    const fee = Number(replacementFee || '0');
+    const fee = Number(replacementFee.trim() || '0');
     if (!Number.isInteger(prodId) || prodId <= 0) {
       setDialogError('Select a replacement equipment product.');
       return;
     }
-    if (Number.isNaN(fee) || fee < 0) {
+    if (!Number.isFinite(fee) || fee < 0) {
       setDialogError('Replacement fee must be 0 or greater.');
       return;
     }
@@ -274,7 +332,7 @@ export function EquipmentAssignmentsPanel({
   }
 
   const rows = items as AssignmentRow[];
-  const pagination = useClientPagination(rows, { resetKey: `${statusFilter}|${accountSearch}` });
+  const pagination = useClientPagination(rows, { resetKey: `${statusFilter}|${debouncedAccountSearch}` });
 
   const columns: TableColumn<AssignmentRow>[] = [
     {
@@ -341,10 +399,17 @@ export function EquipmentAssignmentsPanel({
               variant="primary"
               label="Replace"
               onClick={() => {
+                const activeMatch = equipment.find((e) => e.active && e.id === a.productId);
                 setReplacingItem(a);
-                setNewProductId(String(a.productId));
+                setNewProductId(activeMatch ? String(activeMatch.id) : '');
                 setNewSerialNumber('');
-                setReplacementFee(String(equipment.find((e) => e.id === a.productId)?.replacementPrice ?? 0));
+                setReplacementFee(
+                  String(
+                    activeMatch?.replacementPrice ??
+                      equipment.find((e) => e.id === a.productId)?.replacementPrice ??
+                      0,
+                  ),
+                );
                 setRestockOld(false);
                 setReplaceNote('');
                 setDialogError(null);
@@ -388,6 +453,7 @@ export function EquipmentAssignmentsPanel({
       </HStack>
 
       <ApiErrorBanner title="Equipment assignments error" error={error} onDismiss={() => setError(null)} />
+      <ServerTruncationBanner shown={items.length} total={serverTotal} entityLabel="equipment assignments" />
 
       {loading && items.length === 0 ? (
         <Center padding={6}><Spinner size="lg" label="Loading equipment assignments..." /></Center>

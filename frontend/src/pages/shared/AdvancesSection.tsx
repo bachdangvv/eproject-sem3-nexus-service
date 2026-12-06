@@ -13,11 +13,19 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ApiErrorBanner, formatUsd } from '../../components/StatusViews';
-import { apiRequest } from '../../services/apiClient';
+import { ApiErrorBanner, formatUsd, ServerTruncationBanner } from '../../components/StatusViews';
+import { apiRequest, getCollectionTotalCount } from '../../services/apiClient';
+import { generateOperationId } from '../../services/paymentRetry';
 import type { AdvanceView, UserRole } from '../../types/nexus';
 
 type Action = 'Collection' | 'Allocation' | 'Refund';
+const ADVANCE_COLLECTIBLE_STATUSES = new Set([
+  'Feasible',
+  'PendingFinalBilling',
+  'ReadyForInstallation',
+  'InstallationSubmitted',
+  'Connected',
+]);
 const STATUS_LABELS: Record<string, string> = {
   NotConfigured: 'Advance policy not configured', NotRequired: 'No advance requested', Waived: 'Advance waived',
   Uncollected: 'Optional advance quoted', PartiallyCollected: 'Partially received', Available: 'Credit available',
@@ -42,8 +50,13 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
   role: UserRole; refreshTrigger?: number; onChanged?: () => void;
 }) {
   const [records, setRecords] = useState<AdvanceView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
+  const queryRef = useRef(query);
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,14 +77,17 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
     setLoading(true); setError(null);
     try {
       const data = await apiRequest<AdvanceView[]>(customer ? '/customer/advances' : `/advances?q=${encodeURIComponent(q.trim())}`);
-      if (ticket === sequence.current) setRecords(data);
+      if (ticket === sequence.current) {
+        setRecords(data);
+        setServerTotal(getCollectionTotalCount(data));
+      }
     } catch (err) { if (ticket === sequence.current) setError(err instanceof Error ? err.message : 'Could not load advances.'); }
     finally { if (ticket === sequence.current) setLoading(false); }
   }, [customer]);
   const cancelLoad = useCallback(() => { sequence.current++; }, []);
   useEffect(() => {
     let cancelled = false;
-    void Promise.resolve().then(() => { if (!cancelled) void load(); });
+    void Promise.resolve().then(() => { if (!cancelled) void load(queryRef.current); });
     return () => { cancelled = true; cancelLoad(); };
   }, [load, refreshTrigger, cancelLoad]);
   const record = records.find(r => r.orderId === selected);
@@ -80,7 +96,7 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
     const result: Array<{ value: Action; label: string }> = [];
     const closed = record.orderStatus === 'Cancelled' || record.orderStatus === 'NotFeasible' || record.connectionStatus === 'PermanentlyInactive';
     if ((role === 'Retail' || role === 'Billing') && record.perConnectionAmount != null && !closed &&
-        (record.orderStatus === 'Feasible' || record.orderStatus === 'Connected') && record.remainingToCollect > 0)
+        ADVANCE_COLLECTIBLE_STATUSES.has(record.orderStatus) && record.remainingToCollect > 0)
       result.push({ value: 'Collection', label: 'Record advance receipt' });
     if (role === 'Billing' && record.availableAmount > 0 && record.openInvoices.length > 0)
       result.push({ value: 'Allocation', label: 'Apply advance to invoice' });
@@ -104,7 +120,7 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
     const payload = { amount: value, reference: resolvedRef, note: resolvedNote,
       ...(activeAction === 'Allocation' ? { invoiceId: Number(invoiceId) } : { method }) };
     const signature = JSON.stringify({ order: record.orderId, action: activeAction, payload });
-    if (operation.current?.signature !== signature) operation.current = { signature, id: crypto.randomUUID() };
+    if (operation.current?.signature !== signature) operation.current = { signature, id: generateOperationId('adv') };
     const suffix = activeAction === 'Collection' ? 'collections' : activeAction === 'Allocation' ? 'allocations' : 'refunds';
     posting.current = true; setBusy(true); setError(null); setNotice(null);
     try {
@@ -115,8 +131,11 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
       setIsActionOpen(false);
       setNotice(`${activeAction} recorded for ${record.orderId}.`);
       setAmount(''); setReference(''); setNote('');
-      await load(query);
-      onChanged?.();
+      if (onChanged) {
+        onChanged();
+      } else {
+        await load(query);
+      }
     } catch (err) { setError(err instanceof Error ? err.message : 'Transaction not confirmed. Retry with the same details.'); }
     finally { posting.current = false; setBusy(false); }
   };
@@ -158,6 +177,7 @@ export function AdvancesSection({ role, refreshTrigger = 0, onChanged }: {
           </VStack>
 
           {!isActionOpen && <ApiErrorBanner title="Advance operation" error={error} onDismiss={() => setError(null)} />}
+          <ServerTruncationBanner shown={records.length} total={serverTotal} entityLabel="advance records" />
           {notice && <Text>{notice}</Text>}
 
           <HStack gap={3} vAlign="end" wrap="wrap">

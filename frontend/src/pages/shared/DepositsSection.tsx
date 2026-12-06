@@ -16,10 +16,11 @@ import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ApiErrorBanner, CopyableId, formatUsd, StatusLabel } from '../../components/StatusViews';
+import { ApiErrorBanner, CopyableId, formatUsd, ServerTruncationBanner, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { apiRequest } from '../../services/apiClient';
+import { apiRequest, getCollectionTotalCount } from '../../services/apiClient';
+import { generateOperationId } from '../../services/paymentRetry';
 import type { DepositView, UserRole } from '../../types/nexus';
 
 type Action = 'Collection' | 'Refund' | 'Reconciliation' | 'Cancel';
@@ -40,7 +41,7 @@ function depositStatusVariant(status: string): 'success' | 'warning' | 'error' |
 
 export function needsDepositAction(record: DepositView, role: UserRole): boolean {
   const canCollect =
-    (role === 'Retail' || role === 'Billing') &&
+    role === 'Billing' &&
     !record.needsReconciliation &&
     record.orderStatus === 'Feasible' &&
     !record.accountId &&
@@ -52,7 +53,7 @@ export function needsDepositAction(record: DepositView, role: UserRole): boolean
 
 function getDepositActions(record: DepositView, role: UserRole): Array<{ value: Action; label: string }> {
   const result: Array<{ value: Action; label: string }> = [];
-  if ((role === 'Retail' || role === 'Billing') && !record.needsReconciliation &&
+  if (role === 'Billing' && !record.needsReconciliation &&
       record.orderStatus === 'Feasible' && !record.accountId && record.remainingToCollect > 0)
     result.push({ value: 'Collection', label: 'Record deposit receipt' });
   if (role === 'Billing' && record.refundableAmount > 0)
@@ -91,10 +92,16 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
   onChanged?: () => void;
 }) {
   const customer = role === 'Customer';
+  const hasQueueActions = role === 'Billing';
   const [records, setRecords] = useState<DepositView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [selected, setSelected] = useState('');
-  const [queueFilter, setQueueFilter] = useState<'pending' | 'all'>(customer ? 'all' : 'pending');
+  const [queueFilter, setQueueFilter] = useState<'pending' | 'all'>(hasQueueActions ? 'pending' : 'all');
   const [query, setQuery] = useState('');
+  const queryRef = useRef(query);
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -115,7 +122,10 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     setError(null);
     try {
       const data = await apiRequest<DepositView[]>(customer ? '/customer/deposits' : `/deposits?q=${encodeURIComponent(q.trim())}`);
-      if (ticket === sequence.current) setRecords(data);
+      if (ticket === sequence.current) {
+        setRecords(data);
+        setServerTotal(getCollectionTotalCount(data));
+      }
     } catch (err) {
       if (ticket === sequence.current) setError(err instanceof Error ? err.message : 'Could not load deposits.');
     } finally { if (ticket === sequence.current) setLoading(false); }
@@ -123,7 +133,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
   const cancelLoad = useCallback(() => { sequence.current++; }, []);
   useEffect(() => {
     let cancelled = false;
-    void Promise.resolve().then(() => { if (!cancelled) void load(); });
+    void Promise.resolve().then(() => { if (!cancelled) void load(queryRef.current); });
     return () => { cancelled = true; cancelLoad(); };
   }, [load, refreshTrigger, cancelLoad]);
 
@@ -136,10 +146,10 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     [sortedRecords, role],
   );
   const visibleRecords = useMemo(
-    () => (!customer && queueFilter === 'pending' ? sortedRecords.filter(r => needsDepositAction(r, role)) : sortedRecords),
-    [customer, queueFilter, sortedRecords, role],
+    () => (hasQueueActions && queueFilter === 'pending' ? sortedRecords.filter(r => needsDepositAction(r, role)) : sortedRecords),
+    [hasQueueActions, queueFilter, sortedRecords, role],
   );
-  const { page, pageSize, totalItems, setPage, setPageSize, paginatedItems } = useClientPagination(visibleRecords, {
+  const { page, pageSize, totalItems, rowIndexStart, setPage, setPageSize, paginatedItems } = useClientPagination(visibleRecords, {
     defaultPageSize: 10,
     resetKey: queueFilter,
   });
@@ -178,7 +188,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
       ? { collectedAmount: value, refundedAmount: returned, reference: resolvedRef, note: resolvedNote }
       : { amount: value, method, reference: resolvedRef, note: resolvedNote };
     const signature = JSON.stringify({ order: record.orderId, action: activeAction, payload });
-    if (operation.current?.signature !== signature) operation.current = { signature, id: crypto.randomUUID() };
+    if (operation.current?.signature !== signature) operation.current = { signature, id: generateOperationId('dep') };
     const suffix = activeAction === 'Collection' ? 'collections' : activeAction === 'Refund' ? 'refunds' : 'reconcile';
     posting.current = true;
     setBusy(true);
@@ -192,8 +202,11 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
       setIsActionOpen(false);
       setNotice(`${activeAction} recorded for ${record.orderId}.`);
       setAmount(''); setReference(''); setNote('');
-      await load(query);
-      onChanged?.();
+      if (onChanged) {
+        onChanged();
+      } else {
+        await load(query);
+      }
     } catch (err) { setError(err instanceof Error ? err.message : 'The transaction was not confirmed. Retry with the same details.'); }
     finally { posting.current = false; setBusy(false); }
   };
@@ -336,10 +349,14 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
           <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
             <VStack gap={0.5}>
               <Heading level={2}>Security Deposits</Heading>
-              <Text type="supporting">Deposit receipts and refunds are separate from service invoices. Activation requires the full deposit or a waiver.</Text>
+              <Text type="supporting">
+                {role === 'Retail'
+                  ? 'Submit Stage 1 security deposits from the Orders tab for Billing confirmation. Billing records legacy deposit receipts and refunds here.'
+                  : 'Deposit receipts and refunds are separate from service invoices. Activation requires the full deposit or a waiver.'}
+              </Text>
             </VStack>
 
-            {!customer && (
+            {hasQueueActions && (
               <SegmentedControl
                 label="Deposit queue filter"
                 value={queueFilter}
@@ -376,7 +393,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
 
           {loading && <Text>Loading deposit records…</Text>}
           {!loading && visibleRecords.length === 0 && (
-            !customer && queueFilter === 'pending' && records.length > 0 ? (
+            hasQueueActions && queueFilter === 'pending' && records.length > 0 ? (
               <Card variant="muted" padding={4}>
                 <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
                   <Text>All security deposits are up to date — no pending collection, refund, or reconciliation.</Text>
@@ -390,7 +407,15 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
 
           {!loading && visibleRecords.length > 0 && (
             <VStack gap={3}>
-              <Table columns={columns} data={rows} />
+              <ServerTruncationBanner shown={records.length} total={serverTotal} entityLabel="deposit records" />
+              <Table
+                aria-label="Security Deposits"
+                idKey="id"
+                columns={columns}
+                data={rows}
+                rowIndexStart={rowIndexStart}
+                rowCount={totalItems}
+              />
               <TablePaginationFooter
                 page={page}
                 pageSize={pageSize}

@@ -15,7 +15,6 @@
     "@astryxdesign/theme-neutral": "^0.7.16",
     "@nexus/theme-vercel": "file:./themes/theme-vercel",
     "@stylexjs/stylex": "^0.19.2",
-    "lucide-react": "^1.74.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

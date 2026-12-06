@@ -2,21 +2,22 @@
  * Step 4 (Technical): Field Survey Queue (SurveyPending) and structured Survey Report submission
  * with proposed materials, recommended hardware, and optional file attachment archived in CustomerDocuments.
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -30,6 +31,8 @@ import {
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
+import { TablePaginationFooter } from '../../components/TablePagination';
+import { useClientPagination } from '../../hooks/useClientPagination';
 import { getTechnicalEquipment } from '../../services/inventoryApi';
 import { getTechnicalWorkflowQueue, submitSurveyReport } from '../../services/orderWorkflowApi';
 import type { EquipmentStockView, OrderWorkflowView } from '../../types/nexus';
@@ -37,11 +40,24 @@ import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import type { TechnicalSectionProps } from './technicalTypes';
 
 interface MaterialDraft {
+  uid: string;
   itemName: string;
   unit: string;
   quantity: string;
   unitPrice: string;
   note: string;
+}
+
+type SurveyQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+
+const USD_AMOUNT_REGEX = /^\d+(\.\d{1,2})?$/;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function parseNonNegativeUsd(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !USD_AMOUNT_REGEX.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
 export function TechnicalAssessmentsSection({
@@ -70,7 +86,19 @@ export function TechnicalAssessmentsSection({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const nextMaterialUidRef = useRef(1);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     onRefreshingChange(true);
     setError(null);
@@ -79,20 +107,37 @@ export function TechnicalAssessmentsSection({
         getTechnicalWorkflowQueue('survey'),
         getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
       ]);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setQueue(ordersData);
       setProducts(equipData.filter((p) => p.active));
       onCountChange(ordersData.length);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load field survey queue.');
     } finally {
-      setLoading(false);
-      onRefreshingChange(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+        onRefreshingChange(false);
+      }
     }
   }, [onCountChange, onRefreshingChange]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
   }, [load, refreshTrigger]);
+
+  const queueRows: SurveyQueueRow[] = useMemo(
+    () => queue.map((wf) => ({ ...wf, code: wf.order.code })),
+    [queue],
+  );
+  const pagination = useClientPagination(queueRows, { defaultPageSize: 10 });
 
   const openSurveyModal = (wf: OrderWorkflowView) => {
     setActiveOrder(wf);
@@ -110,47 +155,90 @@ export function TechnicalAssessmentsSection({
   };
 
   const addMaterialRow = () => {
+    const uid = `mat-${nextMaterialUidRef.current++}`;
     setMaterials((prev) => [
       ...prev,
-      { itemName: '', unit: 'm', quantity: '10', unitPrice: '1.50', note: '' },
+      { uid, itemName: '', unit: 'm', quantity: '10', unitPrice: '1.50', note: '' },
     ]);
   };
 
-  const updateMaterialRow = (index: number, patch: Partial<MaterialDraft>) => {
-    setMaterials((prev) => prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
+  const updateMaterialRow = (uid: string, patch: Partial<Omit<MaterialDraft, 'uid'>>) => {
+    setMaterials((prev) => prev.map((row) => (row.uid === uid ? { ...row, ...patch } : row)));
   };
 
-  const removeMaterialRow = (index: number) => {
-    setMaterials((prev) => prev.filter((_, idx) => idx !== index));
+  const removeMaterialRow = (uid: string) => {
+    setMaterials((prev) => prev.filter((row) => row.uid !== uid));
   };
 
   const handleSubmit = async () => {
     if (!activeOrder) return;
+
+    let parsedDistance: number | null = null;
+    if (distanceMeters.trim()) {
+      const dist = Number(distanceMeters.trim());
+      if (!Number.isFinite(dist) || dist < 0) {
+        setSubmitError('Loop / Cable Distance must be a valid non-negative number.');
+        return;
+      }
+      parsedDistance = dist;
+    }
+
+    const equipFee = parseNonNegativeUsd(proposedEquipmentFee);
+    if (equipFee === null) {
+      setSubmitError('Proposed Equipment Surcharge must be a valid non-negative USD amount (up to 2 decimals).');
+      return;
+    }
+    const installFee = parseNonNegativeUsd(proposedInstallationFee);
+    if (installFee === null) {
+      setSubmitError('Proposed Installation Fee must be a valid non-negative USD amount (up to 2 decimals).');
+      return;
+    }
+
+    const cleanedMaterials: Array<{
+      itemName: string;
+      unit: string;
+      quantity: number;
+      unitPrice: number;
+      note: string | null;
+    }> = [];
+    for (const m of materials) {
+      const itemName = m.itemName.trim();
+      if (!itemName) continue;
+      const qty = Number(m.quantity.trim());
+      if (!m.quantity.trim() || !Number.isFinite(qty) || qty <= 0) {
+        setSubmitError(`Quantity for material "${itemName}" must be a positive number.`);
+        return;
+      }
+      const unitPrice = parseNonNegativeUsd(m.unitPrice);
+      if (unitPrice === null) {
+        setSubmitError(`Unit price for material "${itemName}" must be a valid non-negative USD amount (up to 2 decimals).`);
+        return;
+      }
+      cleanedMaterials.push({
+        itemName,
+        unit: m.unit.trim() || 'unit',
+        quantity: qty,
+        unitPrice,
+        note: m.note.trim() || null,
+      });
+    }
+
     setSubmitting(true);
     setSubmitError(null);
     try {
       const needsLandline =
         activeOrder.order.request.type === 'D' && !activeOrder.order.request.hasNexusLandline;
-      const cleanedMaterials = materials
-        .filter((m) => m.itemName.trim().length > 0)
-        .map((m) => ({
-          itemName: m.itemName.trim(),
-          unit: m.unit.trim() || 'unit',
-          quantity: Number(m.quantity) || 1,
-          unitPrice: Number(m.unitPrice) || 0,
-          note: m.note.trim() || null,
-        }));
 
       await submitSurveyReport(
         activeOrder.order.code,
         {
-          distanceMeters: distanceMeters.trim() ? Number(distanceMeters) : null,
+          distanceMeters: parsedDistance,
           distanceOk,
           serverAvailable,
           landlineFeasible: needsLandline ? landlineFeasible : null,
           recommendedProductId: recommendedProductId ? Number(recommendedProductId) : null,
-          proposedEquipmentFee: Math.max(0, Number(proposedEquipmentFee) || 0),
-          proposedInstallationFee: Math.max(0, Number(proposedInstallationFee) || 0),
+          proposedEquipmentFee: equipFee,
+          proposedInstallationFee: installFee,
           siteNotes: siteNotes.trim(),
           materials: cleanedMaterials,
         },
@@ -168,6 +256,85 @@ export function TechnicalAssessmentsSection({
     }
   };
 
+  const columns: TableColumn<SurveyQueueRow>[] = [
+    {
+      key: 'code',
+      header: 'Order',
+      width: pixel(215),
+      renderCell: (wf) => {
+        const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+        return (
+          <VStack gap={1}>
+            <CopyableId value={wf.order.code} label="Order Code" />
+            <HStack gap={1.5} vAlign="center" wrap="wrap">
+              <ServiceTypeToken type={wf.order.request.type} />
+              <OrderStatusPill status={wf.order.status} />
+              {lastSurvey?.decision === 'RejectedForResurvey' && (
+                <Token size="sm" color="red" label="Re-Survey Requested" />
+              )}
+            </HStack>
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'customer',
+      header: 'Customer & Address',
+      width: proportional(1.4, { minWidth: 200 }),
+      renderCell: (wf) => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{wf.order.request.customerName}</Text>
+          <Text type="supporting">
+            {`${wf.order.request.address} (City ${wf.order.request.cityCode})`}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'plan',
+      header: 'Plan & Requested Equipment',
+      width: proportional(1.5, { minWidth: 210 }),
+      renderCell: (wf) => {
+        const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+        return (
+          <VStack gap={0.5}>
+            <Text hasTabularNumbers>
+              {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1}`}
+            </Text>
+            <Text type="supporting" hasTabularNumbers>
+              {`Equipment: ${wf.requestedProductName || 'None'} · Deposit Confirmed: ${formatUsd(wf.depositCollected)}`}
+            </Text>
+            {lastSurvey?.reviewNote && (
+              <Text type="supporting">{`Tech Lead note: ${lastSurvey.reviewNote}`}</Text>
+            )}
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(215),
+      align: 'end',
+      renderCell: (wf) => (
+        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
+          <Button
+            size="sm"
+            variant="secondary"
+            label="Workflow"
+            onClick={() => setDrawerCode(wf.order.code)}
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            label="Submit Survey"
+            onClick={() => openSurveyModal(wf)}
+          />
+        </HStack>
+      ),
+    },
+  ];
+
   return (
     <VStack gap={4}>
       <ApiErrorBanner title="Survey queue error" error={error} onDismiss={() => setError(null)} />
@@ -182,55 +349,28 @@ export function TechnicalAssessmentsSection({
           <EmptyState title="No pending surveys" icon={<Icon icon="info" />} />
         </Card>
       ) : (
-        <VStack gap={3}>
-          {queue.map((wf) => {
-            const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
-            return (
-              <Card key={wf.order.code} padding={4}>
-                <VStack gap={3}>
-                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                    <HStack gap={2} vAlign="center" wrap="wrap">
-                      <CopyableId value={wf.order.code} label="Order Code" />
-                      <ServiceTypeToken type={wf.order.request.type} />
-                      <OrderStatusPill status={wf.order.status} />
-                      {lastSurvey?.decision === 'RejectedForResurvey' && (
-                        <Token size="sm" color="red" label="Re-Survey Requested" />
-                      )}
-                    </HStack>
-                    <HStack gap={2} wrap="wrap">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label="Workflow"
-                        onClick={() => setDrawerCode(wf.order.code)}
-                      />
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        label="Submit Survey"
-                        onClick={() => openSurveyModal(wf)}
-                      />
-                    </HStack>
-                  </HStack>
-
-                  <MetadataList columns={2}>
-                    <MetadataListItem label="Customer & Address">
-                      {`${wf.order.request.customerName} · ${wf.order.request.address} (City ${wf.order.request.cityCode})`}
-                    </MetadataListItem>
-                    <MetadataListItem label="Plan & Requested Equipment">
-                      {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1} · Equipment: ${wf.requestedProductName || 'None'} · Deposit Confirmed: ${formatUsd(wf.depositCollected)}`}
-                    </MetadataListItem>
-                    {lastSurvey?.reviewNote && (
-                      <MetadataListItem label="Tech Lead Re-Survey Note">
-                        {lastSurvey.reviewNote}
-                      </MetadataListItem>
-                    )}
-                  </MetadataList>
-                </VStack>
-              </Card>
-            );
-          })}
-        </VStack>
+        <Card padding={4}>
+          <VStack gap={3}>
+            <Table<SurveyQueueRow>
+              aria-label="Pending Field Surveys"
+              idKey="code"
+              density="compact"
+              dividers="rows"
+              columns={columns}
+              data={pagination.paginatedItems}
+              rowIndexStart={pagination.rowIndexStart}
+              rowCount={pagination.totalItems}
+            />
+            <TablePaginationFooter
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              label="Field survey queue pagination"
+            />
+          </VStack>
+        </Card>
       )}
 
       {/* Step 4 Survey Report Dialog */}
@@ -329,38 +469,38 @@ export function TechnicalAssessmentsSection({
                       />
                     </HStack>
 
-                    {materials.map((m, idx) => (
-                      <VStack key={idx} gap={2}>
+                    {materials.map((m) => (
+                      <VStack key={m.uid} gap={2}>
                         <Grid columns={{ minWidth: 160, max: 2 }} gap={2} align="end">
                           <TextInput
                             label="Material Name"
                             placeholder="e.g. Drop Fiber Cable"
                             value={m.itemName}
-                            onChange={(v) => updateMaterialRow(idx, { itemName: v })}
+                            onChange={(v) => updateMaterialRow(m.uid, { itemName: v })}
                           />
                           <Grid columns={{ minWidth: 70, max: 4 }} gap={2} align="end">
                             <TextInput
                               label="Unit"
                               value={m.unit}
-                              onChange={(v) => updateMaterialRow(idx, { unit: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { unit: v })}
                             />
                             <TextInput
                               label="Qty"
                               inputMode="decimal"
                               value={m.quantity}
-                              onChange={(v) => updateMaterialRow(idx, { quantity: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { quantity: v })}
                             />
                             <TextInput
                               label="Price ($)"
                               inputMode="decimal"
                               value={m.unitPrice}
-                              onChange={(v) => updateMaterialRow(idx, { unitPrice: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { unitPrice: v })}
                             />
                             <Button
                               size="sm"
                               variant="secondary"
                               label="Remove"
-                              onClick={() => removeMaterialRow(idx)}
+                              onClick={() => removeMaterialRow(m.uid)}
                             />
                           </Grid>
                         </Grid>
@@ -374,14 +514,20 @@ export function TechnicalAssessmentsSection({
                       placeholder="Cable routing, junction box, or site notes..."
                     />
 
-                    <VStack gap={1}>
-                      <Text type="supporting">Attachment (Photo / PDF)</Text>
-                      <input
-                        type="file"
-                        accept=".pdf,image/jpeg,image/png,image/webp"
-                        onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
-                      />
-                    </VStack>
+                    <FileInput
+                      label="Attachment (Photo / PDF)"
+                      mode="dropzone"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                      maxSize={MAX_ATTACHMENT_BYTES}
+                      description="Optional. Max 10 MB (PDF, JPG, PNG, WEBP)."
+                      value={attachmentFile}
+                      onChange={(fileOrFiles) =>
+                        setAttachmentFile(
+                          Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
+                        )
+                      }
+                      width="100%"
+                    />
                   </FormLayout>
                 </VStack>
               )}

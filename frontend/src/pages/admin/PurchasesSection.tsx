@@ -584,7 +584,7 @@ export function PurchasesSection({
                         label={`Create PO (${Math.max(d.shortage, 1)})`}
                         onClick={() => {
                           setCreateForm({
-                            vendorId: vendors[0]?.id ?? 0,
+                            vendorId: activeVendors[0]?.id ?? 0,
                             productId: d.productId,
                             quantityText: String(Math.max(d.shortage, 1)),
                             unitPriceText: d.replacementPrice > 0 ? String(d.replacementPrice) : '',

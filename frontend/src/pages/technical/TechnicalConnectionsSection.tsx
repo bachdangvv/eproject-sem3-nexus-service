@@ -2,21 +2,22 @@
  * Step 7 (Technical): Field Installation Queue (ReadyForInstallation) and structured Installation & Handover Report
  * submission with equipment serial, delivered materials, signal test, and optional attachment archived in CustomerDocuments.
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -30,6 +31,8 @@ import {
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
+import { TablePaginationFooter } from '../../components/TablePagination';
+import { useClientPagination } from '../../hooks/useClientPagination';
 import { getTechnicalEquipment } from '../../services/inventoryApi';
 import {
   getTechnicalWorkflowQueue,
@@ -40,11 +43,16 @@ import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import type { TechnicalSectionProps } from './technicalTypes';
 
 interface DeliveredMaterialDraft {
+  uid: string;
   itemName: string;
   unit: string;
   quantity: string;
   note: string;
 }
+
+type InstallationQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export function TechnicalConnectionsSection({
   refreshTrigger,
@@ -74,7 +82,19 @@ export function TechnicalConnectionsSection({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const nextMaterialUidRef = useRef(1);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     onRefreshingChange(true);
     setError(null);
@@ -83,20 +103,37 @@ export function TechnicalConnectionsSection({
         getTechnicalWorkflowQueue('installation'),
         getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
       ]);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setQueue(ordersData);
       setProducts(equipData.filter((p) => p.active));
       onCountChange(ordersData.length);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load installation queue.');
     } finally {
-      setLoading(false);
-      onRefreshingChange(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+        onRefreshingChange(false);
+      }
     }
   }, [onCountChange, onRefreshingChange]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+      requestSeqRef.current += 1;
+    };
   }, [load, refreshTrigger]);
+
+  const queueRows: InstallationQueueRow[] = useMemo(
+    () => queue.map((wf) => ({ ...wf, code: wf.order.code })),
+    [queue],
+  );
+  const pagination = useClientPagination(queueRows, { defaultPageSize: 10 });
 
   const openInstallModal = (wf: OrderWorkflowView) => {
     const approvedSurvey = wf.surveyReports
@@ -118,6 +155,7 @@ export function TechnicalConnectionsSection({
       (approvedSurvey?.materials ?? [])
         .filter((m) => m.approvedQuantity > 0)
         .map((m) => ({
+          uid: `dmat-${nextMaterialUidRef.current++}`,
           itemName: m.itemName,
           unit: m.unit,
           quantity: String(m.approvedQuantity),
@@ -129,42 +167,79 @@ export function TechnicalConnectionsSection({
   };
 
   const addMaterialRow = () => {
-    setMaterials((prev) => [...prev, { itemName: '', unit: 'unit', quantity: '1', note: '' }]);
+    const uid = `dmat-${nextMaterialUidRef.current++}`;
+    setMaterials((prev) => [...prev, { uid, itemName: '', unit: 'unit', quantity: '1', note: '' }]);
   };
 
-  const updateMaterialRow = (index: number, patch: Partial<DeliveredMaterialDraft>) => {
-    setMaterials((prev) => prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
+  const updateMaterialRow = (uid: string, patch: Partial<Omit<DeliveredMaterialDraft, 'uid'>>) => {
+    setMaterials((prev) => prev.map((row) => (row.uid === uid ? { ...row, ...patch } : row)));
   };
 
-  const removeMaterialRow = (index: number) => {
-    setMaterials((prev) => prev.filter((_, idx) => idx !== index));
+  const removeMaterialRow = (uid: string) => {
+    setMaterials((prev) => prev.filter((row) => row.uid !== uid));
   };
 
   const handleSubmit = async () => {
     if (!activeOrder) return;
+
+    const repName = customerRep.trim();
+    if (!repName) {
+      setSubmitError('Customer Representative Name is required.');
+      return;
+    }
+
+    const parsedEqQty = Number(equipmentQuantity.trim());
+    if (!equipmentQuantity.trim() || !Number.isInteger(parsedEqQty) || parsedEqQty < 1) {
+      setSubmitError('Equipment Quantity must be a positive whole number.');
+      return;
+    }
+
+    let parsedSpeed: number | null = null;
+    if (measuredSpeedKbps.trim()) {
+      const speed = Number(measuredSpeedKbps.trim());
+      if (!Number.isInteger(speed) || speed < 1) {
+        setSubmitError('Measured Speed (Kbps) must be a positive whole number.');
+        return;
+      }
+      parsedSpeed = speed;
+    }
+
+    const cleanedMaterials: Array<{
+      itemName: string;
+      unit: string;
+      quantity: number;
+      note: string | null;
+    }> = [];
+    for (const m of materials) {
+      const itemName = m.itemName.trim();
+      if (!itemName) continue;
+      const qty = Number(m.quantity.trim());
+      if (!m.quantity.trim() || !Number.isFinite(qty) || qty <= 0) {
+        setSubmitError(`Quantity for material "${itemName}" must be a positive number.`);
+        return;
+      }
+      cleanedMaterials.push({
+        itemName,
+        unit: m.unit.trim() || 'unit',
+        quantity: qty,
+        note: m.note.trim() || null,
+      });
+    }
+
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const cleanedMaterials = materials
-        .filter((m) => m.itemName.trim().length > 0)
-        .map((m) => ({
-          itemName: m.itemName.trim(),
-          unit: m.unit.trim() || 'unit',
-          quantity: Number(m.quantity) || 1,
-          note: m.note.trim() || null,
-        }));
-
       await submitInstallationReport(
         activeOrder.order.code,
         {
           assignedProductId: assignedProductId ? Number(assignedProductId) : null,
           serialNumber: serialNumber.trim() || null,
-          equipmentQuantity: Math.max(1, Number(equipmentQuantity) || 1),
+          equipmentQuantity: parsedEqQty,
           portOrLineCode: portOrLineCode.trim() || null,
           signalTestPassed,
-          measuredSpeedKbps: measuredSpeedKbps.trim() ? Number(measuredSpeedKbps) : null,
+          measuredSpeedKbps: parsedSpeed,
           signalNote: signalNote.trim(),
-          customerRepresentative: customerRep.trim(),
+          customerRepresentative: repName,
           customerAccepted,
           handoverNote: handoverNote.trim(),
           materials: cleanedMaterials,
@@ -183,6 +258,86 @@ export function TechnicalConnectionsSection({
     }
   };
 
+  const columns: TableColumn<InstallationQueueRow>[] = [
+    {
+      key: 'code',
+      header: 'Order',
+      width: pixel(215),
+      renderCell: (wf) => {
+        const lastInstall = wf.installationReports[wf.installationReports.length - 1];
+        return (
+          <VStack gap={1}>
+            <CopyableId value={wf.order.code} label="Order Code" />
+            <HStack gap={1.5} vAlign="center" wrap="wrap">
+              <ServiceTypeToken type={wf.order.request.type} />
+              <OrderStatusPill status={wf.order.status} />
+              {lastInstall?.decision === 'RejectedForRework' && (
+                <Token size="sm" color="red" label="Rework Requested" />
+              )}
+            </HStack>
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'customer',
+      header: 'Customer & Address',
+      width: proportional(1.4, { minWidth: 200 }),
+      renderCell: (wf) => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{wf.order.request.customerName}</Text>
+          <Text type="supporting">
+            {`${wf.order.request.address} (City ${wf.order.request.cityCode})`}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'equipment',
+      header: 'Approved Equipment & Stage 2',
+      width: proportional(1.5, { minWidth: 210 }),
+      renderCell: (wf) => {
+        const lastInstall = wf.installationReports[wf.installationReports.length - 1];
+        const approvedSurvey = wf.surveyReports.filter((r) => r.decision === 'Approved').slice(-1)[0];
+        return (
+          <VStack gap={0.5}>
+            <Text hasTabularNumbers>
+              {`${approvedSurvey?.recommendedProductName || wf.requestedProductName || 'None'} × ${wf.order.request.connectionCount ?? 1}`}
+            </Text>
+            <Text type="supporting" hasTabularNumbers>
+              {`Stage 2 Paid: ${formatUsd(wf.additionalChargePaid)}`}
+            </Text>
+            {lastInstall?.reviewNote && (
+              <Text type="supporting">{`Tech Lead rework note: ${lastInstall.reviewNote}`}</Text>
+            )}
+          </VStack>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(235),
+      align: 'end',
+      renderCell: (wf) => (
+        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
+          <Button
+            size="sm"
+            variant="secondary"
+            label="Workflow"
+            onClick={() => setDrawerCode(wf.order.code)}
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            label="Submit Installation"
+            onClick={() => openInstallModal(wf)}
+          />
+        </HStack>
+      ),
+    },
+  ];
+
   return (
     <VStack gap={4}>
       <ApiErrorBanner title="Installation queue error" error={error} onDismiss={() => setError(null)} />
@@ -197,56 +352,28 @@ export function TechnicalConnectionsSection({
           <EmptyState title="No pending installations" icon={<Icon icon="info" />} />
         </Card>
       ) : (
-        <VStack gap={3}>
-          {queue.map((wf) => {
-            const lastInstall = wf.installationReports[wf.installationReports.length - 1];
-            const approvedSurvey = wf.surveyReports.filter((r) => r.decision === 'Approved').slice(-1)[0];
-            return (
-              <Card key={wf.order.code} padding={4}>
-                <VStack gap={3}>
-                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                    <HStack gap={2} vAlign="center" wrap="wrap">
-                      <CopyableId value={wf.order.code} label="Order Code" />
-                      <ServiceTypeToken type={wf.order.request.type} />
-                      <OrderStatusPill status={wf.order.status} />
-                      {lastInstall?.decision === 'RejectedForRework' && (
-                        <Token size="sm" color="red" label="Rework Requested" />
-                      )}
-                    </HStack>
-                    <HStack gap={2} wrap="wrap">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label="Workflow"
-                        onClick={() => setDrawerCode(wf.order.code)}
-                      />
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        label="Submit Installation"
-                        onClick={() => openInstallModal(wf)}
-                      />
-                    </HStack>
-                  </HStack>
-
-                  <MetadataList columns={2}>
-                    <MetadataListItem label="Customer & Address">
-                      {`${wf.order.request.customerName} · ${wf.order.request.address} (City ${wf.order.request.cityCode})`}
-                    </MetadataListItem>
-                    <MetadataListItem label="Approved Equipment & Stage 2 Settled">
-                      {`${approvedSurvey?.recommendedProductName || wf.requestedProductName || 'None'} × ${wf.order.request.connectionCount ?? 1} · Stage 2 Paid: ${formatUsd(wf.additionalChargePaid)}`}
-                    </MetadataListItem>
-                    {lastInstall?.reviewNote && (
-                      <MetadataListItem label="Tech Lead Rework Note">
-                        {lastInstall.reviewNote}
-                      </MetadataListItem>
-                    )}
-                  </MetadataList>
-                </VStack>
-              </Card>
-            );
-          })}
-        </VStack>
+        <Card padding={4}>
+          <VStack gap={3}>
+            <Table<InstallationQueueRow>
+              aria-label="Pending Installations"
+              idKey="code"
+              density="compact"
+              dividers="rows"
+              columns={columns}
+              data={pagination.paginatedItems}
+              rowIndexStart={pagination.rowIndexStart}
+              rowCount={pagination.totalItems}
+            />
+            <TablePaginationFooter
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              label="Installation queue pagination"
+            />
+          </VStack>
+        </Card>
       )}
 
       {/* Step 7 Installation Report Dialog */}
@@ -358,36 +485,36 @@ export function TechnicalConnectionsSection({
                       />
                     </HStack>
 
-                    {materials.map((m, idx) => (
-                      <VStack key={idx} gap={2}>
+                    {materials.map((m) => (
+                      <VStack key={m.uid} gap={2}>
                         <Grid columns={{ minWidth: 160, max: 2 }} gap={2} align="end">
                           <TextInput
                             label="Material Name"
                             value={m.itemName}
-                            onChange={(v) => updateMaterialRow(idx, { itemName: v })}
+                            onChange={(v) => updateMaterialRow(m.uid, { itemName: v })}
                           />
                           <Grid columns={{ minWidth: 70, max: 4 }} gap={2} align="end">
                             <TextInput
                               label="Unit"
                               value={m.unit}
-                              onChange={(v) => updateMaterialRow(idx, { unit: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { unit: v })}
                             />
                             <TextInput
                               label="Qty"
                               inputMode="decimal"
                               value={m.quantity}
-                              onChange={(v) => updateMaterialRow(idx, { quantity: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { quantity: v })}
                             />
                             <TextInput
                               label="Note"
                               value={m.note}
-                              onChange={(v) => updateMaterialRow(idx, { note: v })}
+                              onChange={(v) => updateMaterialRow(m.uid, { note: v })}
                             />
                             <Button
                               size="sm"
                               variant="secondary"
                               label="Remove"
-                              onClick={() => removeMaterialRow(idx)}
+                              onClick={() => removeMaterialRow(m.uid)}
                             />
                           </Grid>
                         </Grid>
@@ -401,14 +528,20 @@ export function TechnicalConnectionsSection({
                       placeholder="Location, Wi-Fi setup, or handover notes..."
                     />
 
-                    <VStack gap={1}>
-                      <Text type="supporting">Attachment (Photo / PDF)</Text>
-                      <input
-                        type="file"
-                        accept=".pdf,image/jpeg,image/png,image/webp"
-                        onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
-                      />
-                    </VStack>
+                    <FileInput
+                      label="Attachment (Photo / PDF)"
+                      mode="dropzone"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                      maxSize={MAX_ATTACHMENT_BYTES}
+                      description="Optional. Max 10 MB (PDF, JPG, PNG, WEBP)."
+                      value={attachmentFile}
+                      onChange={(fileOrFiles) =>
+                        setAttachmentFile(
+                          Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
+                        )
+                      }
+                      width="100%"
+                    />
                   </FormLayout>
                 </VStack>
               )}

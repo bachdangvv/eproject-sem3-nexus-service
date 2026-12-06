@@ -21,10 +21,12 @@ import {
   ApiErrorBanner,
   CopyableId,
   OrderStatusPill,
+  ServerTruncationBanner,
   ServiceTypeToken,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import { getOrders, searchOrders } from '../../services/operationsApi';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
@@ -47,6 +49,7 @@ export function TechnicalOrdersSection({
   onRefreshingChange,
 }: TechnicalSectionProps): JSX.Element {
   const [orders, setOrders] = useState<OrderView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -110,6 +113,7 @@ export function TechnicalOrdersSection({
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setOrders(data);
+        setServerTotal(getCollectionTotalCount(data));
         onCountChange(data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -150,6 +154,7 @@ export function TechnicalOrdersSection({
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setOrders(data);
+        setServerTotal(getCollectionTotalCount(data));
         onCountChange(data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -187,6 +192,7 @@ export function TechnicalOrdersSection({
     isAdvancedSearchActive,
     refreshTrigger,
     runAdvancedSearchQuery,
+    searchExecutionId,
     statusFilter,
   ]);
 
@@ -207,19 +213,16 @@ export function TechnicalOrdersSection({
       .map((order) => ({ ...order }));
   }, [orders, trimmedSearch]);
 
-  const handleExecuteAdvancedSearch = async (filters: OrderAdvancedSearchFilters) => {
+  const handleExecuteAdvancedSearch = (filters: OrderAdvancedSearchFilters) => {
+    setAdvancedFilters(filters);
     setIsAdvancedSearchActive(true);
-    await runAdvancedSearchQuery(filters, statusFilter, false);
-    if (isMountedRef.current) {
-      setSearchExecutionId((c) => c + 1);
-    }
+    setSearchExecutionId((c) => c + 1);
   };
 
   const handleResetAdvancedSearch = () => {
     setIsAdvancedSearchActive(false);
     setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
     setSearchExecutionId((c) => c + 1);
-    void fetchOrders(statusFilter, exactServerCode, false);
   };
 
   const hasActiveAdvancedFilters = Boolean(
@@ -231,7 +234,8 @@ export function TechnicalOrdersSection({
       advancedFilters.phone.trim(),
   );
 
-  const hasAnyFilter = statusFilter !== 'ALL' || Boolean(trimmedSearch) || hasActiveAdvancedFilters;
+  const hasAnyFilter =
+    statusFilter !== 'ALL' || Boolean(trimmedSearch) || hasActiveAdvancedFilters || isAdvancedSearchActive;
 
   const pagination = useClientPagination(filteredOrders, {
     resetKey: `${statusFilter}::${trimmedSearch.toLowerCase()}::${searchExecutionId}`,
@@ -342,7 +346,7 @@ export function TechnicalOrdersSection({
           <OrderAdvancedSearchPanel
             filters={advancedFilters}
             onChange={setAdvancedFilters}
-            onSearch={(f) => void handleExecuteAdvancedSearch(f)}
+            onSearch={(f) => handleExecuteAdvancedSearch(f)}
             onReset={handleResetAdvancedSearch}
             isLoading={loading}
           />
@@ -353,6 +357,7 @@ export function TechnicalOrdersSection({
           error={loadError}
           onDismiss={() => setLoadError(null)}
         />
+        <ServerTruncationBanner shown={orders.length} total={serverTotal} entityLabel="orders" />
 
         {loading && orders.length === 0 ? (
           <Center padding={8}>
@@ -388,18 +393,12 @@ export function TechnicalOrdersSection({
                         variant="secondary"
                         label="Reset Filters"
                         onClick={() => {
-                          const willTriggerEffectFetch =
-                            statusFilter !== 'ALL' || exactServerCode !== undefined;
                           setStatusFilter('ALL');
                           setSearchInput('');
                           setDebouncedSearch('');
-                          if (hasActiveAdvancedFilters) {
-                            setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
-                            setSearchExecutionId((c) => c + 1);
-                            if (!willTriggerEffectFetch) {
-                              void fetchOrders('ALL', undefined, false);
-                            }
-                          }
+                          setIsAdvancedSearchActive(false);
+                          setAdvancedFilters(DEFAULT_ADVANCED_SEARCH_FILTERS);
+                          setSearchExecutionId((c) => c + 1);
                         }}
                       />
                     ) : undefined

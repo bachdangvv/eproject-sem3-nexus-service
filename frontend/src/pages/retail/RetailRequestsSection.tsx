@@ -1,5 +1,5 @@
 /**
- * Retail service connection requests, order confirmation, and tariff reference drawer section.
+ * Retail walk-in order creation, online customer request confirmation, and tariff reference drawer section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -95,6 +95,7 @@ export function RetailRequestsSection({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [autoConfirmError, setAutoConfirmError] = useState<string | null>(null);
   const [lastConfirmedOrder, setLastConfirmedOrder] = useState<OrderView | null>(null);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -119,6 +120,8 @@ export function RetailRequestsSection({
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const catalogSeqRef = useRef(0);
+  const customerLookupSeqRef = useRef(0);
+  const lastCustomerLookupRef = useRef('');
   const hasLoadedOnceRef = useRef(false);
   const creatingRef = useRef(false);
   const confirmingRef = useRef(false);
@@ -190,10 +193,14 @@ export function RetailRequestsSection({
   useEffect(() => {
     if (!isCreateOpen) return;
     const trimmed = customerLookupQuery.trim();
+    if (trimmed === lastCustomerLookupRef.current) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
+      const seq = ++customerLookupSeqRef.current;
+      lastCustomerLookupRef.current = trimmed;
       getCustomers(trimmed || undefined)
         .then((list) => {
-          if (isMountedRef.current) {
+          if (!cancelled && isMountedRef.current && seq === customerLookupSeqRef.current) {
             setCustomers(list);
           }
         })
@@ -201,7 +208,10 @@ export function RetailRequestsSection({
           // Preserve existing customer list on lookup failure
         });
     }, 300);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [customerLookupQuery, isCreateOpen]);
 
   const cityNameByCode = useMemo(() => {
@@ -303,6 +313,8 @@ export function RetailRequestsSection({
   const pagination = useClientPagination(requestRows);
 
   const openCreateDrawer = () => {
+    lastCustomerLookupRef.current = '';
+    customerLookupSeqRef.current += 1;
     setCustomerLookupQuery('');
     setSelectedCustomerId('');
     setSelectedPlanId('');
@@ -343,39 +355,63 @@ export function RetailRequestsSection({
 
     creatingRef.current = true;
     setCreating(true);
+    setAutoConfirmError(null);
     try {
-      const created = await createRequest({
-        customerId: parsedCustomerId,
-        planId: parsedPlanId,
-        hasNexusLandline: isDialUpPlan ? hasNexusLandline : false,
-        connectionCount: rawCount,
-        requestedProductId: selectedEquipmentId ? Number(selectedEquipmentId) : null,
-      });
-      if (!isMountedRef.current) return;
-      setIsCreateOpen(false);
-      setSelectedCustomerId('');
-      setSelectedPlanId('');
-      setSelectedEquipmentId('');
-      setConnectionCount('1');
-      setHasNexusLandline(false);
-      setFieldErrors({});
-      setCreateError(null);
-      toast({
-        body: `Created connection request #${created.id} for ${created.customerName}.`,
-      });
-      pagination.focusItem((item) => item.id === created.id);
-      creatingRef.current = false;
-      setCreating(false);
-      void loadRequests(true);
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      const serverFields = extractFieldErrors(err);
-      setFieldErrors((prev) => ({
-        ...prev,
-        customerId: serverFields.customerid ?? prev.customerId,
-        planId: serverFields.planid ?? prev.planId,
-      }));
-      setCreateError(extractErrorMessage(err, 'Could not submit service connection request.'));
+      let created: RequestView;
+      try {
+        created = await createRequest({
+          customerId: parsedCustomerId,
+          planId: parsedPlanId,
+          hasNexusLandline: isDialUpPlan ? hasNexusLandline : false,
+          connectionCount: rawCount,
+          requestedProductId: selectedEquipmentId ? Number(selectedEquipmentId) : null,
+        });
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        const serverFields = extractFieldErrors(err);
+        setFieldErrors((prev) => ({
+          ...prev,
+          customerId: serverFields.customerid ?? prev.customerId,
+          planId: serverFields.planid ?? prev.planId,
+          connectionCount: serverFields.connectioncount ?? prev.connectionCount,
+        }));
+        setCreateError(extractErrorMessage(err, 'Could not create service order.'));
+        return;
+      }
+
+      try {
+        const order = await confirmRequest(created.id);
+        if (!isMountedRef.current) return;
+        setIsCreateOpen(false);
+        setSelectedCustomerId('');
+        setSelectedPlanId('');
+        setSelectedEquipmentId('');
+        setConnectionCount('1');
+        setHasNexusLandline(false);
+        setFieldErrors({});
+        setCreateError(null);
+        setLastConfirmedOrder(order);
+        toast({
+          body: `Order ${order.code} created for ${created.customerName}. Ready for Stage 1 deposit.`,
+        });
+        void loadRequests(true);
+      } catch (confirmErr) {
+        if (!isMountedRef.current) return;
+        setIsCreateOpen(false);
+        setSelectedCustomerId('');
+        setSelectedPlanId('');
+        setSelectedEquipmentId('');
+        setConnectionCount('1');
+        setHasNexusLandline(false);
+        setFieldErrors({});
+        setCreateError(null);
+        setLastConfirmedOrder(null);
+        setAutoConfirmError(
+          `Request #${created.id} for ${created.customerName} was saved, but automatic order confirmation failed (${extractErrorMessage(confirmErr, 'unexpected error')}). Please confirm it from the pending table below.`,
+        );
+        pagination.focusItem((item) => item.id === created.id);
+        void loadRequests(true);
+      }
     } finally {
       creatingRef.current = false;
       if (isMountedRef.current) {
@@ -394,6 +430,7 @@ export function RetailRequestsSection({
       const order = await confirmRequest(targetId);
       if (!isMountedRef.current) return;
       setConfirmTarget(null);
+      setAutoConfirmError(null);
       setLastConfirmedOrder(order);
       toast({
         body: `Confirmed order ${order.code}. Ready for Stage 1 deposit.`,
@@ -516,7 +553,7 @@ export function RetailRequestsSection({
             />
             <Button
               variant="primary"
-              label="New Connection Request"
+              label="Create Order"
               onClick={openCreateDrawer}
             />
           </HStack>
@@ -530,7 +567,7 @@ export function RetailRequestsSection({
             isDismissable
             onDismiss={() => setLastConfirmedOrder(null)}
             title={`Order ${lastConfirmedOrder.code} Confirmed`}
-            description={`Created Pending order for ${lastConfirmedOrder.request.customerName} (${lastConfirmedOrder.request.planName}).`}
+            description={`Pending order for ${lastConfirmedOrder.request.customerName} (${lastConfirmedOrder.request.planName}) is ready for Stage 1 deposit.`}
             endContent={
               <HStack gap={2} vAlign="center">
                 <CopyableId value={lastConfirmedOrder.code} label="Order ID" />
@@ -542,6 +579,18 @@ export function RetailRequestsSection({
                 />
               </HStack>
             }
+          />
+        ) : null}
+
+        {autoConfirmError ? (
+          <Banner
+            status="warning"
+            container="card"
+            collapsible={false}
+            isDismissable
+            onDismiss={() => setAutoConfirmError(null)}
+            title="Order confirmation pending"
+            description={autoConfirmError}
           />
         ) : null}
 
@@ -561,7 +610,7 @@ export function RetailRequestsSection({
         ) : (
           <>
             <Table<RequestRow>
-              aria-label="Pending Connection Requests"
+              aria-label="Pending Customer Requests"
               density="compact"
               dividers="rows"
               hasHover
@@ -572,13 +621,13 @@ export function RetailRequestsSection({
               rowCount={pagination.totalItems}
               emptyState={
                 <EmptyState
-                  title="No unconfirmed connection requests"
-                  description="All submitted requests have been confirmed into orders, or no new requests have been filed yet."
+                  title="No pending customer requests"
+                  description="Online customer requests appear here for confirmation. Walk-in orders created here are confirmed immediately."
                   icon={<Icon icon="info" />}
                   actions={
                     <Button
                       variant="primary"
-                      label="New Connection Request"
+                      label="Create Order"
                       onClick={openCreateDrawer}
                     />
                   }
@@ -605,13 +654,13 @@ export function RetailRequestsSection({
         side="end"
         width={520}
         purpose="form"
-        label="New Service Connection Request"
+        label="Create Service Order"
       >
         <Layout
           header={
             <DrawerHeader
-              title="New Connection Request"
-              subtitle="Link an active subscriber to an active Dial-Up, Broadband, or Landline plan."
+              title="Create Service Order"
+              subtitle="Create and confirm a walk-in order for an active subscriber in one step."
               onOpenChange={(open) => {
                 if (!creating) setIsCreateOpen(open);
               }}
@@ -626,7 +675,7 @@ export function RetailRequestsSection({
                     container="card"
                     collapsible={false}
                     title="No active customers available"
-                    description="Register an active customer (or reactivate a suspended profile) before creating a request."
+                    description="Register an active customer (or reactivate a suspended profile) before creating an order."
                     endContent={
                       <Button
                         size="sm"
@@ -647,12 +696,12 @@ export function RetailRequestsSection({
                     container="card"
                     collapsible={false}
                     title="No active service plans available"
-                    description="An Admin must activate at least one Dial-Up, Broadband, or Landline plan before requests can be filed."
+                    description="An Admin must activate at least one Dial-Up, Broadband, or Landline plan before orders can be created."
                   />
                 ) : null}
 
                 <ApiErrorBanner
-                  title="Could not create connection request"
+                  title="Could not create service order"
                   error={createError}
                   onDismiss={() => setCreateError(null)}
                 />
@@ -757,7 +806,7 @@ export function RetailRequestsSection({
                   <Card variant="muted" padding={4}>
                     <MetadataList
                       columns={2}
-                      title={<Heading level={4}>Request Snapshot Preview</Heading>}
+                      title={<Heading level={4}>Order Snapshot Preview</Heading>}
                     >
                       <MetadataListItem label="Subscriber">
                         {selectedCustomer
@@ -868,7 +917,7 @@ export function RetailRequestsSection({
                   type="submit"
                   form="create-request-form"
                   variant="primary"
-                  label="Submit Request"
+                  label="Create Order"
                   isLoading={creating}
                   isDisabled={
                     creating ||

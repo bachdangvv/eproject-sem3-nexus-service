@@ -29,9 +29,9 @@ function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-function openPrintWindow(title: string, bodyHtml: string): void {
+function openPrintWindow(title: string, bodyHtml: string): boolean {
   const win = window.open('', '_blank', 'width=900,height=720');
-  if (!win) return;
+  if (!win) return false;
   win.document.write(`<!doctype html>
 <html lang="en">
 <head>
@@ -61,10 +61,11 @@ function openPrintWindow(title: string, bodyHtml: string): void {
 </body>
 </html>`);
   win.document.close();
+  return true;
 }
 
-/** Opens a formatted print window for a Field Survey Report. */
-export function printSurveyReport(workflow: OrderWorkflowView, report: SurveyReportView): void {
+/** Opens a formatted print window for a Field Survey Report. Returns false if blocked by a popup blocker. */
+export function printSurveyReport(workflow: OrderWorkflowView, report: SurveyReportView): boolean {
   const { order } = workflow;
   const materialRows =
     report.materials.length > 0
@@ -84,7 +85,7 @@ export function printSurveyReport(workflow: OrderWorkflowView, report: SurveyRep
           .join('')
       : '<tr><td colspan="8" style="text-align:center;color:#71717a;">No additional materials proposed.</td></tr>';
 
-  openPrintWindow(
+  return openPrintWindow(
     `Survey Report v${report.version} - ${order.code}`,
     `<h1>NEXUS COMMUNICATION SYSTEM — FIELD SURVEY REPORT</h1>
     <div style="font-size:13px;color:#555;">Technical Site Survey · Version #${report.version} · <span class="badge">${escapeHtml(report.decision)}</span></div>
@@ -133,11 +134,11 @@ export function printSurveyReport(workflow: OrderWorkflowView, report: SurveyRep
   );
 }
 
-/** Opens a formatted print window for an Installation & Handover Report. */
+/** Opens a formatted print window for an Installation & Handover Report. Returns false if blocked by a popup blocker. */
 export function printInstallationReport(
   workflow: OrderWorkflowView,
   report: InstallationReportView,
-): void {
+): boolean {
   const { order } = workflow;
   const materialRows =
     report.materials.length > 0
@@ -154,7 +155,7 @@ export function printInstallationReport(
           .join('')
       : '<tr><td colspan="5" style="text-align:center;color:#71717a;">No extra materials recorded.</td></tr>';
 
-  openPrintWindow(
+  return openPrintWindow(
     `Installation Report v${report.version} - ${order.code}`,
     `<h1>NEXUS COMMUNICATION SYSTEM — INSTALLATION & HANDOVER REPORT</h1>
     <div style="font-size:13px;color:#555;">Installation & Equipment Handover · Version #${report.version} · <span class="badge">${escapeHtml(report.decision)}</span></div>

@@ -26,10 +26,12 @@ import {
   CopyableId,
   formatUsd,
   lastPaymentAt,
+  ServerTruncationBanner,
 } from '../../components/StatusViews';
 import { PaymentHistory } from '../shared/PaymentHistory';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import {
   getRetailBillingAccount,
   getRetailBillingAccounts,
@@ -68,6 +70,7 @@ export function RetailBillingSection({
   const toast = useToast();
 
   const [accounts, setAccounts] = useState<BillingView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [cities, setCities] = useState<CityView[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [cityFilter, setCityFilter] = useState('ALL');
@@ -132,6 +135,7 @@ export function RetailBillingSection({
       .then((data) => {
         if (!cancelled && isMountedRef.current) {
           setAccounts(data);
+          setServerTotal(getCollectionTotalCount(data));
           onCountChange(data.length);
           setLoadError(null);
         }
@@ -398,6 +402,7 @@ export function RetailBillingSection({
         error={loadError}
         onDismiss={() => setLoadError(null)}
       />
+      <ServerTruncationBanner shown={accounts.length} total={serverTotal} entityLabel="billing accounts" />
 
       {loading ? (
         <Card padding={6}>

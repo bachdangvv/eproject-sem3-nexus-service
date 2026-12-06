@@ -650,3 +650,24 @@ export function OfflineBanner({ onRetry }: { onRetry?: () => void }) {
     />
   );
 }
+
+export function ServerTruncationBanner({
+  shown,
+  total,
+  entityLabel,
+}: {
+  shown: number;
+  total: number | null;
+  entityLabel: string;
+}) {
+  if (total === null || total <= shown) return null;
+  return (
+    <Banner
+      status="info"
+      container="card"
+      collapsible={false}
+      title={`Showing first ${shown} of ${total} ${entityLabel}`}
+      description="Refine your search or filters to narrow results beyond the server page cap."
+    />
+  );
+}
