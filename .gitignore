@@ -11,6 +11,11 @@ TestResults/
 .env.local
 .env.*.local
 !.env.example
+secrets/*
+**/secrets/*
+!secrets/.gitkeep
+*firebase-adminsdk*.json
+firebase-service-account.json
 
 # Local specification docs, design references, local E2E/test harnesses & AI agent configs
 debai/

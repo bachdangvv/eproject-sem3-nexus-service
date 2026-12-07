@@ -37,6 +37,16 @@ public static class InfrastructureRegistration
         services.AddScoped<IOrderWorkflowStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
         services.AddScoped<IPasswordService, IdentityPasswordService>();
+        if (demo)
+        {
+            services.AddSingleton<IPushNotificationPublisher>(NullPushNotificationPublisher.Instance);
+        }
+        else
+        {
+            services.AddSingleton<FirebasePushNotificationPublisher>();
+            services.AddSingleton<IPushNotificationPublisher>(provider => provider.GetRequiredService<FirebasePushNotificationPublisher>());
+            services.AddHostedService(provider => provider.GetRequiredService<FirebasePushNotificationPublisher>());
+        }
         return services;
     }
 

@@ -229,8 +229,21 @@ public sealed class OrderWorkflowService(
     IOperationsStore operations,
     ICatalogStore catalog,
     IInventoryStore inventory,
-    IDocumentStorage documentStorage)
+    IDocumentStorage documentStorage,
+    IPushNotificationPublisher? push = null)
 {
+    private readonly IPushNotificationPublisher _push = push ?? NullPushNotificationPublisher.Instance;
+
+    private Task PushAsync(string topic, string title, string body, string route, string orderCode) =>
+        _push.NotifyTopicAsync(
+            topic,
+            title,
+            body,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["route"] = route,
+                ["orderCode"] = orderCode
+            });
     private static readonly Regex OperationIdPattern = new("^[a-zA-Z0-9_-]{8,70}$", RegexOptions.Compiled);
     private static readonly HashSet<string> AllowedPaymentMethods = new(StringComparer.Ordinal)
     {
@@ -327,7 +340,18 @@ public sealed class OrderWorkflowService(
                 ? $"Retail submitted 100% bulk deposit waiver declaration (Ref: {reference})."
                 : $"Retail submitted Stage 1 deposit receipt (${input.Amount:0.00}, {method}, Ref: {reference}).");
 
-        await SaveWithConflictHandlingAsync(order, operationId, "InitialDeposit", input, actorId);
+        var created = await SaveWithConflictHandlingAsync(order, operationId, "InitialDeposit", input, actorId);
+        if (created)
+        {
+            await PushAsync(
+                PushTopics.Billing,
+                "New Deposit to Confirm",
+                requiredRemaining == 0m
+                    ? $"Order {order.Code} bulk waiver submitted by Retail."
+                    : $"Order {order.Code} Stage 1 deposit awaiting Billing confirmation.",
+                "/billing/confirmations",
+                order.Code);
+        }
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -386,6 +410,13 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Order or deposit changed concurrently. Refresh and try again.");
         }
 
+        await PushAsync(
+            PushTopics.Technical,
+            "New Site Survey Ready",
+            $"Order {order.Code} deposit confirmed — ready for field survey.",
+            "/technical/survey",
+            order.Code);
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -413,6 +444,13 @@ public sealed class OrderWorkflowService(
         {
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
         }
+
+        await PushAsync(
+            PushTopics.Retail,
+            "Deposit Rejected by Billing",
+            $"Order {order.Code} Stage 1 deposit was rejected — open order to review details.",
+            "/retail/orders",
+            order.Code);
 
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -509,6 +547,13 @@ public sealed class OrderWorkflowService(
             throw;
         }
 
+        await PushAsync(
+            PushTopics.TechLead,
+            "Survey Ready for Review",
+            $"Order {order.Code} survey v{nextVersion} awaiting pricing review.",
+            "/techlead/review",
+            order.Code);
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -574,6 +619,55 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
         }
 
+        if (input.Decision == "Approved")
+        {
+            if (order.AdditionalChargeTotal > 0m)
+            {
+                await PushAsync(
+                    PushTopics.Retail,
+                    "Extra Charge Approved",
+                    $"Order {order.Code} post-survey charge ready for Stage 2 collection.",
+                    "/retail/orders",
+                    order.Code);
+            }
+            else
+            {
+                await PushAsync(
+                    PushTopics.Billing,
+                    "Stage 2 Ready to Dispatch",
+                    $"Order {order.Code} approved with no extra charge — confirm to dispatch install.",
+                    "/billing/confirmations",
+                    order.Code);
+            }
+        }
+        else if (input.Decision == "RejectedForResurvey")
+        {
+            await PushAsync(
+                PushTopics.Technical,
+                "Re-Survey Requested",
+                $"Order {order.Code} requires a revised field survey — open order for Tech Lead notes.",
+                "/technical/survey",
+                order.Code);
+        }
+        else if (input.Decision == "NotFeasible")
+        {
+            await PushAsync(
+                PushTopics.Retail,
+                "Order Marked Not Feasible",
+                $"Order {order.Code} cannot be provisioned.",
+                "/retail/orders",
+                order.Code);
+            if (order.Deposit is { CollectedAmount: > 0m } deposit && deposit.CollectedAmount > deposit.RefundedAmount)
+            {
+                await PushAsync(
+                    PushTopics.Billing,
+                    "Deposit Refund Pending",
+                    $"Order {order.Code} marked not feasible — review deposit refund.",
+                    "/billing/deposits",
+                    order.Code);
+            }
+        }
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -625,7 +719,16 @@ public sealed class OrderWorkflowService(
             RetailShopId = actor.RetailShopId
         });
 
-        await SaveWithConflictHandlingAsync(order, operationId, "InstallationAdjustment", input, actorId);
+        var created = await SaveWithConflictHandlingAsync(order, operationId, "InstallationAdjustment", input, actorId);
+        if (created)
+        {
+            await PushAsync(
+                PushTopics.Billing,
+                "Extra Fee to Confirm",
+                $"Order {order.Code} Stage 2 payment awaiting Billing confirmation.",
+                "/billing/confirmations",
+                order.Code);
+        }
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -686,6 +789,13 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
         }
 
+        await PushAsync(
+            PushTopics.Technical,
+            "Ready for Installation",
+            $"Order {order.Code} Stage 2 cleared by Billing — dispatched for installation.",
+            "/technical/install",
+            order.Code);
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -720,6 +830,13 @@ public sealed class OrderWorkflowService(
         {
             throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
         }
+
+        await PushAsync(
+            PushTopics.Retail,
+            "Extra Fee Rejected by Billing",
+            $"Order {order.Code} Stage 2 payment was rejected — open order to review details.",
+            "/retail/orders",
+            order.Code);
 
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -912,6 +1029,13 @@ public sealed class OrderWorkflowService(
             throw;
         }
 
+        await PushAsync(
+            PushTopics.TechLead,
+            "Installation Ready to Activate",
+            $"Order {order.Code} handover v{nextVersion} awaiting final approval.",
+            "/techlead/activate",
+            order.Code);
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -937,6 +1061,12 @@ public sealed class OrderWorkflowService(
             {
                 throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and try again.");
             }
+            await PushAsync(
+                PushTopics.Technical,
+                "Installation Rework Required",
+                $"Order {order.Code} handover requires rework — open order for Tech Lead notes.",
+                "/technical/install",
+                order.Code);
             return ToView(await FindOrderAsync(code, tracking: false));
         }
 
@@ -997,6 +1127,7 @@ public sealed class OrderWorkflowService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Order or equipment stock changed concurrently. Refresh and try again.");
         }
 
+        // Customer activation notifications must target authenticated per-device tokens, never a shared customer topic.
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -1046,20 +1177,25 @@ public sealed class OrderWorkflowService(
         return doc;
     }
 
-    private async Task SaveWithConflictHandlingAsync(
+    private async Task<bool> SaveWithConflictHandlingAsync(
         ServiceOrder order,
         string operationId,
         string stage,
         StagePaymentSubmitInput input,
         int actorId)
     {
-        try { await store.SaveWorkflowAsync(order); }
+        try
+        {
+            await store.SaveWorkflowAsync(order);
+            return true;
+        }
         catch (StoreWriteException)
         {
             var retry = await store.FindStagePaymentByOperationIdAsync(operationId);
             if (retry is null)
                 throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and retry with the same operation ID.");
             EnsureSameStagePayment(retry, order.Id, stage, input, actorId);
+            return false;
         }
     }
 

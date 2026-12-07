@@ -38,11 +38,14 @@ services:
       NexusSeedDemoData: "${NEXUS_SEED_DEMO:-false}"
       NexusAllowHttpCookies: "${NEXUS_ALLOW_HTTP_COOKIES:-false}"
       NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/keys"
+      Firebase__Enabled: "${NEXUS_FIREBASE_ENABLED:-false}"
+      FIREBASE_CREDENTIALS_PATH: "/app/secrets/firebase-service-account.json"
     ports:
       - "127.0.0.1:${NEXUS_API_PORT:-5168}:5168"
     volumes:
       - nexus_api_data:/app/data
       - nexus_dataprotection:/app/data/keys
+      - ./secrets:/app/secrets:ro
     healthcheck:
       test:
         [
@@ -69,10 +72,13 @@ services:
       AllowedHosts: "${NEXUS_ALLOWED_HOSTS:-localhost;127.0.0.1;api;api-demo}"
       ConnectionStrings__Demo: "Data Source=/app/data/demo.db;Foreign Keys=True"
       NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/demo-keys"
+      Firebase__Enabled: "false"
+      FIREBASE_CREDENTIALS_PATH: "/app/secrets/firebase-service-account.json"
     ports:
       - "127.0.0.1:${NEXUS_DEMO_PORT:-5169}:5168"
     volumes:
       - nexus_demo_data:/app/data
+      - ./secrets:/app/secrets:ro
     healthcheck:
       test:
         [

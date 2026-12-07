@@ -4,6 +4,11 @@
 **/*.db-shm
 **/*.db-wal
 **/data/
+**/secrets/
+**/firebase-service-account.json
+**/*firebase-adminsdk*.json
+.env
+.env.*
 **/appsettings.Development.json
 **/Properties/launchSettings.json
 scripts/
