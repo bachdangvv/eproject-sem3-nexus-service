@@ -1,7 +1,14 @@
+using System.Diagnostics;
 using System.Text;
+using FirebaseAdmin.Messaging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Nexus.Application;
 using Nexus.Domain;
+using Nexus.Infrastructure;
 using Nexus.Infrastructure.Persistence;
 using Xunit;
 
@@ -266,6 +273,239 @@ internal static class HardeningRegressionChecks
             var clearedInstall = await wf.SubmitInstallationReportAsync(clearEquipCode, new(null, null, 1, "P2", true, 100, "", "Rep", true, "No Nexus hardware issued"), actorId);
             Assert.Null(clearedInstall.InstallationReports[0].AssignedProductId);
         }
+
+        // R05: Connections partial Account ID / Order Code / numeric OrderId search, overdueOnly paging, SQL Server translation, and pagination int-overflow protection
+        var activeCode = await PlaceOrder(broadbandId);
+        string activeAccountId;
+        long activeOrderId;
+        using (var db = createContext())
+        {
+            var s = new EfNexusStore(db);
+            var recordingPush = new RecordingPushPublisher();
+            var wf = new OrderWorkflowService(s, s, s, s, new TrackingDocuments(), recordingPush);
+
+            var stage1Op = $"r05-s1-{Guid.NewGuid():N}";
+            await wf.SubmitInitialPaymentAsync(activeCode, new(500m, stage1Op, "Cash", "R05-DEP-1", "Deposit"), actorId);
+            // Idempotent replay must not emit a duplicate push
+            await wf.SubmitInitialPaymentAsync(activeCode, new(500m, stage1Op, "Cash", "R05-DEP-1", "Deposit"), actorId);
+            Assert.Single(recordingPush.Messages);
+            Assert.Equal(PushTopics.Billing, recordingPush.Messages[0].Topic);
+            Assert.DoesNotContain("500", recordingPush.Messages[0].Body);
+
+            // Rejection push must strip sensitive free-text reason
+            await wf.RejectInitialPaymentAsync(activeCode, new("Confidential bank slip 889911"), actorId);
+            var rejectPush = recordingPush.Messages[^1];
+            Assert.Equal(PushTopics.Retail, rejectPush.Topic);
+            Assert.DoesNotContain("Confidential", rejectPush.Body);
+            Assert.DoesNotContain("889911", rejectPush.Body);
+
+            await wf.SubmitInitialPaymentAsync(activeCode, new(500m, $"r05-s1b-{Guid.NewGuid():N}", "Cash", "R05-DEP-2", "Deposit"), actorId);
+            await wf.ConfirmInitialPaymentAsync(activeCode, null, actorId);
+            await wf.SubmitSurveyReportAsync(activeCode, new(80m, true, true, null, null, 0m, 0m, "OK"), actorId);
+            await wf.ReviewSurveyReportAsync(activeCode, new("Approved", 0m, 0m, "Approved $0"), actorId);
+            await wf.ConfirmFinalPaymentAsync(activeCode, null, actorId);
+            await wf.SubmitInstallationReportAsync(activeCode, new(null, null, 1, "P3", true, 100, "", "Rep", true, "OK"), actorId);
+
+            var pushesBeforeActivate = recordingPush.Messages.Count;
+            var activeView = await wf.ReviewInstallationReportAsync(activeCode, new("Approved", "Live"), actorId);
+            activeAccountId = activeView.Order.AccountId!;
+            activeOrderId = OrderNumber.Parse(activeCode)!.Value.Serial;
+
+            // Step 8 activation must NOT broadcast to any global customer topic or leak AccountId
+            Assert.Equal(pushesBeforeActivate, recordingPush.Messages.Count);
+            Assert.DoesNotContain(recordingPush.Messages, m => m.Topic == "nexus_role_customer" || m.Body.Contains(activeAccountId));
+
+            // Create an overdue invoice on the active connection and verify overdueOnly + partial ID searches + overflow paging
+            await new BillingService(s, s).CreateAsync(activeAccountId,
+                new CreateInvoiceInput(PeriodStart: DateTime.UtcNow.AddDays(-40), PeriodEnd: DateTime.UtcNow.AddDays(-10), DueDate: DateTime.UtcNow.AddDays(-3)), actorId);
+
+            var ops = new OperationsService(s, s, new TrackingDocuments(), s);
+            var partialAcct = await ops.ConnectionsPagedAsync(q: activeAccountId[..6].ToLowerInvariant(), page: 1, pageSize: 10);
+            Assert.Contains(partialAcct.Items, c => c.AccountId == activeAccountId);
+
+            var suffixAcct = await ops.ConnectionsPagedAsync(q: activeAccountId[^5..], page: 1, pageSize: 10);
+            Assert.Contains(suffixAcct.Items, c => c.AccountId == activeAccountId);
+
+            var partialOrder = await ops.ConnectionsPagedAsync(q: activeCode[..6].ToLowerInvariant(), page: 1, pageSize: 10);
+            Assert.Contains(partialOrder.Items, c => c.AccountId == activeAccountId);
+
+            var exactOrder = await ops.ConnectionsPagedAsync(q: activeCode, page: 1, pageSize: 10);
+            Assert.Single(exactOrder.Items);
+            Assert.Equal(activeAccountId, exactOrder.Items[0].AccountId);
+
+            var numericOrder = await ops.ConnectionsPagedAsync(q: activeOrderId.ToString(), page: 1, pageSize: 10);
+            Assert.Contains(numericOrder.Items, c => c.AccountId == activeAccountId);
+
+            var overduePage1 = await ops.ConnectionsPagedAsync(q: activeAccountId[..6], overdueOnly: true, page: 1, pageSize: 1);
+            var overduePage2 = await ops.ConnectionsPagedAsync(q: activeAccountId[..6], overdueOnly: true, page: 2, pageSize: 1);
+            Assert.Equal(1, overduePage1.TotalCount);
+            Assert.Single(overduePage1.Items);
+            Assert.True(overduePage1.Items[0].IsOverdue);
+            Assert.Equal(1, overduePage2.TotalCount);
+            Assert.Empty(overduePage2.Items);
+
+            // Huge page numbers that overflow int32 ((page - 1) * pageSize < 0) must short-circuit to empty slice without throwing or wrapping to Page 1
+            var overflowConns = await ops.ConnectionsPagedAsync(page: 5_000_000, pageSize: 500);
+            Assert.True(overflowConns.TotalCount >= 2);
+            Assert.Empty(overflowConns.Items);
+
+            var overflowMax = await ops.ConnectionsPagedAsync(page: int.MaxValue, pageSize: 500);
+            Assert.Equal(overflowConns.TotalCount, overflowMax.TotalCount);
+            Assert.Empty(overflowMax.Items);
+
+            var overflowCustomers = await s.SearchCustomersPagedAsync(null, "", page: 5_000_000, pageSize: 500);
+            Assert.True(overflowCustomers.TotalCount >= 1);
+            Assert.Empty(overflowCustomers.Items);
+
+            var overflowOrders = await s.ListOrdersPagedAsync(null, null, page: 5_000_000, pageSize: 500);
+            Assert.True(overflowOrders.TotalCount >= 1);
+            Assert.Empty(overflowOrders.Items);
+
+            var overflowStock = await s.ListStockMovementsAsync(null, null, page: 5_000_000, pageSize: 500);
+            Assert.Empty(overflowStock);
+
+            // Verify $0 bulk waiver NotFeasible skips Billing deposit refund push
+            var bulkOps = new OperationsService(s, s, new TrackingDocuments(), s);
+            var bulkReq = await bulkOps.CreateRequestAsync(new(customerId, broadbandId, false, 51, null), actorId);
+            var bulkCode = (await bulkOps.ConfirmAsync(bulkReq.Id, actorId)).Value.Code;
+            await wf.SubmitInitialPaymentAsync(bulkCode, new(0m, $"r05-bulk-{Guid.NewGuid():N}", "Waiver", "BULK-NF", "Waiver"), actorId);
+            await wf.ConfirmInitialPaymentAsync(bulkCode, null, actorId);
+            await wf.SubmitSurveyReportAsync(bulkCode, new(9000m, false, false, null, null, 0m, 0m, "Out of range"), actorId);
+            recordingPush.Messages.Clear();
+            await wf.ReviewSurveyReportAsync(bulkCode, new("NotFeasible", 0m, 0m, "Too far from POP"), actorId);
+            Assert.Single(recordingPush.Messages);
+            Assert.Equal(PushTopics.Retail, recordingPush.Messages[0].Topic);
+        }
+
+        // Verify SQL Server provider can translate the partial AccountId / OrderCode / overdueOnly LINQ expression cleanly
+        using (var sqlDb = new SqlServerDb(new DbContextOptionsBuilder<SqlServerDb>().UseSqlServer("Server=.;Database=NexusCheck;").Options))
+        {
+            var termUpper = "B101";
+            var nowUtc = DateTime.UtcNow;
+            var sql = sqlDb.Orders.AsNoTracking()
+                .Where(o => o.Connection != null)
+                .Where(o => o.Connection!.Invoices.Any(i =>
+                    (i.Status == "Unpaid" || i.Status == "PartiallyPaid") &&
+                    i.DueAmount > 0m &&
+                    i.DueDate != null &&
+                    i.DueDate < nowUtc))
+                .Where(o =>
+                    (o.Connection!.Type + o.Connection.CityCode + (o.Connection.Id + 1000000000000L).ToString().Substring(1, 12)).Contains(termUpper) ||
+                    (o.Request.Type + (o.Id + 10000000000L).ToString().Substring(1, 10)).Contains(termUpper))
+                .ToQueryString();
+            Assert.Contains("SUBSTRING", sql);
+        }
+
+        // R06: FirebasePushNotificationPublisher disabled-by-default, explicit-path no-fallback, non-blocking channel, UTF-8 byte caps, and timeout/exception isolation
+        {
+            var env = new TestHostEnvironment(AppContext.BaseDirectory);
+
+            // Disabled by default when Firebase:Enabled is unset
+            var disabledConfig = new ConfigurationBuilder().AddInMemoryCollection([]).Build();
+            var disabledCalls = 0;
+            using var disabledPub = new FirebasePushNotificationPublisher(
+                disabledConfig, env, NullLogger<FirebasePushNotificationPublisher>.Instance,
+                TimeSpan.FromMilliseconds(100),
+                (_, _) => { Interlocked.Increment(ref disabledCalls); return Task.FromResult("never"); });
+            Assert.False(disabledPub.IsEnabled);
+            await disabledPub.StartAsync(CancellationToken.None);
+            await disabledPub.NotifyTopicAsync(PushTopics.Billing, "Title", "Body");
+            await Task.Delay(50);
+            await disabledPub.StopAsync(CancellationToken.None);
+            Assert.Equal(0, disabledCalls);
+
+            // Explicit missing FIREBASE_CREDENTIALS_PATH must return null without falling back to repo secrets/
+            var missingPathConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Firebase:Enabled"] = "true",
+                ["FIREBASE_CREDENTIALS_PATH"] = Path.Combine(Path.GetTempPath(), $"missing-fb-{Guid.NewGuid():N}.json")
+            }).Build();
+            var repoApiDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Nexus.Api"));
+            using var missingPathPub = new FirebasePushNotificationPublisher(
+                missingPathConfig, new TestHostEnvironment(repoApiDir), NullLogger<FirebasePushNotificationPublisher>.Instance);
+            Assert.True(missingPathPub.IsEnabled);
+            Assert.Null(missingPathPub.ResolveCredentialsPath());
+
+            // Non-blocking enqueue + timeout/exception isolation + UTF-8 truncation + invalid topic rejection
+            var enabledConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Firebase:Enabled"] = "true"
+            }).Build();
+
+            var delivered = new List<Message>();
+            var allDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var attempt = 0;
+            using var isolatedPub = new FirebasePushNotificationPublisher(
+                enabledConfig, env, NullLogger<FirebasePushNotificationPublisher>.Instance,
+                TimeSpan.FromMilliseconds(120),
+                async (msg, ct) =>
+                {
+                    var idx = Interlocked.Increment(ref attempt);
+                    if (idx == 1)
+                    {
+                        // Simulate hanging FCM endpoint -> must be canceled by 120ms per-send timeout without killing worker
+                        await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                        return "unreachable";
+                    }
+                    if (idx == 2)
+                    {
+                        throw new InvalidOperationException("Simulated transient FCM failure");
+                    }
+                    lock (delivered)
+                    {
+                        delivered.Add(msg);
+                        if (delivered.Count == 1) allDone.TrySetResult(true);
+                    }
+                    return $"ok-{idx}";
+                });
+
+            await isolatedPub.StartAsync(CancellationToken.None);
+            var sw = Stopwatch.StartNew();
+            await isolatedPub.NotifyTopicAsync("invalid topic with spaces!", "Skip", "Skip");
+            await isolatedPub.NotifyTopicAsync(PushTopics.Billing, "Will Timeout", "Timeout body");
+            await isolatedPub.NotifyTopicAsync(PushTopics.Retail, "Will Throw", "Throw body");
+            var longVietnamese = string.Concat(Enumerable.Repeat("Thông báo cài đặt ", 25)); // > 400 UTF-8 bytes
+            await isolatedPub.NotifyTopicAsync(PushTopics.Technical, longVietnamese, longVietnamese,
+                new Dictionary<string, string> { ["route"] = "/technical/survey", ["orderCode"] = "B0000000001", ["from"] = "reserved" });
+            sw.Stop();
+
+            // Enqueue must be strictly non-blocking
+            Assert.True(sw.ElapsedMilliseconds < 250, $"NotifyTopicAsync blocked for {sw.ElapsedMilliseconds}ms");
+
+            // Worker must survive both timeout (OperationCanceledException) and exception and deliver message #3
+            var completed = await Task.WhenAny(allDone.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.Same(allDone.Task, completed);
+
+            await isolatedPub.StopAsync(CancellationToken.None);
+
+            Assert.Single(delivered);
+            var msg = delivered[0];
+            Assert.Equal(PushTopics.Technical, msg.Topic);
+            Assert.True(Encoding.UTF8.GetByteCount(msg.Notification.Title) <= 100);
+            Assert.True(Encoding.UTF8.GetByteCount(msg.Notification.Body) <= 200);
+            Assert.True(msg.Notification.Title.Length <= 100);
+            Assert.True(msg.Notification.Body.Length <= 200);
+            Assert.Equal("/technical/survey", msg.Data["route"]);
+            Assert.False(msg.Data.ContainsKey("from"));
+        }
+    }
+
+    private sealed class RecordingPushPublisher : IPushNotificationPublisher
+    {
+        public List<(string Topic, string Title, string Body, IReadOnlyDictionary<string, string>? Data)> Messages { get; } = [];
+        public Task NotifyTopicAsync(string topic, string title, string body, IReadOnlyDictionary<string, string>? data = null, CancellationToken cancellationToken = default)
+        {
+            Messages.Add((topic, title, body, data));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "Nexus.DepositChecks";
+        public string ContentRootPath { get; set; } = contentRootPath;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private sealed class TrackingDocuments : IDocumentStorage
