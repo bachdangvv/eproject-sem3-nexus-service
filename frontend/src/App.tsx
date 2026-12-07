@@ -40,6 +40,7 @@ import { BillingPortal } from './pages/billing/BillingPortal';
 import { CustomerPortal } from './pages/customer/CustomerPortal';
 import { RetailPortal } from './pages/retail/RetailPortal';
 import { TechnicalPortal } from './pages/technical/TechnicalPortal';
+import { TechnicalSurveyPage } from './pages/technical/TechnicalSurveyPage';
 import { TechLeadPortal } from './pages/techlead/TechLeadPortal';
 import {
   RoleGuard,
@@ -47,6 +48,7 @@ import {
   RouterLink,
   RouterProvider,
   getDefaultRouteForRole,
+  matchTechnicalSurveyRoute,
   useRouter,
 } from './router/router';
 import type { UserRole } from './types/nexus';
@@ -306,6 +308,7 @@ function NexusAppContent() {
   const { path, navigate } = useRouter();
   const toast = useToast();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
+  const technicalSurveyCode = matchTechnicalSurveyRoute(path);
 
   const authenticatedRole = session?.username && session?.role ? session.role : null;
   const isAuthRoute = path === RoutePath.LOGIN || path === RoutePath.REGISTER;
@@ -726,6 +729,16 @@ function NexusAppContent() {
         );
 
       default:
+        if (technicalSurveyCode) {
+          return (
+            <RoleGuard
+              allowedRole="Technical"
+              accessDenied={(role) => <AccessDeniedView currentRole={role} />}
+            >
+              <TechnicalSurveyPage orderCode={technicalSurveyCode} />
+            </RoleGuard>
+          );
+        }
         return <NotFoundView />;
     }
   };
@@ -969,7 +982,8 @@ function NexusAppContent() {
                   isSelected={
                     path === RoutePath.TECHNICAL ||
                     path === RoutePath.TECHNICAL_ASSESSMENTS ||
-                    path === RoutePath.TECHNICAL_ORDERS
+                    path === RoutePath.TECHNICAL_ORDERS ||
+                    Boolean(technicalSurveyCode)
                   }
                 />
                 <SideNavItem

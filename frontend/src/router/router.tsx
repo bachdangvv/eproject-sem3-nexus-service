@@ -81,6 +81,28 @@ export const RoutePath = {
 
 export type RoutePathValue = (typeof RoutePath)[keyof typeof RoutePath];
 
+export function getTechnicalSurveyRoute(orderCode: string): string {
+  return `${RoutePath.TECHNICAL_ASSESSMENTS}/${encodeURIComponent(orderCode.trim().toUpperCase())}`;
+}
+
+export function matchTechnicalSurveyRoute(path: string): string | null {
+  const normalized = normalizePath(path);
+  const prefix = `${RoutePath.TECHNICAL_ASSESSMENTS}/`;
+  if (!normalized.startsWith(prefix)) {
+    return null;
+  }
+  const remainder = normalized.slice(prefix.length);
+  if (!remainder || remainder.includes('/')) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(remainder).trim().toUpperCase();
+    return decoded || null;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizePath(rawPath: string): string {
   const pathname = rawPath.split('?')[0]?.split('#')[0] || '/';
   if (pathname.length > 1 && pathname.endsWith('/')) {
