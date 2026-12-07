@@ -32,7 +32,12 @@ import {
   ServiceTypeToken,
   formatUsd,
 } from '../../components/StatusViews';
-import { SERVICE_TAX_RATE } from '../../data/tariffs';
+import {
+  EXTRA_CABLE_ITEM_NAME,
+  EXTRA_CABLE_RATE_PER_METER_USD,
+  SERVICE_TAX_RATE,
+  computeExtraCableFee,
+} from '../../data/tariffs';
 import { RoutePath, useRouter } from '../../router/router';
 import { getTechnicalEquipment } from '../../services/inventoryApi';
 import { getOrderWorkflow, submitSurveyReport } from '../../services/orderWorkflowApi';
@@ -77,6 +82,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   const [proposedEquipmentFee, setProposedEquipmentFee] = useState('0');
   const [proposedInstallationFee, setProposedInstallationFee] = useState('0');
   const [siteNotes, setSiteNotes] = useState('');
+  const [extraCableMeters, setExtraCableMeters] = useState('');
   const [materials, setMaterials] = useState<MaterialDraft[]>([]);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -107,15 +113,25 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       setProposedEquipmentFee(String(prevSurvey.proposedEquipmentFee));
       setProposedInstallationFee(String(prevSurvey.proposedInstallationFee));
       setSiteNotes(prevSurvey.siteNotes ?? '');
+
+      const isExtraCableRow = (m: (typeof prevSurvey.materials)[number]) =>
+        m.itemName === EXTRA_CABLE_ITEM_NAME &&
+        m.unit.toLowerCase() === 'm' &&
+        Math.abs(m.unitPrice - EXTRA_CABLE_RATE_PER_METER_USD) < 0.0001;
+
+      const extraCableItem = prevSurvey.materials.find(isExtraCableRow);
+      setExtraCableMeters(extraCableItem ? String(extraCableItem.quantity) : '');
       setMaterials(
-        prevSurvey.materials.map((m) => ({
-          uid: `mat-${nextMaterialUidRef.current++}`,
-          itemName: m.itemName,
-          unit: m.unit,
-          quantity: String(m.quantity),
-          unitPrice: String(m.unitPrice),
-          note: m.note ?? '',
-        })),
+        prevSurvey.materials
+          .filter((m) => !isExtraCableRow(m))
+          .map((m) => ({
+            uid: `mat-${nextMaterialUidRef.current++}`,
+            itemName: m.itemName,
+            unit: m.unit,
+            quantity: String(m.quantity),
+            unitPrice: String(m.unitPrice),
+            note: m.note ?? '',
+          })),
       );
     } else {
       setDistanceMeters('');
@@ -126,6 +142,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       setProposedEquipmentFee('0');
       setProposedInstallationFee('0');
       setSiteNotes('');
+      setExtraCableMeters('');
       setMaterials([]);
     }
     setAttachmentFile(null);
@@ -175,18 +192,21 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   const proposedPreview = useMemo(() => {
     const equip = Math.max(0, Number(proposedEquipmentFee) || 0);
     const install = Math.max(0, Number(proposedInstallationFee) || 0);
-    let matTotal = 0;
+    const extraMeters = Math.max(0, Number(extraCableMeters) || 0);
+    const extraCableFee = computeExtraCableFee(extraMeters);
+    let otherMatTotal = 0;
     for (const m of materials) {
       if (!m.itemName.trim()) continue;
       const q = Math.max(0, Number(m.quantity) || 0);
       const p = Math.max(0, Number(m.unitPrice) || 0);
-      matTotal += Math.round(q * p * 100) / 100;
+      otherMatTotal += Math.round(q * p * 100) / 100;
     }
+    const matTotal = Math.round((extraCableFee + otherMatTotal) * 100) / 100;
     const subtotal = Math.round((equip + install + matTotal) * 100) / 100;
     const tax = Math.round(subtotal * SERVICE_TAX_RATE * 100) / 100;
     const total = Math.round((subtotal + tax) * 100) / 100;
-    return { equip, install, matTotal, subtotal, tax, total };
-  }, [materials, proposedEquipmentFee, proposedInstallationFee]);
+    return { equip, install, extraMeters, extraCableFee, otherMatTotal, matTotal, subtotal, tax, total };
+  }, [extraCableMeters, materials, proposedEquipmentFee, proposedInstallationFee]);
 
   const addMaterialRow = () => {
     const uid = `mat-${nextMaterialUidRef.current++}`;
@@ -228,6 +248,16 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       return;
     }
 
+    let parsedExtraMeters = 0;
+    if (extraCableMeters.trim()) {
+      const parsed = parseNonNegativeUsd(extraCableMeters);
+      if (parsed === null) {
+        setSubmitError('Extra Cable Pulling (meters) must be a valid non-negative number (up to 2 decimals).');
+        return;
+      }
+      parsedExtraMeters = parsed;
+    }
+
     const cleanedMaterials: Array<{
       itemName: string;
       unit: string;
@@ -235,6 +265,15 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       unitPrice: number;
       note: string | null;
     }> = [];
+    if (parsedExtraMeters > 0) {
+      cleanedMaterials.push({
+        itemName: EXTRA_CABLE_ITEM_NAME,
+        unit: 'm',
+        quantity: parsedExtraMeters,
+        unitPrice: EXTRA_CABLE_RATE_PER_METER_USD,
+        note: 'Auto-calculated at $1.00 per 10m ($0.10/m)',
+      });
+    }
     for (const m of materials) {
       const itemName = m.itemName.trim();
       if (!itemName) continue;
@@ -493,8 +532,34 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
 
           <Card padding={5}>
             <VStack gap={4}>
+              <Heading level={2}>Proposed Materials & Charges</Heading>
+
+              <Grid columns={{ minWidth: 220, max: 2 }} gap={4} align="end">
+                <TextInput
+                  label="Extra Cable Pulling (meters)"
+                  placeholder="e.g. 13"
+                  description="Auto-priced at $1.00 per 10m ($0.10/m, pro-rated)."
+                  inputMode="decimal"
+                  value={extraCableMeters}
+                  isDisabled={inputsDisabled}
+                  onChange={setExtraCableMeters}
+                />
+                <Section variant="muted" padding={3}>
+                  <VStack gap={0.5}>
+                    <Text type="eyebrow">AUTO-CALCULATED CABLE FEE</Text>
+                    <Text weight="bold" hasTabularNumbers>
+                      {proposedPreview.extraMeters > 0
+                        ? `${proposedPreview.extraMeters} m × $0.10/m = ${formatUsd(proposedPreview.extraCableFee)}`
+                        : '$0.00 (0 m)'}
+                    </Text>
+                  </VStack>
+                </Section>
+              </Grid>
+
+              <Divider />
+
               <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                <Heading level={2}>Proposed Materials & Charges</Heading>
+                <Text type="eyebrow">OTHER MATERIALS & EXTRA HARDWARE</Text>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -506,8 +571,8 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
 
               {materials.length === 0 ? (
                 <Text type="supporting">
-                  No extra materials added. Use &quot;+ Add Material&quot; to include cables,
-                  connectors, or extra hardware.
+                  No extra materials added. Use &quot;+ Add Material&quot; to include connectors or
+                  other hardware.
                 </Text>
               ) : (
                 <VStack gap={3}>
@@ -560,8 +625,13 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                 <VStack gap={1.5}>
                   <Text type="eyebrow">PROPOSED CHARGES PREVIEW</Text>
                   <MetadataList columns={1}>
-                    <MetadataListItem label="Equipment + Materials + Install">
-                      {`${formatUsd(proposedPreview.equip)} + ${formatUsd(proposedPreview.matTotal)} + ${formatUsd(proposedPreview.install)} = ${formatUsd(proposedPreview.subtotal)}`}
+                    <MetadataListItem label="Extra Cable Pulling">
+                      {proposedPreview.extraMeters > 0
+                        ? `${proposedPreview.extraMeters} m × $0.10/m = ${formatUsd(proposedPreview.extraCableFee)}`
+                        : '$0.00'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Equipment + Extra Cable + Materials + Install">
+                      {`${formatUsd(proposedPreview.equip)} + ${formatUsd(proposedPreview.extraCableFee)} + ${formatUsd(proposedPreview.otherMatTotal)} + ${formatUsd(proposedPreview.install)} = ${formatUsd(proposedPreview.subtotal)}`}
                     </MetadataListItem>
                     <MetadataListItem label="Government Service Tax (12.24%)">
                       {formatUsd(proposedPreview.tax)}

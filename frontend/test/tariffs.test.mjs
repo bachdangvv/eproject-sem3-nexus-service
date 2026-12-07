@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { computeAdvanceQuote, computeBillAmounts, getBulkDiscountPercent } from '../src/data/tariffs.ts';
+import {
+  computeAdvanceQuote,
+  computeBillAmounts,
+  computeExtraCableFee,
+  getBulkDiscountPercent,
+} from '../src/data/tariffs.ts';
 
 // Independent expected deposits are shared with the API smoke suite.
 const cases = JSON.parse(readFileSync(new URL('../../docs/fixtures/bulk-discount-cases.json', import.meta.url), 'utf8'));
@@ -86,4 +91,14 @@ test('advance is a payment timing quote, never added to service charges or combi
   assert.equal(withAdvance.serviceInvoiceTotalUsd, 2525.40);
   assert.equal(withAdvance.totalEstimatedUsd, 6275.40);
   assert.equal(withAdvance.totalEstimatedUsd, estimate('B', 10).totalEstimatedUsd);
+});
+
+test('computeExtraCableFee calculates $1 per 10m pro-rated ($0.10/m) and guards invalid inputs', () => {
+  assert.equal(computeExtraCableFee(0), 0);
+  assert.equal(computeExtraCableFee(-5), 0);
+  assert.equal(computeExtraCableFee(Number.NaN), 0);
+  assert.equal(computeExtraCableFee(10), 1);
+  assert.equal(computeExtraCableFee(13), 1.3);
+  assert.equal(computeExtraCableFee(25.5), 2.55);
+  assert.equal(computeExtraCableFee(12.55), 1.26);
 });
