@@ -15,11 +15,11 @@ Các route dùng tiền tố `/api`, JSON camelCase và xác thực bằng cooki
 | `GET /plans` | Đã đăng nhập (bao gồm `Customer`) | Danh sách `{ id, name, type, description, price, active, localCallRate, stdCallRate, mobileMsgRate, validityMonths, hoursAllowance, speedKbps }`. Chỉ Admin thấy cả gói ngừng dùng (`active = false`). |
 | `POST /plans`, `PUT /plans/{id}` | Admin | `{ name, type, description, price, active, localCallRate, stdCallRate, mobileMsgRate, validityMonths, hoursAllowance?, speedKbps? }` → bản ghi 201 hoặc 200. `type` thuộc `D/B/T`, `validityMonths` thuộc `{1, 3, 6, 12}`. Giá USD với tối đa hai chữ số thập phân. |
 | `DELETE /plans/{id}` | Admin | 204, chuyển sang ngừng dùng |
-| `GET /products` | Technical, Admin | Danh sách `{ id, name, description, active, quantityInStock, replacementPrice }` |
-| `POST /products`, `PUT /products/{id}` | Technical, Admin | `{ name, description, active, quantityInStock, replacementPrice }` (`quantityInStock >= 0`) → bản ghi 201 hoặc 200 |
+| `GET /products` | Technical, TechLead, Admin | Danh sách `{ id, name, description, active, quantityInStock, replacementPrice }` |
+| `POST /products`, `PUT /products/{id}` | Technical, TechLead, Admin | `{ name, description, active, quantityInStock, replacementPrice }` (`quantityInStock >= 0`) → bản ghi 201 hoặc 200 |
 | `DELETE /products/{id}` | Admin | 204, chuyển sang ngừng dùng |
 | `GET /employees` | Admin | Danh sách `{ id, username, displayName, role, active, retailShopId, customerId }` (bao gồm cả tài khoản `Customer` như `customer.demo`). |
-| `POST /employees` | Admin | `{ username, displayName, role, password, retailShopId? }` → `201` `EmployeeView`. Chỉ chấp nhận `role` thuộc `Roles.Staff` (`Admin`, `Retail`, `Technical`, `Billing`; từ chối `Customer` với `400`). Mật khẩu tối thiểu `12` ký tự (`12..128`), `username` (`^[a-zA-Z0-9._-]{3,40}$`) từ chối mẫu `^cus-[0-9]+$` (`400`), trùng username trả `409`. Tài khoản nhân viên `active = false` bị từ chối đăng nhập (`401`), còn tài khoản `Customer` bị vô hiệu hóa trả `403`. |
+| `POST /employees` | Admin | `{ username, displayName, role, password, retailShopId? }` → `201` `EmployeeView`. Chỉ chấp nhận `role` thuộc `Roles.Staff` (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`; từ chối `Customer` với `400`). Mật khẩu tối thiểu `12` ký tự (`12..128`), `username` (`^[a-zA-Z0-9._-]{3,40}$`) từ chối mẫu `^cus-[0-9]+$` (`400`), trùng username trả `409`. Tài khoản nhân viên `active = false` bị từ chối đăng nhập (`401`), còn tài khoản `Customer` bị vô hiệu hóa trả `403`. |
 | `PUT /employees/{id}` | Admin | `{ displayName, role, password?, retailShopId?, active? }` → `200` `EmployeeView`. Hỗ trợ cập nhật `active` (`bool?`) để vô hiệu hóa/kích hoạt lại; chặn tự vô hiệu hóa chính mình (`409`) và chặn vô hiệu hóa hoặc hạ quyền `Admin` hoạt động cuối cùng (`409`). Với tài khoản `Customer`: bắt buộc giữ nguyên `role = "Customer"` (`400`) và `retailShopId = null` (`400`), đồng thời không cho đổi tài khoản nhân viên sang `Customer` (`400`). |
 | `DELETE /employees/{id}` | Admin | `200` `EmployeeView` (`active = false`). Vô hiệu hóa mềm tài khoản (áp dụng cho cả nhân viên và `Customer`); trả `409` nếu tự vô hiệu hóa chính mình hoặc vô hiệu hóa `Admin` hoạt động cuối cùng. Với tài khoản `Customer`, mọi lần `/login` và đọc/ghi `/customer/*` sau đó đều bị chặn (`403`). |
 
@@ -30,12 +30,12 @@ Các route dùng tiền tố `/api`, JSON camelCase và xác thực bằng cooki
 | `GET /customers?q=...` | Retail, Admin | Tối đa 100 khách theo mã, tên hoặc điện thoại. Trả mảng Customer. |
 | `POST /customers`, `PUT /customers/{id}` | Retail, Admin | `{ name, phone, address, cityCode }` và các trường tùy chọn (`taxId`, `email`, `contactPerson`, `customerType`, `status`: `"ACTIVE"` \| `"SUSPENDED"`) → Customer, `201` hoặc `200`. Khi đặt `status: "SUSPENDED"`, tài khoản `Customer` liên kết bị chặn đăng nhập (`403`) và bị chặn mọi thao tác ghi trên `/customer/*` (`403`). |
 | `GET /requests` | Retail | Tối đa 100 Request chờ xác nhận |
-| `POST /requests` | Retail | `{ customerId, planId, hasNexusLandline, connectionCount }` → Request, 201. Gói phải đang hoạt động. `connectionCount` mặc định 1. |
+| `POST /requests` | Retail | `{ customerId, planId, hasNexusLandline, connectionCount?, requestedProductId? }` → Request, 201. Gói phải đang hoạt động. `connectionCount` mặc định 1; `requestedProductId` tùy chọn để chọn Modem/Router lúc đặt đơn. |
 | `POST /requests/{id}/confirm` | Retail | Body trống → Order `Pending`, 201. Lặp lại trả Order hiện có, 200. |
-| `GET /orders?code=...&status=...` | Retail, Technical | Tối đa 100 Order. Hai bộ lọc là tùy chọn. |
-| `GET /orders/{code}` | Retail, Technical | `{ order, history, feedback }` |
-| `POST /orders/{code}/assessment` | Technical | `{ distanceOk, serverAvailable, landlineFeasible, note }` → Order, 200. Hai trường đầu là boolean bắt buộc. Dial-up chưa có đường dây yêu cầu `landlineFeasible`. |
-| `POST /orders/{code}/connection` | Technical | Body tùy chọn `{ productId }` → Order `Connected` với Account ID, 201 (nếu có `productId` thì kiểm tra tồn kho >= `connectionCount`, cấp thiết bị và giảm `QuantityInStock` theo `connectionCount`; 400 nếu thiếu kho, 409 nếu xung đột đồng thời). Lặp lại trả Connection hiện có, 200. |
+| `GET /orders?code=...&status=...` | Retail, Technical, TechLead | Hỗ trợ phân trang server (`?page=1&pageSize=100`, tối đa `500`, kèm headers `X-Total-Count`, `X-Page`, `X-Page-Size`). Hai bộ lọc là tùy chọn. |
+| `GET /orders/{code}` | Retail, Technical, TechLead | `{ order, history, feedback }` |
+| `POST /orders/{code}/assessment` | Technical, TechLead *(ngừng dùng)* | **Đã ngừng dùng (`410 Gone`).** Thay bằng luồng khảo sát 8 bước `POST /orders/{code}/survey-report` và duyệt qua `POST /orders/{code}/survey-report/review`. |
+| `POST /orders/{code}/connection` | TechLead | Route tương thích kích hoạt trực tiếp: body tùy chọn `{ productId?, serialNumber? }` → Order `Connected` với Account ID, 201 (kiểm tra tồn kho >= `connectionCount`, trừ `QuantityInStock`; 400 nếu thiếu kho, 409 nếu xung đột). Lặp lại trả Connection hiện có, 200. Luồng 8 bước tiêu chuẩn kích hoạt qua `POST /orders/{code}/installation-report/review`. |
 | `POST /orders/{code}/feedback` | Retail | `{ rating, comment }` → phản hồi, 201. Rating 1–5 và Order phải ở `Connected`. |
 
 ```text
@@ -48,7 +48,7 @@ History  { status, at, actor, note, distanceOk, serverAvailable, landlineFeasibl
 Feedback { rating, comment, createdAt }
 ```
 
-`accountId` và `activatedAt` là `null` cho tới khi cấp kết nối. `status` nhận `Pending`, `Feasible`, `NotFeasible` hoặc `Connected`. Kết quả API dùng `NotFeasible`, còn giao diện hiển thị `Not Feasible`.
+`accountId` và `activatedAt` là `null` cho tới khi cấp kết nối. `status` nhận một trong các trạng thái: `Pending`, `PendingInitialBilling`, `SurveyPending`, `SurveySubmitted`, `PendingFinalBilling`, `ReadyForInstallation`, `InstallationSubmitted`, `Feasible` *(legacy)*, `NotFeasible`, `Connected` hoặc `Cancelled`. Kết quả API dùng `NotFeasible`, còn giao diện hiển thị `Not Feasible`.
 
 Customer có thêm các trường Review 1 tùy chọn: `taxId`, `email`, `contactPerson`, `customerType` và `status`. FE dùng `id` số làm khóa API và `code` dạng `CUS-000001` để hiển thị.
 
@@ -58,7 +58,7 @@ Customer có thêm các trường Review 1 tùy chọn: `taxId`, `email`, `conta
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
-| `GET /retail-shops?cityCode=...` | Staff (`Admin`, `Retail`, `Technical`, `Billing`) | Danh sách `{ id, code, name, cityCode, cityName, address, phone, active }` (chỉ lấy điểm đang hoạt động). Vai trò `Customer` bị từ chối với `403 Forbidden`. |
+| `GET /retail-shops?cityCode=...` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Danh sách `{ id, code, name, cityCode, cityName, address, phone, active }` (chỉ lấy điểm đang hoạt động). Vai trò `Customer` bị từ chối với `403 Forbidden`. |
 | `GET /admin/retail-shops?cityCode=...` | Admin | Danh sách đầy đủ quầy giao dịch (kể cả inactive). Hỗ trợ lọc theo `cityCode`. |
 | `POST /admin/retail-shops` | Admin | `{ code, name, cityCode, address, phone, active }` → 201 RetailShop. |
 | `PUT /admin/retail-shops/{id}` | Admin | `{ code, name, cityCode, address, phone, active }` → 200 RetailShop. |
@@ -95,10 +95,10 @@ Customer có thêm các trường Review 1 tùy chọn: `taxId`, `email`, `conta
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
-| `GET /technical/equipment` | Technical, Admin | Danh sách thiết bị và tồn kho `{ id, name, description, active, quantityInStock, replacementPrice, pendingAllocations, allocatedCount }` (`pendingAllocations` là 0 theo từng SKU). |
-| `GET /technical/equipment/summary` | Technical, Admin | Tổng hợp `{ pendingFeasibleOrders }` đếm số đơn `Feasible` chưa cấp phát kết nối. |
-| `GET /technical/incidents?settled=...` | Technical, Admin | Danh sách sự cố thiết bị hư hỏng `{ id, connectionId, accountId, customerName, customerPhone, productId, productName, incidentDate, description, replacementFee, recordedByUsername, settled }`. |
-| `POST /technical/incidents` | Technical | `{ accountId, productId, description, replacementFee }` → 201 EquipmentIncident. Ghi nhận sự cố hư hỏng thiết bị, chi phí thay thế sẽ được tính vào hóa đơn cước kỳ tiếp theo. |
+| `GET /technical/equipment` | Technical, TechLead, Admin | Danh sách thiết bị và tồn kho `{ id, name, description, active, quantityInStock, replacementPrice, pendingAllocations, allocatedCount }` (`pendingAllocations` là 0 theo từng SKU). |
+| `GET /technical/equipment/summary` | Technical, TechLead, Admin | Tổng hợp `{ pendingFeasibleOrders }` đếm số đơn `Feasible` chưa cấp phát kết nối. |
+| `GET /technical/incidents?settled=...` | Technical, TechLead, Admin | Danh sách sự cố thiết bị hư hỏng `{ id, connectionId, accountId, customerName, customerPhone, productId, productName, incidentDate, description, replacementFee, recordedByUsername, settled }`. |
+| `POST /technical/incidents` | Technical, TechLead | `{ accountId, productId, description, replacementFee }` → 201 EquipmentIncident. Ghi nhận sự cố hư hỏng thiết bị, chi phí thay thế sẽ được tính vào hóa đơn cước kỳ tiếp theo. |
 
 ## Billing và Payment (Phòng Cước & Quầy Bán Lẻ)
 
@@ -132,9 +132,9 @@ Thu cước trực tiếp nhập lớn hơn Due trả 409, không tự giảm xu
 
 | Method và đường dẫn | Quyền | Kết quả |
 | --- | --- | --- |
-| `GET /deposits?q=...` | Admin, Retail, Technical, Billing | Tối đa 100 sổ gần nhất, tìm Order ID/tên/điện thoại. Có snapshot cọc gốc, mức bulk, cọc phải thu, thực thu, đã hoàn, số dư, trạng thái đối soát và lịch sử giao dịch. |
-| `GET /deposits/{code}` | Admin, Retail, Technical, Billing | Sổ cọc của Order trước hoặc sau kích hoạt; Account ID có thể null. |
-| `POST /deposits/{code}/collections` | Retail, Billing | `{ amount, operationId, method, reference, note }`. Số tiền dương, tối đa hai chữ số thập phân. Chỉ thu sau Feasible, trước kích hoạt, không vượt phần còn phải thu; 409 nếu chưa đủ điều kiện hoặc còn cần đối soát. |
+| `GET /deposits?q=...` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Tối đa 100 sổ gần nhất, tìm Order ID/tên/điện thoại. Có snapshot cọc gốc, mức bulk, cọc phải thu, thực thu, đã hoàn, số dư, trạng thái đối soát và lịch sử giao dịch. |
+| `GET /deposits/{code}` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Sổ cọc của Order trước hoặc sau kích hoạt; Account ID có thể null. |
+| `POST /deposits/{code}/collections` | Billing | `{ amount, operationId, method, reference, note }`. Số tiền dương, tối đa hai chữ số thập phân. Chỉ thu sau Feasible (hoặc đối soát/thu bổ sung hợp lệ trước kích hoạt), không vượt phần còn phải thu; 409 nếu chưa đủ điều kiện hoặc còn cần đối soát. (Trong luồng 8 bước, thu cọc đợt 1 qua `POST /orders/{code}/initial-payment` và Billing xác nhận tại `/initial-payment/confirm`.) |
 | `POST /deposits/{code}/refunds` | Billing | Cùng payload tiền. Chỉ hoàn sau Cancelled/NotFeasible/PermanentlyInactive; không vượt số dư thực giữ. Không tự cấn trừ nợ hoặc phí hỏng thiết bị. |
 | `POST /deposits/{code}/reconcile` | Billing | `{ collectedAmount, refundedAmount, operationId, reference, note }`. Chỉ đối soát hồ sơ Legacy chưa rõ. Ghi tổng có chứng từ, không thu/hoàn tiền lần nữa; không được giảm tổng đã xác minh hoặc ghi hoàn vượt thu. Thu thừa trong lịch sử chỉ ghi khi có chứng từ, không nới giới hạn thu mới. |
 | `POST /orders/{code}/cancel` | Retail | `{ reason }`. Hủy đơn chưa kích hoạt; giữ snapshot và tiền cọc đã thu, chặn kích hoạt. Gửi lại đơn đã hủy không thêm lịch sử hủy. |
@@ -160,8 +160,8 @@ Các POST thanh toán cước trực tiếp hỗ trợ gửi kèm body JSON ho�
 
 | Method và đường dẫn | Quyền | Request và kết quả |
 | --- | --- | --- |
-| `GET /advances?q=...` | Admin, Retail, Technical, Billing | Tối đa 100 sổ gần nhất; tìm Order/Account/tên/điện thoại; snapshot báo giá, thực nhận, đã phân bổ, đã hoàn, số dư, bill mở và lịch sử |
-| `GET /advances/{code}` | Admin, Retail, Technical, Billing | Chi tiết sổ theo Order ID, Account có thể null |
+| `GET /advances?q=...` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Tối đa 100 sổ gần nhất; tìm Order/Account/tên/điện thoại; snapshot báo giá, thực nhận, đã phân bổ, đã hoàn, số dư, bill mở và lịch sử |
+| `GET /advances/{code}` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Chi tiết sổ theo Order ID, Account có thể null |
 | `POST /advances/{code}/collections` | Retail, Billing | `{ amount, operationId, method, reference, note }`. Nhận thực tế sau Feasible hoặc Connected, trước đóng; không vượt báo giá còn chưa thu. Không bắt buộc để kích hoạt; có thể thu phần còn lại sau kích hoạt |
 | `POST /advances/{code}/allocations` | Billing | `{ invoiceId, amount, operationId, reference, note }`. Chọn bill Unpaid/PartiallyPaid của chính Account; số tiền không vượt credit thực còn và Due. Ghi payment Channel Advance cùng giao dịch ledger, cập nhật Paid/Due/status; giữ nguyên phí, thuế và total |
 | `POST /advances/{code}/refunds` | Billing | Payload giống collections. Hoàn tối đa số dư thực chưa dùng sau Cancelled/NotFeasible/PermanentlyInactive; không hoàn phần đã phân bổ, không tự trừ nợ hoặc sửa cọc |
@@ -180,11 +180,11 @@ Save nguyên tử và concurrency kiểm tra version sổ, trạng thái Order/C
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
 | `GET /connections?q=...&code=...&customerName=...&serviceType=...&phone=...&fromDate=...&toDate=...&status=...&cityCode=...&overdueOnly=...&page=...&pageSize=...` | Retail, Technical, TechLead, Admin | Danh sách kết nối có phân trang server (`X-Total-Count`, `X-Page`, `X-Page-Size`, mặc định `page=1`, `pageSize=100`, tối đa `500`), kèm trạng thái vòng đời (`Active`, `TemporarilyInactive`, `PermanentlyInactive`), `isOverdue`/`overdueAmount`, thông tin hoàn cọc và tìm kiếm kết hợp 5 tiêu chí (`q` tìm theo Order ID, Account ID, tên khách, SĐT, mã vùng, tên gói hoặc lý do tạm ngừng; `serviceType` hỗ trợ `D/B/T` hoặc tên dịch vụ; `fromDate`/`toDate` chuẩn UTC nửa mở `[fromUtc, toExclusiveUtc)`). |
-| `GET /connections/{accountId}` | Retail, Technical, Admin | Chi tiết kết nối theo 16 ký tự Account ID, bao gồm lịch sử trạng thái, gói cước, thiết bị cấp phát và thông tin hoàn cọc. |
-| `POST /technical/connections/{accountId}/suspend` | Technical | `{ reason }` → 200 Connection. Chuyển trạng thái từ `Active` sang `TemporarilyInactive`. |
-| `POST /technical/connections/{accountId}/reactivate` | Technical | Body trống → 200 Connection. Khôi phục kết nối từ `TemporarilyInactive` về `Active`. |
-| `POST /technical/connections/{accountId}/terminate` | Technical | `{ note }` → PermanentlyInactive; số dư cọc thực giữ trở thành có thể hoàn nếu đã đối soát. Không giải ngân và không tự trừ nợ/phí hỏng; Billing hoàn qua sổ cọc. |
-| `GET /orders/search?code=...&customerName=...&serviceType=...&phone=...&fromDate=...&toDate=...&status=...` | Retail, Technical, Admin | Tìm kiếm đơn hàng nâng cao kết hợp 5 tiêu chí (Mã Order ID/Account ID, Tên khách hàng, Loại dịch vụ `D/B/T` hoặc tên dịch vụ, Khoảng ngày UTC `fromDate`–`toDate`, Số điện thoại). |
+| `GET /connections/{accountId}` | Retail, Technical, TechLead, Admin | Chi tiết kết nối theo 16 ký tự Account ID, bao gồm lịch sử trạng thái, gói cước, thiết bị cấp phát và thông tin hoàn cọc. |
+| `POST /technical/connections/{accountId}/suspend` | Technical, TechLead | `{ reason }` → 200 Connection. Chuyển trạng thái từ `Active` sang `TemporarilyInactive`. |
+| `POST /technical/connections/{accountId}/reactivate` | Technical, TechLead | Body trống → 200 Connection. Khôi phục kết nối từ `TemporarilyInactive` về `Active`. |
+| `POST /technical/connections/{accountId}/terminate` | Technical, TechLead | `{ note }` → PermanentlyInactive; số dư cọc thực giữ trở thành có thể hoàn nếu đã đối soát. Không giải ngân và không tự trừ nợ/phí hỏng; Billing hoàn qua sổ cọc. |
+| `GET /orders/search?code=...&customerName=...&serviceType=...&phone=...&fromDate=...&toDate=...&status=...` | Retail, Technical, TechLead, Admin | Tìm kiếm đơn hàng nâng cao kết hợp 5 tiêu chí (Mã Order ID/Account ID, Tên khách hàng, Loại dịch vụ `D/B/T` hoặc tên dịch vụ, Khoảng ngày UTC `fromDate`–`toDate`, Số điện thoại), hỗ trợ phân trang server (`X-Total-Count`, `X-Page`, `X-Page-Size`). |
 
 ## Hồ Sơ Chứng Từ Khách Hàng, Đổi Gói Cước & Hỏi Đáp / FAQ Động (Group 4)
 
@@ -194,16 +194,16 @@ Save nguyên tử và concurrency kiểm tra version sổ, trạng thái Order/C
 | --- | --- | --- |
 | `GET /documents?year=...&cityCode=...&customerId=...&documentType=...` | Retail, Admin | Danh sách chứng từ lưu trữ được lập chỉ mục theo Năm (`year`), Khu vực (`cityCode`), Khách hàng và Loại chứng từ (`AddressProof`, `RegistrationForm`, `PaymentReceipt`, `Other`). |
 | `POST /documents` | Retail, Admin | Hỗ trợ `multipart/form-data` (`file`, `customerId`, `documentType`, `title`, `year`, `cityCode`) lưu tệp vật lý trên đĩa cục bộ hoặc JSON `{ customerId, documentType, title, filePathOrUrl, year, cityCode }` (`filePathOrUrl` bắt buộc là URL `http(s)://` hợp lệ hoặc đường dẫn tương đối an toàn có đuôi tệp thuộc danh sách cho phép) → 201 CustomerDocument. |
-| `GET /documents/{id}/download?inline=...` | Retail, Admin | Tải xuống hoặc xem trực tiếp (`inline=true`) tệp chứng từ vật lý đã lưu trữ. |
+| `GET /documents/{id}/download?inline=...` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Tải xuống hoặc xem trực tiếp (`inline=true`) tệp chứng từ vật lý đã lưu trữ. |
 
 ### Yêu Cầu Đổi Gói Cước (Plan Change Requests)
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
-| `GET /plan-changes?status=...&connectionId=...` | Retail, Technical, Admin | Danh sách yêu cầu đổi gói cước (`Pending`, `Approved`, `Rejected`), kèm `requestedById` (bao gồm cả yêu cầu do khách hàng gửi từ `/customer/plan-changes` với `requestedById` là `Employee.Id` của tài khoản `Customer`). |
+| `GET /plan-changes?status=...&connectionId=...` | Retail, Technical, TechLead, Admin | Danh sách yêu cầu đổi gói cước (`Pending`, `Approved`, `Rejected`), kèm `requestedById` (bao gồm cả yêu cầu do khách hàng gửi từ `/customer/plan-changes` với `requestedById` là `Employee.Id` của tài khoản `Customer`). |
 | `POST /plan-changes` | Retail, Admin | `{ connectionId, targetPlanId, note }` → 201 PlanChangeRequest (kèm `requestedById`). Chỉ cho phép kết nối đang `Active` đổi sang gói mới cùng loại dịch vụ (`D/B/T`, trả 400 nếu khác loại) và chặn trùng yêu cầu `Pending` (409). |
-| `POST /plan-changes/{id}/approve` | Admin, Technical | Body trống → 200 PlanChangeRequest. Kiểm tra lại kết nối vẫn `Active` (409), gói đích vẫn `Active` (409) và cùng loại dịch vụ (400), sau đó cập nhật gói cước hiệu lực của thuê bao. |
-| `POST /plan-changes/{id}/reject` | Admin, Technical | Body tùy chọn `{ note }` → 200 PlanChangeRequest. Từ chối yêu cầu đổi gói cước. |
+| `POST /plan-changes/{id}/approve` | Admin, Technical, TechLead | Body trống → 200 PlanChangeRequest. Kiểm tra lại kết nối vẫn `Active` (409), gói đích vẫn `Active` (409) và cùng loại dịch vụ (400), sau đó cập nhật gói cước hiệu lực của thuê bao. |
+| `POST /plan-changes/{id}/reject` | Admin, Technical, TechLead | Body tùy chọn `{ note }` → 200 PlanChangeRequest. Từ chối yêu cầu đổi gói cước. |
 
 ### Hỏi Đáp Khách Hàng & Danh Mục FAQ Động (Customer Queries & FAQ)
 
@@ -254,11 +254,12 @@ Các endpoint `/customer/*` tái sử dụng trực tiếp các DTO chuẩn củ
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
+| `GET /healthz` *(root, không có tiền tố `/api`)* | Công khai | Kiểm tra tình trạng tiến trình API phục vụ Docker healthcheck → `200 { status: "ok" }`. |
 | `GET /public/plans` | Công khai | Danh sách `PlanView[]` các gói cước đang hoạt động (`active = true`) phục vụ trang chủ công khai. |
 | `GET /public/cities` | Công khai | Danh sách `{ code, name }` các thành phố/mã vùng 3 chữ số phục vụ form tự đăng ký `/register`. |
-| `POST /register` | Công khai | Tự đăng ký tài khoản khách hàng. Áp dụng giới hạn tần suất `"login"` (`12` req/phút/IP → `429`) và kiểm tra `X-CSRF-Token` (`400`). Body: `{ name, phone, address, cityCode, username, password, email?, contactPerson?, taxId?, customerType? }` (`name` ≤ 120 không rỗng, `phone` `^\+?[0-9]{7,15}$`, `address` ≤ 240 không rỗng, `cityCode` `^[0-9]{3}$` tồn tại, `username` `^[a-zA-Z0-9._-]{3,40}$` chuẩn hóa chữ thường và từ chối `^cus-[0-9]+$` → `400`, `password` `12..128` ký tự không toàn khoảng trắng, `email` ≤ 160, `contactPerson` ≤ 120, `taxId` ≤ 32, `customerType` ≤ 40 mặc định `"Individual"`). Tạo ngay `Customer` (`Status = "ACTIVE"`) và `Employee` (`Role = "Customer"`, `Active = true`, `DisplayName` cắt tối đa `100` ký tự từ `name`), cấp cookie phiên `Nexus.Session` tức thì và trả `201 CustomerRegistrationView`. Trùng `username` trả `409 Conflict`. Client cần đọc lại `GET /session` sau khi đăng ký thành công. |
-| `GET /public/track/order/{code}` | Công khai | Trạng thái order, service type, city và Account ID nếu đã connected. |
-| `GET /public/track/account/{accountId}` | Công khai | `{ type, id, orderId, serviceType, status, cityCode, accountId }`; chỉ trạng thái/mã, không trả tên/địa chỉ hoặc số dư tài chính (dueAmount/paidAmount/totalAmount). |
+| `POST /register` | Công khai | Tự đăng ký tài khoản khách hàng. Áp dụng giới hạn tần suất `"register"` (`12` req/phút/IP → `429`) và kiểm tra `X-CSRF-Token` (`400`). Body: `{ name, phone, address, cityCode, username, password, email?, contactPerson?, taxId?, customerType? }` (`name` ≤ 120 không rỗng, `phone` `^\+?[0-9]{7,15}$`, `address` ≤ 240 không rỗng, `cityCode` `^[0-9]{3}$` tồn tại, `username` `^[a-zA-Z0-9._-]{3,40}$` chuẩn hóa chữ thường và từ chối `^cus-[0-9]+$` → `400`, `password` `12..128` ký tự không toàn khoảng trắng, `email` ≤ 160, `contactPerson` ≤ 120, `taxId` ≤ 32, `customerType` ≤ 40 mặc định `"Individual"`). Tạo ngay `Customer` (`Status = "ACTIVE"`) và `Employee` (`Role = "Customer"`, `Active = true`, `DisplayName` cắt tối đa `100` ký tự từ `name`), cấp cookie phiên `Nexus.Session` tức thì và trả `201 CustomerRegistrationView`. Trùng `username` trả `409 Conflict`. Client cần đọc lại `GET /session` sau khi đăng ký thành công. |
+| `GET /public/track/order/{code}` | Công khai | Trạng thái order, service type, city và Account ID nếu đã connected. Áp dụng giới hạn tần suất `"public-track"` (`60` req/phút/IP → `429`). |
+| `GET /public/track/account/{accountId}` | Công khai | `{ type, id, orderId, serviceType, status, cityCode, accountId }`; chỉ trạng thái/mã, không trả tên/địa chỉ hoặc số dư tài chính (dueAmount/paidAmount/totalAmount). Áp dụng giới hạn tần suất `"public-track"` (`60` req/phút/IP → `429`). |
 
 Public tracking chỉ trả trạng thái, loại dịch vụ, mã thành phố và mã tham chiếu. Tên và địa chỉ khách hàng chỉ xuất hiện trong các API nội bộ có phân quyền hoặc API `/customer/*` của chính chủ sở hữu.
 
@@ -274,19 +275,19 @@ Public tracking chỉ trả trạng thái, loại dịch vụ, mã thành phố 
   - `403`: Sai vai trò (`Customer` gọi route nhân viên hoặc nhân viên gọi `/customer/*`), hoặc ProblemDetails khi tài khoản `Customer` bị vô hiệu hóa (`"Customer login is deactivated."`) / hồ sơ `Customer` bị tạm ngưng (`"Customer account is suspended."`).
   - `404`: Không tìm thấy bản ghi, hoặc truy cập chéo tài nguyên của khách hàng khác trên `/customer/*` (IDOR).
   - `409`: Xung đột trạng thái/bước xử lý, trùng dữ liệu (`username`, phản hồi đơn hàng thứ 2 trên `/customer/orders/{code}/feedback`), thanh toán hóa đơn `RolledOver`/không phải kỳ mới nhất, tự vô hiệu hóa hoặc hạ quyền `Admin` cuối cùng, hay xung đột cập nhật đồng thời.
-  - `429`: Vượt giới hạn tần suất `"login"` (`12` yêu cầu/phút/IP) trên `POST /login` hoặc `POST /register`.
+  - `429`: Vượt giới hạn tần suất riêng theo từng nhóm: `"login"` (`12` yêu cầu/phút/IP trên `POST /login`), `"register"` (`12` yêu cầu/phút/IP trên `POST /register`), hoặc `"public-track"` (`60` yêu cầu/phút/IP trên `GET /public/track/*`).
 
 ## Bổ sung Review 2 (Snapshot, DueDate, Đảo Payment, Phân trang Server & Kho vận)
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
 | `POST /billing/payments/{paymentId}/reverse` | Admin, Billing | `{ reason }` (bắt buộc ≤ 250) → `200 BillingView`. Đánh dấu `ReversedAt`/`ReversedById`/`ReversalReason` trên giao dịch gốc (không xóa), cập nhật lại `PaidAmount`/`DueAmount`/`Status` của hóa đơn hiện tại. Từ chối `409` nếu đã đảo, hóa đơn `RolledOver`, hoặc kênh `Advance`/`LegacyBilling`. |
-| `GET /technical/stock-movements` | Technical, Admin | `?productId=&movementType=&page=&pageSize=` → `200 StockMovementView[]` kèm header `X-Total-Count`, `X-Page`, `X-Page-Size`. Sổ biến động kho bất biến (`Receipt`, `Issue`, `Return`, `ReplaceOut`). |
-| `GET /technical/assignments` | Technical, Admin | `?accountId=&status=` → `200 EquipmentAssignmentView[]`. Danh sách thiết bị đã cấp phát theo `Connection` kèm `serialNumber`. |
-| `POST /technical/assignments/{id}/return` | Technical | `{ restock?, note? }` → `200 EquipmentAssignmentView`. Thu hồi thiết bị (`Returned`), nếu `restock = true` tự cộng lại kho và ghi `StockMovement` (`Return`). |
-| `POST /technical/assignments/{id}/replace` | Technical | `{ newProductId, newSerialNumber?, replacementFee?, restockOld?, note? }` → `200 EquipmentAssignmentView`. Đánh dấu bản ghi cũ `Replaced`, chống trùng `newSerialNumber` đang hoạt động (`409`), trừ kho thiết bị mới, ghi `StockMovement` (`ReplaceOut`), và nếu `replacementFee > 0` tự tạo `EquipmentIncident` chưa quyết toán để cộng vào kỳ bill kế tiếp. |
+| `GET /technical/stock-movements` | Technical, TechLead, Admin | `?productId=&movementType=&page=&pageSize=` → `200 StockMovementView[]` kèm header `X-Total-Count`, `X-Page`, `X-Page-Size`. Sổ biến động kho bất biến (`Receipt`, `Issue`, `Return`, `ReplaceOut`). |
+| `GET /technical/assignments` | Technical, TechLead, Admin | `?accountId=&status=` → `200 EquipmentAssignmentView[]`. Danh sách thiết bị đã cấp phát theo `Connection` kèm `serialNumber`. |
+| `POST /technical/assignments/{id}/return` | Technical, TechLead | `{ restock?, note? }` → `200 EquipmentAssignmentView`. Thu hồi thiết bị (`Returned`), nếu `restock = true` tự cộng lại kho và ghi `StockMovement` (`Return`). |
+| `POST /technical/assignments/{id}/replace` | Technical, TechLead | `{ newProductId, newSerialNumber?, replacementFee?, restockOld?, note? }` → `200 EquipmentAssignmentView`. Đánh dấu bản ghi cũ `Replaced`, chống trùng `newSerialNumber` đang hoạt động (`409`), trừ kho thiết bị mới, ghi `StockMovement` (`ReplaceOut`), và nếu `replacementFee > 0` tự tạo `EquipmentIncident` chưa quyết toán để cộng vào kỳ bill kế tiếp. |
 
-- **Phân trang phía server:** Các endpoint `GET /customers`, `GET /orders`, `GET /orders/search`, `GET /billing/accounts`, `GET /retail/billing/accounts`, `GET /technical/stock-movements` hỗ trợ `?page=1&pageSize=25` (tối đa 500) và trả kèm HTTP headers `X-Total-Count`, `X-Page`, `X-Page-Size`.
+- **Phân trang phía server:** Các endpoint `GET /customers`, `GET /orders`, `GET /orders/search`, `GET /connections`, `GET /billing/accounts`, `GET /retail/billing/accounts`, `GET /technical/stock-movements` hỗ trợ `?page=1&pageSize=...` (tối đa `500`) và trả kèm HTTP headers `X-Total-Count`, `X-Page`, `X-Page-Size`.
 - **Plan Snapshot & DueDate:** `ServiceRequest` lưu cố định `SnapshotValidityMonths`, `SnapshotLocalCallRate`, `SnapshotStdCallRate`, `SnapshotMobileMsgRate` lúc tạo yêu cầu; `Invoice` bổ sung `DueDate` (mặc định `BillingPeriodEnd + 15 ngày`, hỗ trợ ghi đè tùy chọn qua `CreateInvoiceInput.dueDate`); `PaymentTransaction` bổ sung `Method` (`Cash|BankTransfer|Cheque|Card|Online|Advance|Legacy`) và `Reference`.
 
 ## Luồng Xử Lý Đơn 8 Bước (Role `TechLead`), Biên Bản & Nâng Cấp Mức 2
@@ -295,11 +296,11 @@ Toàn bộ đơn hàng mới tuân thủ luồng 8 bước bắt buộc:
 1. **Retail** đặt yêu cầu (có thể chọn Modem/Router qua `requestedProductId`) & xác nhận đơn (`Pending`).
 2. **Retail** ghi nhận thanh toán đặt cọc đợt 1 (`InitialDeposit`, hoặc miễn `\$0` cho đơn 51+ kết nối) → `PendingInitialBilling`.
 3. **Billing** xác nhận tiền cọc đợt 1 (ghi nguyên tử vào `SecurityDeposits` + `DepositTransactions`) → `SurveyPending` (hoặc từ chối trả về `Pending`).
-4. **Technical** khảo sát hiện trường và nộp **Biên bản khảo sát** (`SurveyReport` + danh mục vật tư + tệp đính kèm tự lưu vào `CustomerDocuments`) → `SurveySubmitted`.
-5. **TechLead** duyệt Biên bản khảo sát & **chốt lại phí thiết bị / vật tư / lắp đặt phát sinh cộng thuế dịch vụ 12.24%** → `PendingFinalBilling` (hoặc trả khảo sát lại `SurveyPending`, hoặc kết luận `NotFeasible` mở hoàn cọc đợt 1).
-6. **Retail / Billing** ghi nhận thanh toán phí phát sinh đợt 2 (`FinalAdjustment`) và **Billing** xác nhận (hoặc xác nhận 1 chạm nếu tổng đợt 2 = `\$0`) → `ReadyForInstallation` (hỗ trợ từ chối và hoàn tiền đợt 2 nếu đơn hủy).
-7. **Technical** thi công lắp đặt và nộp **Biên bản lắp đặt & bàn giao** (`InstallationReport` + serial + kết quả đo tín hiệu + vật tư giao khách + tệp đính kèm tự lưu vào `CustomerDocuments`) → `InstallationSubmitted`.
-8. **TechLead** nghiệm thu & **Kích hoạt** → `Connected` (cấp Account ID 16 ký tự, trừ tồn kho `Product.QuantityInStock`, ghi `EquipmentAssignment` + `StockMovement`), hoặc trả thi công lại `ReadyForInstallation`.
+4. **Technical** khảo sát hiện trường và nộp **Biên bản khảo sát** (`SurveyReport` + danh mục vật tư + tệp đính kèm tùy chọn gửi qua `multipart/form-data`, tự lưu vào `CustomerDocuments`) → `SurveySubmitted`.
+5. **TechLead** duyệt Biên bản khảo sát & **chốt lại phí thiết bị / vật tư / lắp đặt phát sinh cộng thuế dịch vụ 12.24%** → `PendingFinalBilling` (hoặc `RejectedForResurvey` trả khảo sát lại `SurveyPending`, hoặc kết luận `NotFeasible` mở hoàn cọc đợt 1).
+6. **Retail / Billing** ghi nhận thanh toán phí phát sinh đợt 2 (`InstallationAdjustment`) và **Billing** xác nhận (hoặc xác nhận 1 chạm nếu tổng đợt 2 = `\$0`) → `ReadyForInstallation` (hỗ trợ từ chối và hoàn tiền đợt 2 nếu đơn bị hủy/`NotFeasible` trước kích hoạt).
+7. **Technical** thi công lắp đặt và nộp **Biên bản lắp đặt & bàn giao** (`InstallationReport` + serial + kết quả đo tín hiệu + vật tư giao khách + tệp đính kèm tùy chọn gửi qua `multipart/form-data`, tự lưu vào `CustomerDocuments`) → `InstallationSubmitted`.
+8. **TechLead** nghiệm thu & **Kích hoạt** → `Connected` (cấp Account ID 16 ký tự, trừ tồn kho `Product.QuantityInStock`, ghi `EquipmentAssignment` + `StockMovement`), hoặc `RejectedForRework` trả thi công lại `ReadyForInstallation`.
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
@@ -309,19 +310,17 @@ Toàn bộ đơn hàng mới tuân thủ luồng 8 bước bắt buộc:
 | `GET /orders/{code}/workflow` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Trả `OrderWorkflowView` đầy đủ: thông tin đơn, lịch sử sự kiện, tiền cọc, phí phát sinh + thuế 12.24%, danh sách `stagePayments`, `surveyReports` (kèm `materials`), `installationReports` (kèm `materials`). |
 | `GET /customer/orders/{code}/workflow` | Customer | Xem tiến trình 8 bước và biên bản khảo sát/lắp đặt của chính đơn hàng thuộc khách hàng đăng nhập (chặn IDOR → `404`). |
 | `GET /billing/workflow-confirmations?stage=...&q=...` | Billing | Hàng chờ xác nhận thanh toán đợt 1 (`initial`) và đợt 2 (`final`). |
-| `GET /technical/workflow-queue?q=...` | Technical, TechLead | Hàng chờ khảo sát (`SurveyPending`) và lắp đặt (`ReadyForInstallation`). |
-| `GET /tech-lead/workflow-queue?q=...` | TechLead | Hàng chờ duyệt khảo sát (`SurveySubmitted`) và nghiệm thu/kích hoạt (`InstallationSubmitted`). |
-| `POST /orders/{code}/initial-payment` | Retail | Bước 2: `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView` (`PendingInitialBilling`). Hỗ trợ gửi lại an toàn theo `operationId`. |
+| `GET /technical/workflow-queue?stage=...&q=...` | Technical, TechLead | Hàng chờ khảo sát (`stage=survey` → `SurveyPending`) và lắp đặt (`stage=installation`\|`install` → `ReadyForInstallation`). |
+| `GET /tech-lead/workflow-queue?stage=...&q=...` | TechLead | Hàng chờ duyệt khảo sát (`stage=surveys`\|`survey` → `SurveySubmitted`) và nghiệm thu/kích hoạt (`stage=activations`\|`installation`\|`install` → `InstallationSubmitted`). |
+| `POST /orders/{code}/initial-payment` | Retail | Bước 2 (`Stage = InitialDeposit`): `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView` (`PendingInitialBilling`). Hỗ trợ gửi lại an toàn theo `operationId`. |
 | `POST /orders/{code}/initial-payment/confirm` | Billing | Bước 3: `{ note? }` → `200 OrderWorkflowView` (`SurveyPending`), ghi nhận nguyên tử vào sổ cọc `SecurityDeposits`. |
 | `POST /orders/{code}/initial-payment/reject` | Billing | `{ reason }` → `200 OrderWorkflowView`, từ chối chứng từ đợt 1 và trả đơn về `Pending`. |
-| `POST /orders/{code}/survey-report` | Technical | Bước 4: `{ distanceMeters, distanceOk, serverAvailable, landlineFeasible?, recommendedProductId?, proposedEquipmentFee, proposedInstallationFee, siteNotes?, materials[] }` → `201 OrderWorkflowView` (`SurveySubmitted`). |
-| `POST /orders/{code}/survey-report/attachment` | Technical | `multipart/form-data` (`file`) → `200 OrderWorkflowView`. Đính kèm bản scan biên bản khảo sát (PDF/JPG/PNG/WEBP) và tự lưu vào `CustomerDocuments` (`DocumentType = SurveyReport`) theo `Year` & `CityCode`. |
-| `POST /orders/{code}/survey-report/review` | TechLead | Bước 5: `{ decision: "Approved"\|"Returned"\|"NotFeasible", approvedEquipmentFee, approvedInstallationFee, reviewNote?, materials[] }` → `200 OrderWorkflowView`. Khi `Approved`: chốt `additionalChargeSubtotal`, cộng thuế 12.24% (`additionalChargeTax`, `additionalChargeTotal`) và chuyển `PendingFinalBilling`. |
-| `POST /orders/{code}/final-payment` | Retail, Billing | Bước 6a: `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView`. Ghi nhận thanh toán phí phát sinh đợt 2 khớp `additionalChargeTotal`. |
+| `POST /orders/{code}/survey-report` | Technical | Bước 4: chấp nhận `application/json` (`{ distanceMeters, distanceOk, serverAvailable, landlineFeasible?, recommendedProductId?, proposedEquipmentFee, proposedInstallationFee, siteNotes?, materials[] }`) **hoặc** `multipart/form-data` (trường `payload` chứa JSON như trên + trường tùy chọn `file` PDF/JPG/PNG/WEBP ≤ 10 MB tự lưu vào `CustomerDocuments` với `DocumentType = SurveyReport` theo `Year` & `CityCode`) → `201 OrderWorkflowView` (`SurveySubmitted`). |
+| `POST /orders/{code}/survey-report/review` | TechLead | Bước 5: `{ decision: "Approved"\|"RejectedForResurvey"\|"NotFeasible", approvedEquipmentFee, approvedInstallationFee, reviewNote?, materials[] }` → `200 OrderWorkflowView`. Khi `Approved`: chốt `additionalChargeSubtotal`, cộng thuế 12.24% (`additionalChargeTax`, `additionalChargeTotal`) và chuyển `PendingFinalBilling`. |
+| `POST /orders/{code}/final-payment` | Retail, Billing | Bước 6a (`Stage = InstallationAdjustment`): `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView`. Ghi nhận thanh toán phí phát sinh đợt 2 khớp `additionalChargeTotal`. |
 | `POST /orders/{code}/final-payment/confirm` | Billing | Bước 6b: `{ note? }` → `200 OrderWorkflowView` (`ReadyForInstallation`). Cho phép xác nhận trực tiếp khi `additionalChargeTotal == 0`. |
 | `POST /orders/{code}/final-payment/reject` | Billing | `{ reason }` → `200 OrderWorkflowView`, từ chối chứng từ đợt 2 và giữ ở `PendingFinalBilling` để nộp lại. |
-| `POST /orders/{code}/final-payment/refund` | Billing | `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView`. Hoàn tiền đợt 2 đã xác nhận sau khi đơn bị hủy (`Cancelled`). |
-| `POST /orders/{code}/installation-report` | Technical | Bước 7: `{ assignedProductId?, serialNumber?, equipmentQuantity?, portOrLineCode?, signalTestPassed, measuredSpeedKbps?, signalNote?, customerRepresentative, customerAccepted, handoverNote?, materials[] }` → `201 OrderWorkflowView` (`InstallationSubmitted`). |
-| `POST /orders/{code}/installation-report/attachment` | Technical | `multipart/form-data` (`file`) → `200 OrderWorkflowView`. Đính kèm bản scan biên bản lắp đặt & bàn giao và tự lưu vào `CustomerDocuments` (`DocumentType = InstallationReport`) theo `Year` & `CityCode`. |
-| `POST /orders/{code}/installation-report/review` | TechLead | Bước 8: `{ decision: "Approved"\|"Returned", reviewNote? }` → `200 OrderWorkflowView`. Khi `Approved`: kích hoạt kết nối (`Connected`, Account ID 16 ký tự), trừ tồn kho, ghi `EquipmentAssignment` + `StockMovement`. |
+| `POST /orders/{code}/final-payment/refund` | Billing | `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView`. Hoàn tiền đợt 2 đã xác nhận chỉ khi đơn ở trạng thái `Cancelled` hoặc `NotFeasible` **trước kích hoạt** (`Connection == null`; trả `409` nếu đã kích hoạt/chấm dứt). |
+| `POST /orders/{code}/installation-report` | Technical | Bước 7: chấp nhận `application/json` (`{ assignedProductId?, serialNumber?, equipmentQuantity?, portOrLineCode?, signalTestPassed, measuredSpeedKbps?, signalNote?, customerRepresentative, customerAccepted, handoverNote?, materials[] }`) **hoặc** `multipart/form-data` (trường `payload` chứa JSON như trên + trường tùy chọn `file` PDF/JPG/PNG/WEBP ≤ 10 MB tự lưu vào `CustomerDocuments` với `DocumentType = InstallationReport` theo `Year` & `CityCode`) → `201 OrderWorkflowView` (`InstallationSubmitted`). |
+| `POST /orders/{code}/installation-report/review` | TechLead | Bước 8: `{ decision: "Approved"\|"RejectedForRework", reviewNote? }` → `200 OrderWorkflowView`. Khi `Approved`: kích hoạt kết nối (`Connected`, Account ID 16 ký tự), trừ tồn kho, ghi `EquipmentAssignment` + `StockMovement`. |
 | `GET /documents/{id}/download?inline=true` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Tải/xem trực tiếp tệp đính kèm biên bản khảo sát/lắp đặt hoặc chứng từ đã lưu trong `CustomerDocuments`. |

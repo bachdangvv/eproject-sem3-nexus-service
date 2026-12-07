@@ -34,7 +34,7 @@ Hệ thống quản lý tiếp thị dịch vụ, khảo sát lắp đặt hạ 
 
 Sổ `SecurityDeposits` lưu nghĩa vụ cọc chốt lúc xác nhận Order và số thực thu/đã hoàn; `DepositTransactions` lưu chứng từ, người thao tác, thời điểm, phương thức và điểm bán nếu được gán. Theo luồng 8 bước hiện hành ([chi tiết TechLead 8 bước](docs/techlead-workflow-changes.md)): Retail thu chứng từ cọc đợt 1 (`InitialDeposit`) → **Billing xác nhận** (`PendingInitialBilling` → `SurveyPending`) trước khi mở khảo sát; Technical nộp biên bản khảo sát (`SurveyReport`) → **Tech Lead** duyệt khả thi & chốt phí phát sinh sau khảo sát (+12.24% thuế) → Retail/Billing nộp & Billing xác nhận thanh toán đợt 2 (`ReadyForInstallation`) → Technical thi công nộp biên bản lắp đặt (`InstallationReport`) → **Tech Lead** nghiệm thu & kích hoạt (`Connected`, cấp Account ID 16 ký tự và trừ tồn kho nguyên tử). Hóa đơn cước mới không cộng cọc (`includeDeposit: true` trả 400).
 
-Retail hủy đơn chưa kích hoạt qua `POST /api/orders/{code}/cancel`; Technical hoặc Tech Lead chấm dứt kết nối đã kích hoạt. Billing hoàn đúng số dư cọc thực giữ (và hoàn thanh toán đợt 2 nếu có qua `POST /api/orders/{code}/final-payment/refund`) sau hủy/`NotFeasible`/chấm dứt, có thể hoàn nhiều lần; không tự trừ nợ cước hoặc phí hỏng thiết bị. Tạm ngừng không mở quyền hoàn cọc. Đây là chính sách của nhóm cho các điểm đề chưa quy định chi tiết.
+Retail hủy đơn chưa kích hoạt qua `POST /api/orders/{code}/cancel`; Technical hoặc Tech Lead chấm dứt kết nối đã kích hoạt. Billing hoàn đúng số dư cọc thực giữ sau hủy/`NotFeasible`/chấm dứt, có thể hoàn nhiều lần; không tự trừ nợ cước hoặc phí hỏng thiết bị. Riêng thanh toán phí phát sinh đợt 2 (`POST /api/orders/{code}/final-payment/refund`) chỉ được hoàn khi đơn ở trạng thái `Cancelled` hoặc `NotFeasible` **trước kích hoạt** (bị chặn sau khi đã kích hoạt/chấm dứt). Tạm ngừng không mở quyền hoàn cọc. Đây là chính sách của nhóm cho các điểm đề chưa quy định chi tiết.
 
 Dữ liệu cũ chỉ được nhập tiền thực thu tự động khi có đúng một hóa đơn chứa cọc đã thanh toán đủ và lịch sử payment khớp. Các trường hợp chưa rõ là `NeedsReconciliation`, chặn thu/kích hoạt/hoàn cho tới khi Billing xác minh chứng từ. Không tính tiền hoàn từ cọc lý thuyết. Hóa đơn cũ giữ nguyên các số tiền và lịch sử; gửi lại hoặc xử lý đồng thời không ghi tiền trùng.
 
@@ -61,7 +61,7 @@ Retail, Billing và Customer xem payment của tất cả hóa đơn trong Accou
 | --- | --- | --- | --- |
 | **Customer Code** | `CUS-` + `6 chữ số` | `CUS-000001` | Khi nhân viên Retail tạo hồ sơ hoặc khách hàng tự đăng ký (`/register`) |
 | **Order ID** *(11 ký tự)* | `[D\|B\|T]` + `10 chữ số` | `B0000000001` | Khi quầy Retail xác nhận yêu cầu kết nối thành đơn lắp đặt |
-| **Account ID** *(16 ký tự)* | `[D\|B\|T]` + `Mã vùng 3 số` + `12 chữ số` | `B101000000000001` | Khi bộ phận Technical kích hoạt kết nối (`Connected`) thành công |
+| **Account ID** *(16 ký tự)* | `[D\|B\|T]` + `Mã vùng 3 số` + `12 chữ số` | `B101000000000001` | Khi **Tech Lead** nghiệm thu `InstallationReport` và kích hoạt kết nối (`Connected`) thành công |
 
 ### Luồng vận hành liên phòng ban (8 bước)
 1. **Cổng công khai (`/`, `/track`, `/login` & `/register`):** Giới thiệu dịch vụ, nạp bảng giá gói cước đang hoạt động từ `/api/public/plans`, danh mục thành phố (`/api/public/cities`), danh mục thiết bị (`/api/public/equipment`), tra cứu FAQ động ngay trên trang chủ (`/api/faq`), tra cứu trạng thái đơn hàng hoặc kết nối thực tế (`Active` / `TemporarilyInactive` / `PermanentlyInactive`) không công khai số dư tài chính, bằng `Order ID` (11 ký tự) hoặc `Account ID` (16 ký tự) đảm bảo **Zero-PII** (không lộ tên/địa chỉ thuê bao), đăng nhập chung (`/login`) và **tự đăng ký tài khoản khách hàng (`/register` → `POST /api/register`)** kích hoạt ngay (`ACTIVE`) kèm phiên đăng nhập tức thì.
@@ -85,7 +85,7 @@ eproject-sem3-nexus-service/
 │   ├── Nexus.Infrastructure/  # EF Core, migrations (SQLite Demo & SQL Server), password hashing & seed
 │   └── Nexus.Api/             # ASP.NET Core (.NET 10) HTTP API, Cookie Auth, CSRF & phân quyền RBAC
 ├── frontend/
-│   ├── src/                   # Ứng dụng React 19 + TypeScript (Public, Login/Register, 4 cổng phòng ban & Customer Portal)
+│   ├── src/                   # Ứng dụng React 19 + TypeScript (Public, Login/Register, 5 cổng phòng ban & Customer Portal)
 │   └── themes/theme-vercel/   # Gói theme tùy biến @nexus/theme-vercel trên nền Astryx Design System
 └── docs/
     ├── erd.md                 # Sơ đồ thực thể liên kết (ERD) & quy tắc chuyển trạng thái đơn
@@ -148,9 +148,10 @@ Mật khẩu chung cho cả 6 tài khoản mẫu (5 nhân sự phòng ban & 1 kh
 ### Chạy nhanh bằng Docker Compose (SQL Server + API)
 ```powershell
 # Sao chép cấu hình môi trường mẫu, điền NEXUS_SQL_PASSWORD & NEXUS_ADMIN_PASSWORD trong .env
+# (Bắt buộc có .env hợp lệ cho cả profile demo vì Docker Compose nội suy toàn bộ service trong docker-compose.yml)
 copy .env.example .env
 docker compose up --build -d
-# Hoặc chạy profile demo SQLite:
+# Hoặc chạy profile demo SQLite (cần đã tạo .env ở bước trên):
 docker compose --profile demo up --build -d api-demo
 ```
 
