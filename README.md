@@ -30,11 +30,11 @@ Hệ thống quản lý tiếp thị dịch vụ, khảo sát lắp đặt hạ 
 - **Danh mục gói cước chuẩn (18 gói khởi tạo mẫu):** Bao gồm đầy đủ các gói **Dial-Up (`D`)**, **Broadband (`B`)** và **Landline (`T`)** với thời hạn hiệu lực `ValidityMonths` (`1`, `3`, `6` hoặc `12` tháng), giới hạn giờ (`HoursAllowance`) hoặc băng thông (`SpeedKbps`) và đơn giá gọi Local/STD/Mobile.
   - *Lưu ý về gói `Landline STD Yearly`:* Tài liệu đặc tả gốc (`Doc 1 §Financial, p.6`) bỏ trống con số giá cước (`Yearly - $`), nên hệ thống sử dụng **`$780`** làm giá khởi tạo mặc định giả định (Admin có thể chỉnh sửa trực tiếp qua giao diện quản trị).
 
-### Thu và hoàn cọc theo Order
+### Thu và hoàn cọc theo Order (Luồng 8 bước có Tech Lead)
 
-Sổ `SecurityDeposits` lưu nghĩa vụ cọc chốt lúc xác nhận Order và số thực thu/đã hoàn; `DepositTransactions` lưu chứng từ, người thao tác, thời điểm, phương thức và điểm bán nếu được gán. Retail/Billing thu sau Feasible, trước Connected. Technical chỉ kích hoạt khi thu đủ hoặc được miễn cọc. Hóa đơn cước mới không cộng cọc (`includeDeposit: true` trả 400).
+Sổ `SecurityDeposits` lưu nghĩa vụ cọc chốt lúc xác nhận Order và số thực thu/đã hoàn; `DepositTransactions` lưu chứng từ, người thao tác, thời điểm, phương thức và điểm bán nếu được gán. Theo luồng 8 bước hiện hành ([chi tiết TechLead 8 bước](docs/techlead-workflow-changes.md)): Retail thu chứng từ cọc đợt 1 (`InitialDeposit`) → **Billing xác nhận** (`PendingInitialBilling` → `SurveyPending`) trước khi mở khảo sát; Technical nộp biên bản khảo sát (`SurveyReport`) → **Tech Lead** duyệt khả thi & chốt phí phát sinh sau khảo sát (+12.24% thuế) → Retail/Billing nộp & Billing xác nhận thanh toán đợt 2 (`ReadyForInstallation`) → Technical thi công nộp biên bản lắp đặt (`InstallationReport`) → **Tech Lead** nghiệm thu & kích hoạt (`Connected`, cấp Account ID 16 ký tự và trừ tồn kho nguyên tử). Hóa đơn cước mới không cộng cọc (`includeDeposit: true` trả 400).
 
-Retail hủy đơn chưa kích hoạt qua `POST /api/orders/{code}/cancel`; Technical chấm dứt kết nối đã kích hoạt. Billing hoàn đúng số dư thực giữ sau hủy/không khả thi/chấm dứt, có thể hoàn nhiều lần; không tự trừ nợ cước hoặc phí hỏng thiết bị. Tạm ngừng không mở quyền hoàn cọc. Đây là chính sách của nhóm cho các điểm đề chưa quy định chi tiết.
+Retail hủy đơn chưa kích hoạt qua `POST /api/orders/{code}/cancel`; Technical hoặc Tech Lead chấm dứt kết nối đã kích hoạt. Billing hoàn đúng số dư cọc thực giữ (và hoàn thanh toán đợt 2 nếu có qua `POST /api/orders/{code}/final-payment/refund`) sau hủy/`NotFeasible`/chấm dứt, có thể hoàn nhiều lần; không tự trừ nợ cước hoặc phí hỏng thiết bị. Tạm ngừng không mở quyền hoàn cọc. Đây là chính sách của nhóm cho các điểm đề chưa quy định chi tiết.
 
 Dữ liệu cũ chỉ được nhập tiền thực thu tự động khi có đúng một hóa đơn chứa cọc đã thanh toán đủ và lịch sử payment khớp. Các trường hợp chưa rõ là `NeedsReconciliation`, chặn thu/kích hoạt/hoàn cho tới khi Billing xác minh chứng từ. Không tính tiền hoàn từ cọc lý thuyết. Hóa đơn cũ giữ nguyên các số tiền và lịch sử; gửi lại hoặc xử lý đồng thời không ghi tiền trùng.
 
@@ -63,13 +63,14 @@ Retail, Billing và Customer xem payment của tất cả hóa đơn trong Accou
 | **Order ID** *(11 ký tự)* | `[D\|B\|T]` + `10 chữ số` | `B0000000001` | Khi quầy Retail xác nhận yêu cầu kết nối thành đơn lắp đặt |
 | **Account ID** *(16 ký tự)* | `[D\|B\|T]` + `Mã vùng 3 số` + `12 chữ số` | `B101000000000001` | Khi bộ phận Technical kích hoạt kết nối (`Connected`) thành công |
 
-### Luồng vận hành liên phòng ban
-1. **Cổng công khai (`/`, `/track`, `/login` & `/register`):** Giới thiệu dịch vụ, nạp bảng giá gói cước đang hoạt động từ `/api/public/plans`, danh mục thành phố (`/api/public/cities`), tra cứu FAQ động ngay trên trang chủ (`/api/faq`), tra cứu trạng thái đơn hàng hoặc kết nối thực tế (`Active` / `TemporarilyInactive` / `PermanentlyInactive`) không công khai số dư tài chính, bằng `Order ID` (11 ký tự) hoặc `Account ID` (16 ký tự) đảm bảo **Zero-PII** (không lộ tên/địa chỉ thuê bao), đăng nhập chung (`/login`) và **tự đăng ký tài khoản khách hàng (`/register` → `POST /api/register`)** kích hoạt ngay (`ACTIVE`) kèm phiên đăng nhập tức thì.
-2. **Retail Outlet (`/retail/*`):** Tiếp nhận & cập nhật hồ sơ khách hàng, lập phiếu yêu cầu dịch vụ, xác nhận đơn sinh `Order ID` (`Pending`), ghi nhận phản hồi (`Feedback` 1–5 sao), thu cước trực tiếp tại quầy (`RetailOutlet`, hỗ trợ thanh toán từng phần `PartiallyPaid`), lưu trữ/tải lên hồ sơ chứng từ khách hàng theo năm & mã vùng, gửi yêu cầu đổi gói cước cùng loại dịch vụ và tiếp nhận/đóng câu hỏi hỗ trợ khách hàng.
-3. **Technical Department (`/technical/*`):** Thẩm định khả thi kỹ thuật (khoảng cách tuyến cáp, dung lượng port server, đường dây Landline đối với gói Dial-Up → `Feasible` hoặc `Not Feasible`), kích hoạt kết nối (`Connected`) sau khi thu đủ/miễn cọc, cấp `Account ID` 16 ký tự kèm trừ tồn kho thiết bị theo `ConnectionCount`, quản lý tồn kho/sự cố hỏng hóc thiết bị, vận hành vòng đời kết nối (`Suspend`, `Reactivate`, `Terminate` mở quyền hoàn số dư cọc thực giữ) và phê duyệt/từ chối yêu cầu đổi gói cước.
-4. **Billing Department (`/billing/*`):** Tra cứu `Account ID` (kèm tìm kiếm `?q=`), phát hành hóa đơn chu kỳ mới (tự động cộng phí sự cố thiết bị chưa thanh toán, kết chuyển hóa đơn cũ sang `RolledOver`, tính thuế dịch vụ 12.24%, không cộng cọc vào bill mới), ghi nhận thanh toán `CityOffice` (`PartiallyPaid`/`Paid`) và giải ngân hoàn trả tiền đặt cọc (`POST /api/deposits/{orderId}/refunds`) cho thuê bao đã chấm dứt.
-5. **Admin Operations (`/admin/*`):** Quản trị danh mục gói cước (`Service Plans`), thiết bị phần cứng (`Products & Equipment` — chia sẻ quyền đọc/thêm/sửa với `Technical`, giữ quyền lưu trữ `DELETE` cho `Admin`), mã vùng thành phố 3 chữ số (`Territory Cities`), quầy bán lẻ (`Retail Shops`), nhà cung cấp (`Vendors`), đơn mua sắm & thanh toán nhà cung cấp (`Purchase Orders` / `Vendor Payments`), nhân sự và tài khoản đăng nhập (`Employees` — hỗ trợ vô hiệu hóa/kích hoạt lại tài khoản `Active = true/false`, giữ bất biến vai trò `Customer` và không gán `retailShopId`), **tạm ngưng/kích hoạt lại hồ sơ khách hàng (`SUSPENDED` / `ACTIVE`)** và tra cứu khách hàng/chứng từ/hỏi đáp.
-6. **Customer Portal (`/customer` & `/customer/*`):** Cổng tự phục vụ dành riêng cho vai trò `Customer` (`/api/customer/*`): xem/cập nhật hồ sơ cá nhân (`CUS-xxxxxx`, trạng thái `ACTIVE`/`SUSPENDED`), xem gói cước và gửi yêu cầu lắp đặt mới (hỗ trợ đa đường truyền `ConnectionCount` & chiết khấu đặt cọc), theo dõi tiến độ đơn hàng & gửi đánh giá dịch vụ (1–5 sao khi đơn `Connected`), quản lý kết nối/hóa đơn và **thanh toán cước trực tuyến** toàn bộ hoặc từng phần (kênh `CustomerPortal`), gửi yêu cầu đổi gói cước cùng loại dịch vụ, gửi câu hỏi hỗ trợ và tra cứu FAQ. Dữ liệu được cô lập chặt chẽ theo chủ sở hữu (truy cập chéo trả `404`) và chặn truy cập mọi route nhân viên (`403`, bao gồm `/api/retail-shops`).
+### Luồng vận hành liên phòng ban (8 bước)
+1. **Cổng công khai (`/`, `/track`, `/login` & `/register`):** Giới thiệu dịch vụ, nạp bảng giá gói cước đang hoạt động từ `/api/public/plans`, danh mục thành phố (`/api/public/cities`), danh mục thiết bị (`/api/public/equipment`), tra cứu FAQ động ngay trên trang chủ (`/api/faq`), tra cứu trạng thái đơn hàng hoặc kết nối thực tế (`Active` / `TemporarilyInactive` / `PermanentlyInactive`) không công khai số dư tài chính, bằng `Order ID` (11 ký tự) hoặc `Account ID` (16 ký tự) đảm bảo **Zero-PII** (không lộ tên/địa chỉ thuê bao), đăng nhập chung (`/login`) và **tự đăng ký tài khoản khách hàng (`/register` → `POST /api/register`)** kích hoạt ngay (`ACTIVE`) kèm phiên đăng nhập tức thì.
+2. **Retail Outlet (`/retail/*`):** Tiếp nhận & cập nhật hồ sơ khách hàng, lập phiếu yêu cầu dịch vụ (chọn kèm thiết bị Modem/Router tùy chọn), xác nhận đơn sinh `Order ID` (`Pending`), nộp chứng từ cọc đợt 1 (`InitialDeposit`) & phí phát sinh đợt 2 (`InstallationAdjustment`), ghi nhận phản hồi (`Feedback` 1–5 sao), thu cước trực tiếp tại quầy (`RetailOutlet`, hỗ trợ thanh toán từng phần `PartiallyPaid`), lưu trữ/tải lên hồ sơ chứng từ khách hàng theo năm & mã vùng, gửi yêu cầu đổi gói cước cùng loại dịch vụ và tiếp nhận/đóng câu hỏi hỗ trợ khách hàng.
+3. **Technical Department (`/technical/*`):** Tiếp nhận đơn sau khi Billing xác nhận cọc đợt 1 (`SurveyPending`), thực hiện khảo sát hiện trường (khoảng cách tuyến cáp, dung lượng port server, đường dây Landline đối với gói Dial-Up) và nộp **Survey Report** (kèm vật tư đề xuất & tệp đính kèm tự lưu vào `CustomerDocuments`); sau khi Billing xác nhận đợt 2 (`ReadyForInstallation`), thực hiện lắp đặt và nộp **Installation Report** (serial thiết bị, kiểm tra tín hiệu, vật tư bàn giao khách & biên bản nghiệm thu); quản lý tồn kho/sự cố hỏng hóc thiết bị, cấp/thu hồi/thay thế thiết bị (`StockMovements`, `EquipmentAssignments`), vận hành vòng đời kết nối (`Suspend`, `Reactivate`, `Terminate` kèm bộ lọc `Overdue Only`) và phê duyệt/từ chối yêu cầu đổi gói cước.
+4. **Tech Lead (`/tech-lead/*`):** Thẩm định `Survey Report` (`Approved` chốt phí thiết bị/vật tư/lắp đặt phát sinh + thuế 12.24%, `RejectedForResurvey` yêu cầu khảo sát lại, hoặc `NotFeasible` mở hoàn cọc đợt 1); nghiệm thu `Installation Report` (`Approved` kích hoạt `Connected`, cấp `Account ID` 16 ký tự và trừ tồn kho nguyên tử; hoặc `RejectedForRework`); theo dõi toàn bộ đơn/kết nối quá hạn và duyệt đổi gói cước.
+5. **Billing Department (`/billing/*`):** Xác nhận/từ chối chứng từ thanh toán đợt 1 & đợt 2 tại `/billing/confirmations`, tra cứu `Account ID` (kèm tìm kiếm `?q=` & phân trang server), phát hành hóa đơn chu kỳ mới (tự động cộng phí sự cố thiết bị chưa thanh toán, kết chuyển hóa đơn cũ sang `RolledOver`, tính thuế dịch vụ 12.24%, không cộng cọc vào bill mới), ghi nhận thanh toán `CityOffice` (`PartiallyPaid`/`Paid`), đảo giao dịch payment có audit (`Reverse`), và giải ngân hoàn trả tiền đặt cọc (`POST /api/deposits/{orderId}/refunds`) hoặc hoàn phí đợt 2 (`POST /api/orders/{code}/final-payment/refund`).
+6. **Admin Operations (`/admin/*`):** Quản trị danh mục gói cước (`Service Plans`), thiết bị phần cứng (`Products & Equipment` — chia sẻ quyền đọc/thêm/sửa với `Technical`/`TechLead`, giữ quyền lưu trữ `DELETE` cho `Admin`), bảng đối chiếu **Equipment Demand vs Stock** (`/admin/purchases` ← `GET /api/admin/equipment-demand`), mã vùng thành phố 3 chữ số (`Territory Cities`), quầy bán lẻ (`Retail Shops`), nhà cung cấp (`Vendors`), đơn mua sắm & thanh toán nhà cung cấp (`Purchase Orders` / `Vendor Payments`), nhân sự và tài khoản đăng nhập (`Employees` — hỗ trợ vô hiệu hóa/kích hoạt lại tài khoản `Active = true/false`, giữ bất biến vai trò `Customer` và không gán `retailShopId`), **tạm ngưng/kích hoạt lại hồ sơ khách hàng (`SUSPENDED` / `ACTIVE`)** và tra cứu khách hàng/chứng từ/hỏi đáp.
+7. **Customer Portal (`/customer` & `/customer/*`):** Cổng tự phục vụ dành riêng cho vai trò `Customer` (`/api/customer/*`): xem/cập nhật hồ sơ cá nhân (`CUS-xxxxxx`, trạng thái `ACTIVE`/`SUSPENDED`), xem gói cước và gửi yêu cầu lắp đặt mới (hỗ trợ đa đường truyền `ConnectionCount` & chiết khấu đặt cọc), theo dõi tiến độ 8 bước & gửi đánh giá dịch vụ (1–5 sao khi đơn `Connected`), quản lý kết nối/hóa đơn và **thanh toán cước trực tuyến** toàn bộ hoặc từng phần (kênh `CustomerPortal` — *lưu ý: chức năng này ghi nhận giao dịch thanh toán vào DB phục vụ demo, chưa kết nối cổng thanh toán/webhook ngân hàng thật*), gửi yêu cầu đổi gói cước cùng loại dịch vụ, gửi câu hỏi hỗ trợ và tra cứu FAQ. Dữ liệu được cô lập chặt chẽ theo chủ sở hữu (truy cập chéo trả `404`) và chặn truy cập mọi route nhân viên (`403`, bao gồm `/api/retail-shops`).
 
 ---
 
@@ -127,14 +128,15 @@ Truy cập `http://localhost:5173` trên trình duyệt (Vite tự động proxy
 
 ## 4. Tài khoản Demo mặc định
 
-Mật khẩu chung cho cả 5 tài khoản mẫu (4 nhân viên phòng ban & 1 khách hàng) ở chế độ `--demo`: **`Nexus-Demo-2026!`**
+Mật khẩu chung cho cả 6 tài khoản mẫu (5 nhân sự phòng ban & 1 khách hàng) ở chế độ `--demo`: **`Nexus-Demo-2026!`**
 
 | Tài khoản | Phòng ban / Vai trò (Role) | Đường dẫn mặc định | Chức năng chính |
 | --- | --- | --- | --- |
-| `admin.demo` | **Admin** | `/admin/plans` | Quản lý gói cước, thiết bị, mã vùng thành phố, nhân viên & danh bạ khách hàng |
-| `retail.demo` | **Retail** | `/retail/customers` | Đăng ký khách hàng, tạo yêu cầu dịch vụ, xác nhận sinh `Order ID` & ghi nhận `Feedback` |
-| `technical.demo` | **Technical** | `/technical/assessments` | Khảo sát khả thi kỹ thuật (`Feasible` / `Not Feasible`) & kích hoạt kết nối sinh `Account ID` |
-| `billing.demo` | **Billing** | `/billing/accounts` | Tra cứu `Account ID`, lập hóa đơn cước & xác nhận thanh toán |
+| `admin.demo` | **Admin** | `/admin/plans` | Quản lý gói cước, thiết bị, nhu cầu vs tồn kho, mã vùng thành phố, điểm bán, vendor, PO, nhân viên & danh bạ khách hàng |
+| `retail.demo` | **Retail** | `/retail/customers` | Đăng ký khách hàng, tạo yêu cầu dịch vụ, xác nhận sinh `Order ID`, nộp chứng từ cọc/đợt 2, thu cước tại quầy & ghi nhận `Feedback` |
+| `technical.demo` | **Technical** | `/technical/assessments` | Khảo sát hiện trường (nộp `SurveyReport`), thi công lắp đặt (nộp `InstallationReport`), quản lý kho/serial & vòng đời kết nối |
+| `techlead.demo` | **TechLead** | `/tech-lead/surveys` | Duyệt `SurveyReport` & chốt phí phát sinh (+12.24% thuế), nghiệm thu `InstallationReport` & kích hoạt cấp `Account ID` |
+| `billing.demo` | **Billing** | `/billing/accounts` | Xác nhận cọc đợt 1 & đợt 2 (`/billing/confirmations`), tra cứu `Account ID`, lập hóa đơn, thu/đảo payment & hoàn cọc/đợt 2 |
 | `customer.demo` | **Customer** | `/customer` | Liên kết khách hàng mẫu **Trần Minh B** (`CUS-000001`): quản lý hồ sơ, gửi yêu cầu lắp đặt, theo dõi đơn/kết nối, thanh toán trực tuyến (`CustomerPortal`), đổi gói & hỏi đáp |
 
 > **Lưu ý tự đăng ký & khóa tài khoản khách hàng:** Khách hàng tự đăng ký tại `/register` (`POST /api/register`) được kích hoạt ngay ở trạng thái `ACTIVE` và đăng nhập tức thì vào `/customer`. Khi Admin tạm ngưng hồ sơ khách hàng (`Customer.Status = "SUSPENDED"`) hoặc vô hiệu hóa tài khoản đăng nhập (`Employee.Active = false`), hệ thống từ chối đăng nhập (`403 Forbidden`) và chặn mọi thao tác ghi tự phục vụ trên `/api/customer/*` (`403 Forbidden`; riêng `Employee.Active = false` chặn cả thao tác đọc).
@@ -142,6 +144,15 @@ Mật khẩu chung cho cả 5 tài khoản mẫu (4 nhân viên phòng ban & 1 k
 ---
 
 ## 5. Kiểm tra Build & Triển khai SQL Server
+
+### Chạy nhanh bằng Docker Compose (SQL Server + API)
+```powershell
+# Sao chép cấu hình môi trường mẫu, điền NEXUS_SQL_PASSWORD & NEXUS_ADMIN_PASSWORD trong .env
+copy .env.example .env
+docker compose up --build -d
+# Hoặc chạy profile demo SQLite:
+docker compose --profile demo up --build -d api-demo
+```
 
 ### Kiểm tra Build & Smoke Test
 ```powershell
@@ -151,9 +162,7 @@ dotnet build backend/Nexus.slnx
 .\backend\obj\tools\dotnet-ef.exe migrations has-pending-model-changes --project backend/Nexus.Infrastructure --startup-project backend/Nexus.Api --context SqlServerDb
 .\backend\scripts\reset-demo.ps1
 .\backend\scripts\smoke.ps1
-dotnet run --project backend/Nexus.DepositChecks
-# Tùy môi trường có SQL Server LocalDB:
-# dotnet run --project backend/Nexus.DepositChecks -- --sqlserver
+dotnet test backend/Nexus.DepositChecks
 
 # Frontend typecheck, production build, lint & Astryx design doctor
 cd frontend
@@ -164,7 +173,7 @@ npm test
 npx @astryxdesign/cli doctor --built src --json
 ```
 
-`npm test` chạy 37 ca công thức dự toán bằng Node.js, không cần cài thêm thư viện test. Smoke API dùng cùng [bộ số liệu kỳ vọng bulk](docs/fixtures/bulk-discount-cases.json) để kiểm tra 8 mốc số lượng cho cả Broadband/Dial-Up/Landline, cước thuê bao và thuế tính đủ, sổ cọc tách riêng và bảo toàn số tiền hóa đơn trước. Smoke còn chạy D01–D13 trong `backend/scripts/deposit-scenarios.ps1` và V01–V13 trong `backend/scripts/advance-scenarios.ps1`. `Nexus.DepositChecks` kiểm tra migration/legacy cọc và A00–A18 advance bằng cùng bộ ca SQLite/SQL Server LocalDB, gồm thanh toán một phần, chuyển kỳ và tranh chấp đồng thời.
+`npm test` chạy 43 ca công thức dự toán và retry payment bằng Node.js, không cần cài thêm thư viện test. Smoke API dùng cùng [bộ số liệu kỳ vọng bulk](docs/fixtures/bulk-discount-cases.json) để kiểm tra 8 mốc số lượng cho cả Broadband/Dial-Up/Landline, cước thuê bao và thuế tính đủ, sổ cọc tách riêng và bảo toàn số tiền hóa đơn trước. Smoke còn chạy D01–D13 trong `backend/scripts/deposit-scenarios.ps1`, V01–V13 trong `backend/scripts/advance-scenarios.ps1`, H01–H08 trong `backend/scripts/payment-history-scenarios.ps1` và TL01–TL15 trong `backend/scripts/techlead-workflow-scenarios.ps1`. `Nexus.DepositChecks` (chạy qua `dotnet test backend/Nexus.DepositChecks`) kiểm tra migration/legacy cọc, A00–A18 advance, H01–H12 lịch sử thanh toán, B01–B03 billing retry/safety và luồng 8 bước TechLead (`W01a`–`W06`).
 
 ### Cấu hình SQL Server (Production)
 1. Thiết lập biến môi trường `ConnectionStrings__Nexus` trỏ tới SQL Server và khởi chạy API qua HTTPS **không kèm** cờ `--demo`.
@@ -181,6 +190,7 @@ Hệ thống kiểm tra lịch sử mới còn chạy H01–H08 HTTP trong `back
 ### Tài liệu tham khảo nội bộ
 - [Sơ đồ ERD và vòng đời đơn hàng](docs/erd.md)
 - [Đặc tả API Endpoints](docs/api.md)
+- [Tổng hợp luồng 8 bước TechLead](docs/techlead-workflow-changes.md)
 - [Luồng kiểm tra lịch sử thanh toán](docs/payment-history-flow.md)
 - [Đánh giá lại mức độ hoàn thiện](docs/completion-review.md)
 - [Verified từng đầu việc trong Google Sheets](docs/task-sheet-verification.md)

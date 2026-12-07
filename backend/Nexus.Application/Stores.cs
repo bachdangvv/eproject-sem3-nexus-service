@@ -68,6 +68,19 @@ public interface IOperationsStore
         DateTime? toDateExclusive,
         string? status,
         string? cityCode);
+    Task<PagedResult<ServiceOrder>> ListConnectionsPagedAsync(
+        string? q,
+        string? code,
+        string? customerName,
+        string? serviceType,
+        string? phone,
+        DateTime? fromDate,
+        DateTime? toDateExclusive,
+        string? status,
+        string? cityCode,
+        bool? overdueOnly,
+        int page,
+        int pageSize);
     Task<ServiceOrder?> FindOrderWithConnectionByAccountIdAsync(string accountId);
     Task<ServiceOrder?> FindOrderWithConnectionByIdAsync(long connectionId);
     Task<IReadOnlyList<ServiceOrder>> ListOrdersByConnectionIdsAsync(IReadOnlyCollection<long> connectionIds);

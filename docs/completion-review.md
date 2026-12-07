@@ -1,4 +1,13 @@
-# Đánh giá lại mức độ hoàn thiện — 25/11/2026
+# Đánh giá lại mức độ hoàn thiện — Cập nhật 07/12/2026
+
+> **Cập nhật hiện trạng 07/12/2026 (sau chuỗi hoàn thiện 25/11–06/12/2026):**
+> - **Phần mềm & Nghiệp vụ (`NEXUS SERVICE MARKETING SYSTEM.doc`):** Đạt khoảng **95–96%** — đã hoàn thiện toàn bộ luồng 8 bước có `TechLead` ([techlead-workflow-changes.md](techlead-workflow-changes.md)), đối chiếu **Equipment Demand vs Stock** (`/api/admin/equipment-demand`), sổ kho/serial/return/replace (`StockMovements`, `EquipmentAssignments`), đảo payment (`Reverse`), phân trang server (`X-Total-Count`/`X-Page`/`X-Page-Size`) cho `/api/customers`, `/api/orders`, `/api/orders/search`, `/api/connections`, `/api/billing/accounts`, bộ lọc `overdueOnly=true`, in biên bản khảo sát/lắp đặt và đóng gói Docker Compose + SQL Server.
+> - **Hồ sơ & Bàn giao eProject (`Project Specification - NEXUS SERVICE MARKETING SYSTEM.DOC`):** Đạt khoảng **35–40%** — đã có `README.md`, `docs/erd.md`, `docs/api.md`, `docs/task-sheet-verification.md`, nhưng **còn thiếu** Project Report đầy đủ 13 mục theo mẫu Aptech, 2 biểu mẫu `.xls` đã điền (`eProject_Status_Report(V1).xls`, `eProject_Feeback_Form.xls`) và bản backup DB `.bak` / script chốt để nén ZIP nộp cuối kỳ.
+> - **Kiểm chứng trực tiếp (07/12/2026):** `dotnet build backend/Nexus.slnx` (0 errors, 0 warnings), `dotnet test backend/Nexus.DepositChecks` (3/3 xUnit suites PASS gồm legacy `B01–B03`, `A00–A18`, `H01–H12`, `W01a–W06`), `npm test` (43/43 PASS), `npx tsc -b --noEmit` (0 errors), `npm run lint` (0 errors, 0 warnings).
+
+---
+
+## Đánh giá mốc lịch sử — 25/11/2026
 
 > **Đính chính sau khi đối chiếu sheet 38 đầu việc:** [Bản verified theo từng task](task-sheet-verification.md) ghi nhận **11 đạt, 25 một phần, 2 chưa xác minh**. Đã tái hiện thêm B01 migration từ schema Review1Billing làm mất BillingRecords, B02 phát hành trùng kỳ, B03 retry thu cước một phần tạo thêm payment và B04 public tracking trả dư nợ trái ghi chú của sheet. Các ước lượng 97%/88% bên dưới là đánh giá trước lượt audit này, chưa bao phủ các ca không đạt vừa nêu; cần chấm lại sau khi xử lý blocker, không dùng làm tỷ lệ task đã nghiệm thu. Kiểm thử legacy trước đây bắt đầu từ schema 20261121, sau migration FinancialBilling, nên đã bỏ sót đường chuyển dữ liệu cũ này.
 

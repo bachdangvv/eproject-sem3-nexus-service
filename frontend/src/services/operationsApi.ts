@@ -140,6 +140,12 @@ export function getConnections(params?: ConnectionQueryParams): Promise<Connecti
   if (params?.overdueOnly) {
     search.set('overdueOnly', 'true');
   }
+  if (params?.page !== undefined && Number.isInteger(params.page) && params.page > 0) {
+    search.set('page', String(params.page));
+  }
+  if (params?.pageSize !== undefined && Number.isInteger(params.pageSize) && params.pageSize > 0) {
+    search.set('pageSize', String(params.pageSize));
+  }
   const qs = search.toString();
   return apiRequest<ConnectionLifecycleView[]>(`/connections${qs ? `?${qs}` : ''}`);
 }

@@ -709,6 +709,8 @@ export interface ConnectionQueryParams {
   status?: string;
   cityCode?: string;
   overdueOnly?: boolean;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface OrderSearchParams {

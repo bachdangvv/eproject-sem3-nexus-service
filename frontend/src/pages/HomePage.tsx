@@ -481,8 +481,9 @@ export function HomePage({
                 <Text type="inherit" weight="semibold">
                   Refundable security deposit
                 </Text>{' '}
-                is $500 for Broadband, $250 for Landline, and $325 for Dial-Up — billed before
-                12.24% statutory service tax.
+                is $500 for Broadband, $250 for Landline, and $325 for Dial-Up — collected
+                separately from postpaid bills, while 12.24% statutory service tax applies to
+                service charges.
               </Text>
             </Section>
 

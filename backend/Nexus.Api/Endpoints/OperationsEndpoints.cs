@@ -63,7 +63,7 @@ public static class OperationsEndpoints
         });
 
         // --- Group 3.1: Connection Lifecycle & 5-Criteria Search ---
-        staffAll.MapGet("/connections", (
+        staffAll.MapGet("/connections", async (
             string? q,
             string? code,
             string? customerName,
@@ -74,8 +74,15 @@ public static class OperationsEndpoints
             string? status,
             string? cityCode,
             bool? overdueOnly,
+            int? page,
+            int? pageSize,
+            HttpResponse response,
             OperationsService service) =>
-            service.ConnectionsAsync(q, code, customerName, serviceType, phone, fromDate, toDate, status, cityCode, overdueOnly));
+        {
+            var (p, s) = EndpointHelpers.NormalizePaging(page, pageSize);
+            return EndpointHelpers.PagedOk(response, await service.ConnectionsPagedAsync(
+                q, code, customerName, serviceType, phone, fromDate, toDate, status, cityCode, overdueOnly, p, s));
+        });
         staffAll.MapGet("/connections/{accountId}", (string accountId, OperationsService service) =>
             service.ConnectionDetailAsync(accountId));
 

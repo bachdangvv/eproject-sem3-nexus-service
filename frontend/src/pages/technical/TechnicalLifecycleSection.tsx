@@ -119,7 +119,7 @@ export function TechnicalLifecycleSection({
 
   const fetchConnections = useCallback(
     async (
-      params: { status: string; serviceType: string; fromDate: string; toDate: string; overdueOnly?: boolean },
+      params: { q: string; status: string; serviceType: string; fromDate: string; toDate: string; overdueOnly?: boolean },
       silent = false,
     ) => {
       if (!isMountedRef.current) return;
@@ -133,11 +133,13 @@ export function TechnicalLifecycleSection({
 
       try {
         const data = await getConnections({
+          q: params.q.trim() || undefined,
           status: params.status === 'ALL' ? undefined : params.status,
           serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
           fromDate: params.fromDate.trim() || undefined,
           toDate: params.toDate.trim() || undefined,
           overdueOnly: params.overdueOnly || undefined,
+          pageSize: 500,
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setConnections(data);
@@ -162,7 +164,7 @@ export function TechnicalLifecycleSection({
     void Promise.resolve().then(() => {
       if (!cancelled && isMountedRef.current) {
         return fetchConnections(
-          { status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly },
+          { q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly },
           isSilent,
         );
       }
@@ -171,7 +173,7 @@ export function TechnicalLifecycleSection({
     return () => {
       cancelled = true;
     };
-  }, [fetchConnections, fromDate, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
+  }, [debouncedSearch, fetchConnections, fromDate, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
     const needle = debouncedSearch.toLowerCase();
@@ -214,7 +216,7 @@ export function TechnicalLifecycleSection({
       if (!isMountedRef.current) return;
       toast({ body: `Connection ${updated.accountId} suspended: ${updated.suspendReason}` });
       setSuspendTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
+      void fetchConnections({ q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setSuspendError(extractErrorMessage(err, 'Failed to suspend connection.'));
@@ -237,7 +239,7 @@ export function TechnicalLifecycleSection({
       if (!isMountedRef.current) return;
       toast({ body: `Connection ${updated.accountId} reactivated successfully.` });
       setReactivateTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
+      void fetchConnections({ q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setReactivateError(extractErrorMessage(err, 'Failed to reactivate connection.'));
@@ -266,7 +268,7 @@ export function TechnicalLifecycleSection({
         : 'Terminated';
       toast({ body: `Connection ${updated.accountId} permanently terminated. ${refundNotice}` });
       setTerminateTarget(null);
-      void fetchConnections({ status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
+      void fetchConnections({ q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
     } catch (err) {
       if (!isMountedRef.current) return;
       setTerminateError(extractErrorMessage(err, 'Failed to terminate connection.'));

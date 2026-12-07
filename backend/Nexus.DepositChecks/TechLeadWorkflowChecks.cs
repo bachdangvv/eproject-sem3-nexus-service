@@ -114,9 +114,15 @@ static class TechLeadWorkflowChecks
             // W06: Overdue detection on activated account
             var overdueBill = await new BillingService(s, s).CreateAsync(s8.Order.AccountId!,
                 new CreateInvoiceInput(PeriodStart: DateTime.UtcNow.AddDays(-40), PeriodEnd: DateTime.UtcNow.AddDays(-10), DueDate: DateTime.UtcNow.AddDays(-2)), actorId);
-            var overdueConns = await new OperationsService(s, s, new MemoryDocuments(), s).ConnectionsAsync(code: s8.Order.AccountId, overdueOnly: true);
+            var ops = new OperationsService(s, s, new MemoryDocuments(), s);
+            var overdueConns = await ops.ConnectionsAsync(code: s8.Order.AccountId, overdueOnly: true);
             Check(overdueConns.Count == 1 && overdueConns[0].IsOverdue && overdueConns[0].OverdueAmount == overdueBill.DueAmount,
                 "W06 overdue filter accurately flags past-due subscriber accounts");
+
+            var pagedByQuery = await ops.ConnectionsPagedAsync(q: "Workflow BB 100", overdueOnly: true, page: 1, pageSize: 1);
+            var pagedEmpty = await ops.ConnectionsPagedAsync(q: "Workflow BB 100", overdueOnly: true, page: 2, pageSize: 1);
+            Check(pagedByQuery.TotalCount == 1 && pagedByQuery.Items.Count == 1 && pagedEmpty.Items.Count == 0,
+                "W06b connections server paging and q plan-name search return accurate slice and total count");
         }
 
         // W02: 51+ Bulk Waiver ($0 Stage 1 & $0 Stage 2 1-click confirm)

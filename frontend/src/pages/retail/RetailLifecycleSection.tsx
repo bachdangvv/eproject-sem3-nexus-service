@@ -95,7 +95,7 @@ export function RetailLifecycleSection({
 
   const fetchConnections = useCallback(
     async (
-      params: { status: string; serviceType: string; fromDate: string; toDate: string },
+      params: { q: string; status: string; serviceType: string; fromDate: string; toDate: string },
       silent = false,
     ) => {
       if (!isMountedRef.current) return;
@@ -109,10 +109,12 @@ export function RetailLifecycleSection({
 
       try {
         const data = await getConnections({
+          q: params.q.trim() || undefined,
           status: params.status === 'ALL' ? undefined : params.status,
           serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
           fromDate: params.fromDate.trim() || undefined,
           toDate: params.toDate.trim() || undefined,
+          pageSize: 500,
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setConnections(data);
@@ -138,7 +140,7 @@ export function RetailLifecycleSection({
     void Promise.resolve().then(() => {
       if (!cancelled && isMountedRef.current) {
         return fetchConnections(
-          { status: statusFilter, serviceType: serviceFilter, fromDate, toDate },
+          { q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate },
           isSilent,
         );
       }
@@ -147,7 +149,7 @@ export function RetailLifecycleSection({
     return () => {
       cancelled = true;
     };
-  }, [fetchConnections, fromDate, refreshTrigger, serviceFilter, statusFilter, toDate]);
+  }, [debouncedSearch, fetchConnections, fromDate, refreshTrigger, serviceFilter, statusFilter, toDate]);
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
     const needle = debouncedSearch.toLowerCase();

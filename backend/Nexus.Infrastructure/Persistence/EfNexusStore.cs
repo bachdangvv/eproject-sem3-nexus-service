@@ -184,7 +184,51 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         DateTime? fromDate,
         DateTime? toDateExclusive,
         string? status,
-        string? cityCode)
+        string? cityCode) =>
+        (await ListConnectionsPagedAsync(
+            q, code, customerName, serviceType, phone, fromDate, toDateExclusive,
+            status, cityCode, overdueOnly: null, page: 1, pageSize: 100)).Items;
+
+    public async Task<PagedResult<ServiceOrder>> ListConnectionsPagedAsync(
+        string? q,
+        string? code,
+        string? customerName,
+        string? serviceType,
+        string? phone,
+        DateTime? fromDate,
+        DateTime? toDateExclusive,
+        string? status,
+        string? cityCode,
+        bool? overdueOnly,
+        int page,
+        int pageSize)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 500);
+
+        var query = BuildConnectionsQuery(
+            q, code, customerName, serviceType, phone, fromDate, toDateExclusive,
+            status, cityCode, overdueOnly);
+
+        var total = await query.CountAsync();
+        var items = await query.OrderByDescending(o => o.Connection!.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync();
+        return new PagedResult<ServiceOrder>(items, total, page, pageSize);
+    }
+
+    private IQueryable<ServiceOrder> BuildConnectionsQuery(
+        string? q,
+        string? code,
+        string? customerName,
+        string? serviceType,
+        string? phone,
+        DateTime? fromDate,
+        DateTime? toDateExclusive,
+        string? status,
+        string? cityCode,
+        bool? overdueOnly)
     {
         var query = db.Orders.AsNoTracking().AsSplitQuery()
             .Include(o => o.Request).ThenInclude(r => r.Customer)
@@ -257,6 +301,16 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             query = query.Where(o => o.Connection!.ActivatedAt < toDateExclusive.Value);
         }
 
+        if (overdueOnly == true)
+        {
+            var nowUtc = DateTime.UtcNow;
+            query = query.Where(o => o.Connection!.Invoices.Any(i =>
+                (i.Status == "Unpaid" || i.Status == "PartiallyPaid") &&
+                i.DueAmount > 0m &&
+                i.DueDate != null &&
+                i.DueDate < nowUtc));
+        }
+
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim();
@@ -276,11 +330,13 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
                     o.Request.Customer.SearchName.Contains(termUpper) ||
                     o.Request.Customer.Name.ToUpper().Contains(termUpper) ||
                     o.Request.Customer.Phone.Contains(term) ||
-                    o.Connection!.CityCode.Contains(term));
+                    o.Connection!.CityCode.Contains(term) ||
+                    o.Request.PlanName.ToUpper().Contains(termUpper) ||
+                    (o.Connection!.SuspendReason != null && o.Connection.SuspendReason.ToUpper().Contains(termUpper)));
             }
         }
 
-        return await query.OrderByDescending(o => o.Connection!.Id).Take(100).ToListAsync();
+        return query;
     }
 
     private static bool TryParseAccountId(string? value, out string type, out string cityCode, out long connectionId)

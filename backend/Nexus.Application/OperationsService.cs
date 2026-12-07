@@ -382,7 +382,24 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         string? toDate = null,
         string? status = null,
         string? cityCode = null,
-        bool? overdueOnly = null)
+        bool? overdueOnly = null) =>
+        (await ConnectionsPagedAsync(
+            q, code, customerName, serviceType, phone, fromDate, toDate,
+            status, cityCode, overdueOnly, page: 1, pageSize: 100)).Items;
+
+    public async Task<PagedResult<ConnectionLifecycleView>> ConnectionsPagedAsync(
+        string? q = null,
+        string? code = null,
+        string? customerName = null,
+        string? serviceType = null,
+        string? phone = null,
+        string? fromDate = null,
+        string? toDate = null,
+        string? status = null,
+        string? cityCode = null,
+        bool? overdueOnly = null,
+        int page = 1,
+        int pageSize = 100)
     {
         if (q?.Length > 120 || code?.Length > 120 || customerName?.Length > 120 || phone?.Length > 120)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Search text is too long.");
@@ -410,12 +427,11 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
 
         var (fromUtc, toExclusiveUtc) = ParseSearchDateRangeUtc(fromDate, toDate);
 
-        var orders = await operations.ListConnectionsAsync(
+        var paged = await operations.ListConnectionsPagedAsync(
             q, code, customerName, normalizedServiceType, phone,
-            fromUtc, toExclusiveUtc, normalizedStatus, normalizedCityCode);
-        var views = orders.Select(ToLifecycleView);
-        if (overdueOnly == true) views = views.Where(v => v.IsOverdue);
-        return views.ToArray();
+            fromUtc, toExclusiveUtc, normalizedStatus, normalizedCityCode, overdueOnly, page, pageSize);
+        return new PagedResult<ConnectionLifecycleView>(
+            paged.Items.Select(ToLifecycleView).ToArray(), paged.TotalCount, paged.Page, paged.PageSize);
     }
 
     private static string? NormalizeServiceType(string? serviceType)

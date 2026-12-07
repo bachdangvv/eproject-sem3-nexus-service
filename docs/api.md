@@ -179,7 +179,7 @@ Save nguyên tử và concurrency kiểm tra version sổ, trạng thái Order/C
 
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
-| `GET /connections?q=...&code=...&customerName=...&serviceType=...&phone=...&fromDate=...&toDate=...&status=...&cityCode=...` | Retail, Technical, Admin | Danh sách kết nối kèm trạng thái vòng đời (`Active`, `TemporarilyInactive`, `PermanentlyInactive`), thông tin hoàn cọc và tìm kiếm kết hợp 5 tiêu chí (`serviceType` hỗ trợ `D/B/T` hoặc tên dịch vụ; `fromDate`/`toDate` chuẩn UTC nửa mở `[fromUtc, toExclusiveUtc)`). |
+| `GET /connections?q=...&code=...&customerName=...&serviceType=...&phone=...&fromDate=...&toDate=...&status=...&cityCode=...&overdueOnly=...&page=...&pageSize=...` | Retail, Technical, TechLead, Admin | Danh sách kết nối có phân trang server (`X-Total-Count`, `X-Page`, `X-Page-Size`, mặc định `page=1`, `pageSize=100`, tối đa `500`), kèm trạng thái vòng đời (`Active`, `TemporarilyInactive`, `PermanentlyInactive`), `isOverdue`/`overdueAmount`, thông tin hoàn cọc và tìm kiếm kết hợp 5 tiêu chí (`q` tìm theo Order ID, Account ID, tên khách, SĐT, mã vùng, tên gói hoặc lý do tạm ngừng; `serviceType` hỗ trợ `D/B/T` hoặc tên dịch vụ; `fromDate`/`toDate` chuẩn UTC nửa mở `[fromUtc, toExclusiveUtc)`). |
 | `GET /connections/{accountId}` | Retail, Technical, Admin | Chi tiết kết nối theo 16 ký tự Account ID, bao gồm lịch sử trạng thái, gói cước, thiết bị cấp phát và thông tin hoàn cọc. |
 | `POST /technical/connections/{accountId}/suspend` | Technical | `{ reason }` → 200 Connection. Chuyển trạng thái từ `Active` sang `TemporarilyInactive`. |
 | `POST /technical/connections/{accountId}/reactivate` | Technical | Body trống → 200 Connection. Khôi phục kết nối từ `TemporarilyInactive` về `Active`. |
@@ -304,14 +304,14 @@ Toàn bộ đơn hàng mới tuân thủ luồng 8 bước bắt buộc:
 | Method và đường dẫn | Quyền | Request và response |
 | --- | --- | --- |
 | `GET /public/equipment` | Công khai | Danh sách thiết bị Modem/Router đang hoạt động (`active = true`) phục vụ chọn thiết bị khi đặt đơn. |
-| `GET /admin/equipment-demand` | Admin, TechLead | Bảng đối chiếu **Nhu cầu thiết bị trước kích hoạt vs Tồn kho** (`productId`, `productName`, `quantityInStock`, `committedQuantity`, `shortage`, `pendingOrderCodes`) để tạo nhanh Purchase Order bù thiếu hụt. |
-| `GET /connections?...&overdueOnly=true` | Retail, Technical, TechLead, Admin | Bổ sung `isOverdue`, `overdueAmount` và bộ lọc `overdueOnly=true` nhận diện các thuê bao có hóa đơn quá `DueDate`. |
+| `GET /admin/equipment-demand` | Admin, Technical, TechLead | Bảng đối chiếu **Nhu cầu thiết bị trước kích hoạt vs Tồn kho** (`productId`, `productName`, `quantityInStock`, `committedQuantity`, `shortage`, `pendingOrderCodes`) để tạo nhanh Purchase Order bù thiếu hụt. |
+| `GET /connections?...&overdueOnly=true&page=...&pageSize=...` | Retail, Technical, TechLead, Admin | Bổ sung `isOverdue`, `overdueAmount`, bộ lọc `overdueOnly=true` nhận diện các thuê bao có hóa đơn quá `DueDate`, và phân trang server (`X-Total-Count`, `X-Page`, `X-Page-Size`). |
 | `GET /orders/{code}/workflow` | Staff (`Admin`, `Retail`, `Technical`, `TechLead`, `Billing`) | Trả `OrderWorkflowView` đầy đủ: thông tin đơn, lịch sử sự kiện, tiền cọc, phí phát sinh + thuế 12.24%, danh sách `stagePayments`, `surveyReports` (kèm `materials`), `installationReports` (kèm `materials`). |
 | `GET /customer/orders/{code}/workflow` | Customer | Xem tiến trình 8 bước và biên bản khảo sát/lắp đặt của chính đơn hàng thuộc khách hàng đăng nhập (chặn IDOR → `404`). |
-| `GET /billing/workflow-confirmations?stage=...&q=...` | Billing, Admin | Hàng chờ xác nhận thanh toán đợt 1 (`initial`) và đợt 2 (`final`). |
-| `GET /technical/workflow-queue?q=...` | Technical, TechLead, Admin | Hàng chờ khảo sát (`SurveyPending`) và lắp đặt (`ReadyForInstallation`). |
-| `GET /tech-lead/workflow-queue?q=...` | TechLead, Admin | Hàng chờ duyệt khảo sát (`SurveySubmitted`) và nghiệm thu/kích hoạt (`InstallationSubmitted`). |
-| `POST /orders/{code}/initial-payment` | Retail, Billing | Bước 2: `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView` (`PendingInitialBilling`). Hỗ trợ gửi lại an toàn theo `operationId`. |
+| `GET /billing/workflow-confirmations?stage=...&q=...` | Billing | Hàng chờ xác nhận thanh toán đợt 1 (`initial`) và đợt 2 (`final`). |
+| `GET /technical/workflow-queue?q=...` | Technical, TechLead | Hàng chờ khảo sát (`SurveyPending`) và lắp đặt (`ReadyForInstallation`). |
+| `GET /tech-lead/workflow-queue?q=...` | TechLead | Hàng chờ duyệt khảo sát (`SurveySubmitted`) và nghiệm thu/kích hoạt (`InstallationSubmitted`). |
+| `POST /orders/{code}/initial-payment` | Retail | Bước 2: `{ amount, operationId, method, reference, note }` → `200 OrderWorkflowView` (`PendingInitialBilling`). Hỗ trợ gửi lại an toàn theo `operationId`. |
 | `POST /orders/{code}/initial-payment/confirm` | Billing | Bước 3: `{ note? }` → `200 OrderWorkflowView` (`SurveyPending`), ghi nhận nguyên tử vào sổ cọc `SecurityDeposits`. |
 | `POST /orders/{code}/initial-payment/reject` | Billing | `{ reason }` → `200 OrderWorkflowView`, từ chối chứng từ đợt 1 và trả đơn về `Pending`. |
 | `POST /orders/{code}/survey-report` | Technical | Bước 4: `{ distanceMeters, distanceOk, serverAvailable, landlineFeasible?, recommendedProductId?, proposedEquipmentFee, proposedInstallationFee, siteNotes?, materials[] }` → `201 OrderWorkflowView` (`SurveySubmitted`). |
