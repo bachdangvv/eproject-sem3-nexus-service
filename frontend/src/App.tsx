@@ -735,7 +735,7 @@ function NexusAppContent() {
               allowedRole="Technical"
               accessDenied={(role) => <AccessDeniedView currentRole={role} />}
             >
-              <TechnicalSurveyPage orderCode={technicalSurveyCode} />
+              <TechnicalSurveyPage key={technicalSurveyCode} orderCode={technicalSurveyCode} />
             </RoleGuard>
           );
         }

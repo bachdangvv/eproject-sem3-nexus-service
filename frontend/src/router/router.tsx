@@ -97,7 +97,10 @@ export function matchTechnicalSurveyRoute(path: string): string | null {
   }
   try {
     const decoded = decodeURIComponent(remainder).trim().toUpperCase();
-    return decoded || null;
+    if (!decoded || decoded.includes('/')) {
+      return null;
+    }
+    return decoded;
   } catch {
     return null;
   }

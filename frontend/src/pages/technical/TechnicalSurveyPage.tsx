@@ -30,6 +30,7 @@ import {
   CopyableId,
   OrderStatusPill,
   ServiceTypeToken,
+  formatOrderStatusLabel,
   formatUsd,
 } from '../../components/StatusViews';
 import {
@@ -71,8 +72,10 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   const [products, setProducts] = useState<EquipmentStockView[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [equipmentWarning, setEquipmentWarning] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [prevOrderCode, setPrevOrderCode] = useState(orderCode);
 
   const [distanceMeters, setDistanceMeters] = useState('');
   const [distanceOk, setDistanceOk] = useState(true);
@@ -88,9 +91,26 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  if (prevOrderCode !== orderCode) {
+    setPrevOrderCode(orderCode);
+    setWorkflow(null);
+    setDrawerOpen(false);
+    setLoadError(null);
+    setSubmitError(null);
+    setEquipmentWarning(null);
+    setLoading(true);
+  }
+
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const nextMaterialUidRef = useRef(1);
+  const submittingRef = useRef(false);
+  const populatedOrderCodeRef = useRef<string | null>(null);
+  const dirtyOrderCodeRef = useRef<string | null>(null);
+
+  const markDirty = useCallback(() => {
+    dirtyOrderCodeRef.current = orderCode;
+  }, [orderCode]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -100,68 +120,109 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
     };
   }, []);
 
-  const populateFormFromWorkflow = useCallback((wf: OrderWorkflowView) => {
-    const prevSurvey = wf.surveyReports[wf.surveyReports.length - 1];
-    if (prevSurvey) {
-      setDistanceMeters(prevSurvey.distanceMeters != null ? String(prevSurvey.distanceMeters) : '');
-      setDistanceOk(prevSurvey.distanceOk);
-      setServerAvailable(prevSurvey.serverAvailable);
-      setLandlineFeasible(prevSurvey.landlineFeasible ?? true);
-      setRecommendedProductId(
-        prevSurvey.recommendedProductId ? String(prevSurvey.recommendedProductId) : '',
-      );
-      setProposedEquipmentFee(String(prevSurvey.proposedEquipmentFee));
-      setProposedInstallationFee(String(prevSurvey.proposedInstallationFee));
-      setSiteNotes(prevSurvey.siteNotes ?? '');
+  const populateFormFromWorkflow = useCallback(
+    (
+      wf: OrderWorkflowView,
+      activeProducts: EquipmentStockView[],
+      equipmentLoadFailed: boolean,
+    ) => {
+      const prevSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+      const candidateProductId = prevSurvey
+        ? prevSurvey.recommendedProductId
+        : wf.requestedProductId;
+      const candidateProductName = prevSurvey
+        ? prevSurvey.recommendedProductName
+        : wf.requestedProductName;
 
-      const isExtraCableRow = (m: (typeof prevSurvey.materials)[number]) =>
-        m.itemName === EXTRA_CABLE_ITEM_NAME &&
-        m.unit.toLowerCase() === 'm' &&
-        Math.abs(m.unitPrice - EXTRA_CABLE_RATE_PER_METER_USD) < 0.0001;
+      let resolvedProductId = '';
+      let nextEquipmentWarning: string | null = null;
+      if (equipmentLoadFailed) {
+        nextEquipmentWarning =
+          'Unable to load active equipment catalog. Refresh to retry before selecting recommended hardware.';
+      } else if (candidateProductId != null) {
+        if (activeProducts.some((p) => p.id === candidateProductId)) {
+          resolvedProductId = String(candidateProductId);
+        } else {
+          nextEquipmentWarning = `Previously selected equipment "${candidateProductName || `#${candidateProductId}`}" is no longer active in inventory and has been cleared. Choose an active replacement or leave "No equipment required".`;
+        }
+      }
 
-      const extraCableItem = prevSurvey.materials.find(isExtraCableRow);
-      setExtraCableMeters(extraCableItem ? String(extraCableItem.quantity) : '');
-      setMaterials(
-        prevSurvey.materials
-          .filter((m) => !isExtraCableRow(m))
-          .map((m) => ({
-            uid: `mat-${nextMaterialUidRef.current++}`,
-            itemName: m.itemName,
-            unit: m.unit,
-            quantity: String(m.quantity),
-            unitPrice: String(m.unitPrice),
-            note: m.note ?? '',
-          })),
-      );
-    } else {
-      setDistanceMeters('');
-      setDistanceOk(true);
-      setServerAvailable(true);
-      setLandlineFeasible(true);
-      setRecommendedProductId(wf.requestedProductId ? String(wf.requestedProductId) : '');
-      setProposedEquipmentFee('0');
-      setProposedInstallationFee('0');
-      setSiteNotes('');
-      setExtraCableMeters('');
-      setMaterials([]);
-    }
-    setAttachmentFile(null);
-    setSubmitError(null);
-  }, []);
+      if (prevSurvey) {
+        setDistanceMeters(prevSurvey.distanceMeters != null ? String(prevSurvey.distanceMeters) : '');
+        setDistanceOk(prevSurvey.distanceOk);
+        setServerAvailable(prevSurvey.serverAvailable);
+        setLandlineFeasible(prevSurvey.landlineFeasible ?? true);
+        setRecommendedProductId(resolvedProductId);
+        setProposedEquipmentFee(String(prevSurvey.proposedEquipmentFee));
+        setProposedInstallationFee(String(prevSurvey.proposedInstallationFee));
+        setSiteNotes(prevSurvey.siteNotes ?? '');
+
+        const isExtraCableRow = (m: (typeof prevSurvey.materials)[number]) =>
+          m.itemName === EXTRA_CABLE_ITEM_NAME &&
+          m.unit.toLowerCase() === 'm' &&
+          Math.abs(m.unitPrice - EXTRA_CABLE_RATE_PER_METER_USD) < 0.0001;
+
+        const extraCableItem = prevSurvey.materials.find(isExtraCableRow);
+        setExtraCableMeters(extraCableItem ? String(extraCableItem.quantity) : '');
+        setMaterials(
+          prevSurvey.materials
+            .filter((m) => m.id !== extraCableItem?.id)
+            .map((m) => ({
+              uid: `mat-${nextMaterialUidRef.current++}`,
+              itemName: m.itemName,
+              unit: m.unit,
+              quantity: String(m.quantity),
+              unitPrice: String(m.unitPrice),
+              note: m.note ?? '',
+            })),
+        );
+      } else {
+        setDistanceMeters('');
+        setDistanceOk(true);
+        setServerAvailable(true);
+        setLandlineFeasible(true);
+        setRecommendedProductId(resolvedProductId);
+        setProposedEquipmentFee('0');
+        setProposedInstallationFee('0');
+        setSiteNotes('');
+        setExtraCableMeters('');
+        setMaterials([]);
+      }
+      setEquipmentWarning(nextEquipmentWarning);
+      setAttachmentFile(null);
+      setSubmitError(null);
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     setLoading(true);
     setLoadError(null);
     try {
+      let equipmentLoadFailed = false;
       const [wfData, equipData] = await Promise.all([
         getOrderWorkflow(orderCode),
-        getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
+        getTechnicalEquipment().catch(() => {
+          equipmentLoadFailed = true;
+          return [] as EquipmentStockView[];
+        }),
       ]);
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+      const activeProducts = equipData.filter((p) => p.active);
       setWorkflow(wfData);
-      setProducts(equipData.filter((p) => p.active));
-      populateFormFromWorkflow(wfData);
+      setProducts(activeProducts);
+      const alreadyPopulated = populatedOrderCodeRef.current === orderCode;
+      const isDirty = dirtyOrderCodeRef.current === orderCode;
+      if (!alreadyPopulated || !isDirty) {
+        populateFormFromWorkflow(wfData, activeProducts, equipmentLoadFailed);
+        populatedOrderCodeRef.current = orderCode;
+        dirtyOrderCodeRef.current = null;
+      } else if (equipmentLoadFailed) {
+        setEquipmentWarning(
+          'Unable to load active equipment catalog. Refresh to retry before selecting recommended hardware.',
+        );
+      }
     } catch (err) {
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setLoadError(err instanceof Error ? err.message : 'Unable to load order workflow.');
@@ -209,6 +270,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   }, [extraCableMeters, materials, proposedEquipmentFee, proposedInstallationFee]);
 
   const addMaterialRow = () => {
+    markDirty();
     const uid = `mat-${nextMaterialUidRef.current++}`;
     setMaterials((prev) => [
       ...prev,
@@ -217,21 +279,28 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
   };
 
   const updateMaterialRow = (uid: string, patch: Partial<Omit<MaterialDraft, 'uid'>>) => {
+    markDirty();
     setMaterials((prev) => prev.map((row) => (row.uid === uid ? { ...row, ...patch } : row)));
   };
 
   const removeMaterialRow = (uid: string) => {
+    markDirty();
     setMaterials((prev) => prev.filter((row) => row.uid !== uid));
   };
 
+  const reportSubmitError = (message: string) => {
+    setSubmitError(message);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async () => {
-    if (!workflow || !isEditable) return;
+    if (!workflow || !isEditable || submittingRef.current || submitting) return;
 
     let parsedDistance: number | null = null;
     if (distanceMeters.trim()) {
       const dist = Number(distanceMeters.trim());
       if (!Number.isFinite(dist) || dist < 0) {
-        setSubmitError('Loop / Cable Distance must be a valid non-negative number.');
+        reportSubmitError('Loop / Cable Distance must be a valid non-negative number.');
         return;
       }
       parsedDistance = dist;
@@ -239,12 +308,12 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
 
     const equipFee = parseNonNegativeUsd(proposedEquipmentFee);
     if (equipFee === null) {
-      setSubmitError('Proposed Equipment Surcharge must be a valid non-negative USD amount (up to 2 decimals).');
+      reportSubmitError('Proposed Equipment Surcharge must be a valid non-negative USD amount (up to 2 decimals).');
       return;
     }
     const installFee = parseNonNegativeUsd(proposedInstallationFee);
     if (installFee === null) {
-      setSubmitError('Proposed Installation Fee must be a valid non-negative USD amount (up to 2 decimals).');
+      reportSubmitError('Proposed Installation Fee must be a valid non-negative USD amount (up to 2 decimals).');
       return;
     }
 
@@ -252,7 +321,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
     if (extraCableMeters.trim()) {
       const parsed = parseNonNegativeUsd(extraCableMeters);
       if (parsed === null) {
-        setSubmitError('Extra Cable Pulling (meters) must be a valid non-negative number (up to 2 decimals).');
+        reportSubmitError('Extra Cable Pulling (meters) must be a valid non-negative number (up to 2 decimals).');
         return;
       }
       parsedExtraMeters = parsed;
@@ -279,12 +348,12 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       if (!itemName) continue;
       const qty = Number(m.quantity.trim());
       if (!m.quantity.trim() || !Number.isFinite(qty) || qty <= 0) {
-        setSubmitError(`Quantity for material "${itemName}" must be a positive number.`);
+        reportSubmitError(`Quantity for material "${itemName}" must be a positive number.`);
         return;
       }
       const unitPrice = parseNonNegativeUsd(m.unitPrice);
       if (unitPrice === null) {
-        setSubmitError(`Unit price for material "${itemName}" must be a valid non-negative USD amount (up to 2 decimals).`);
+        reportSubmitError(`Unit price for material "${itemName}" must be a valid non-negative USD amount (up to 2 decimals).`);
         return;
       }
       cleanedMaterials.push({
@@ -296,6 +365,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
       });
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -317,14 +387,20 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
         },
         attachmentFile,
       );
+      if (!isMountedRef.current) return;
+      dirtyOrderCodeRef.current = null;
       toast({
         body: `Submitted Survey Report for ${workflow.order.code}. Sent to Tech Lead for review & repricing.`,
       });
       navigate(RoutePath.TECHNICAL_ASSESSMENTS);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to submit survey report.');
+      if (!isMountedRef.current) return;
+      reportSubmitError(err instanceof Error ? err.message : 'Unable to submit survey report.');
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -337,6 +413,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
               size="sm"
               variant="secondary"
               label="Back to Surveys"
+              isDisabled={submitting}
               href={RoutePath.TECHNICAL_ASSESSMENTS}
             />
             <Token size="sm" color="blue" label="Technical" />
@@ -418,6 +495,18 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
             onDismiss={() => setSubmitError(null)}
           />
 
+          {equipmentWarning && (
+            <Banner
+              status="warning"
+              container="card"
+              collapsible={false}
+              title="Equipment catalog notice"
+              description={equipmentWarning}
+              isDismissable
+              onDismiss={() => setEquipmentWarning(null)}
+            />
+          )}
+
           {prevSurvey?.decision === 'RejectedForResurvey' && prevSurvey.reviewNote && (
             <Banner
               status="warning"
@@ -434,7 +523,7 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
               container="card"
               collapsible={false}
               title="Survey not currently editable"
-              description={`Order ${workflow.order.code} is currently in status "${workflow.order.status}". Only orders in SurveyPending can submit a Field Survey Report.`}
+              description={`Order ${workflow.order.code} is currently in status "${formatOrderStatusLabel(workflow.order.status)}". Only orders in Survey Pending can submit a Field Survey Report.`}
             />
           )}
 
@@ -469,13 +558,19 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                     inputMode="decimal"
                     value={distanceMeters}
                     isDisabled={inputsDisabled}
-                    onChange={setDistanceMeters}
+                    onChange={(v) => {
+                      markDirty();
+                      setDistanceMeters(v);
+                    }}
                   />
                   <Selector
                     label="Recommended Equipment (Modem / Router)"
                     value={recommendedProductId}
                     isDisabled={inputsDisabled}
-                    onChange={setRecommendedProductId}
+                    onChange={(v) => {
+                      markDirty();
+                      setRecommendedProductId(v);
+                    }}
                     options={[
                       { value: '', label: 'No equipment required' },
                       ...products.map((p) => ({
@@ -491,13 +586,19 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                     label="Distance within feasible threshold"
                     value={distanceOk}
                     isDisabled={inputsDisabled}
-                    onChange={setDistanceOk}
+                    onChange={(v) => {
+                      markDirty();
+                      setDistanceOk(v);
+                    }}
                   />
                   <CheckboxInput
                     label="Server / distribution port available"
                     value={serverAvailable}
                     isDisabled={inputsDisabled}
-                    onChange={setServerAvailable}
+                    onChange={(v) => {
+                      markDirty();
+                      setServerAvailable(v);
+                    }}
                   />
                   {workflow.order.request.type === 'D' &&
                     !workflow.order.request.hasNexusLandline && (
@@ -505,7 +606,10 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                         label="Landline pair feasible (required for Dial-Up)"
                         value={landlineFeasible}
                         isDisabled={inputsDisabled}
-                        onChange={setLandlineFeasible}
+                        onChange={(v) => {
+                          markDirty();
+                          setLandlineFeasible(v);
+                        }}
                       />
                     )}
                 </VStack>
@@ -516,14 +620,20 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                     inputMode="decimal"
                     value={proposedEquipmentFee}
                     isDisabled={inputsDisabled}
-                    onChange={setProposedEquipmentFee}
+                    onChange={(v) => {
+                      markDirty();
+                      setProposedEquipmentFee(v);
+                    }}
                   />
                   <TextInput
                     label="Proposed Installation Fee (USD)"
                     inputMode="decimal"
                     value={proposedInstallationFee}
                     isDisabled={inputsDisabled}
-                    onChange={setProposedInstallationFee}
+                    onChange={(v) => {
+                      markDirty();
+                      setProposedInstallationFee(v);
+                    }}
                   />
                 </Grid>
               </FormLayout>
@@ -542,7 +652,10 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                   inputMode="decimal"
                   value={extraCableMeters}
                   isDisabled={inputsDisabled}
-                  onChange={setExtraCableMeters}
+                  onChange={(v) => {
+                    markDirty();
+                    setExtraCableMeters(v);
+                  }}
                 />
                 <Section variant="muted" padding={3}>
                   <VStack gap={0.5}>
@@ -655,7 +768,10 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                   label="Site Notes"
                   value={siteNotes}
                   isDisabled={inputsDisabled}
-                  onChange={setSiteNotes}
+                  onChange={(v) => {
+                    markDirty();
+                    setSiteNotes(v);
+                  }}
                   placeholder="Cable routing, junction box, or site notes..."
                 />
 
@@ -667,11 +783,12 @@ export function TechnicalSurveyPage({ orderCode }: { orderCode: string }): JSX.E
                   description="Optional. Max 10 MB (PDF, JPG, PNG, WEBP)."
                   value={attachmentFile}
                   isDisabled={inputsDisabled}
-                  onChange={(fileOrFiles) =>
+                  onChange={(fileOrFiles) => {
+                    markDirty();
                     setAttachmentFile(
                       Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
-                    )
-                  }
+                    );
+                  }}
                   width="100%"
                 />
               </FormLayout>

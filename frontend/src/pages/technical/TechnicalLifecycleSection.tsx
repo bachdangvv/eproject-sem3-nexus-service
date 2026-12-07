@@ -29,12 +29,14 @@ import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
+  ServerTruncationBanner,
   ServiceTypeToken,
   StatusLabel,
   formatUsd,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getCollectionTotalCount } from '../../services/apiClient';
 import {
   getConnections,
   reactivateConnection,
@@ -71,6 +73,7 @@ export function TechnicalLifecycleSection({
   const toast = useToast();
 
   const [connections, setConnections] = useState<ConnectionLifecycleView[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [serviceFilter, setServiceFilter] = useState<string>('ALL');
   const [fromDate, setFromDate] = useState('');
@@ -112,10 +115,12 @@ export function TechnicalLifecycleSection({
   }, []);
 
   const trimmedSearch = searchInput.trim();
+  const isQueryTooLong = trimmedSearch.length > 120;
   useEffect(() => {
+    if (isQueryTooLong) return;
     const timer = window.setTimeout(() => setDebouncedSearch(trimmedSearch), 300);
     return () => window.clearTimeout(timer);
-  }, [trimmedSearch]);
+  }, [isQueryTooLong, trimmedSearch]);
 
   const fetchConnections = useCallback(
     async (
@@ -142,8 +147,10 @@ export function TechnicalLifecycleSection({
           pageSize: 500,
         });
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+        const total = getCollectionTotalCount(data);
         setConnections(data);
-        onCountChange(data.length);
+        setServerTotal(total);
+        onCountChange(total ?? data.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setLoadError(extractErrorMessage(err, 'Failed to load subscriber connections.'));
@@ -176,23 +183,10 @@ export function TechnicalLifecycleSection({
   }, [debouncedSearch, fetchConnections, fromDate, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
-    const needle = debouncedSearch.toLowerCase();
     return connections
-      .filter((c) => {
-        if (serviceFilter !== 'ALL' && c.type !== serviceFilter) return false;
-        if (!needle) return true;
-        return (
-          c.accountId.toLowerCase().includes(needle) ||
-          c.customerName.toLowerCase().includes(needle) ||
-          c.customerPhone.toLowerCase().includes(needle) ||
-          c.cityCode.toLowerCase().includes(needle) ||
-          c.planName.toLowerCase().includes(needle) ||
-          String(c.orderId).includes(needle) ||
-          (c.suspendReason ? c.suspendReason.toLowerCase().includes(needle) : false)
-        );
-      })
+      .filter((c) => serviceFilter === 'ALL' || c.type === serviceFilter)
       .map((c) => ({ ...c }));
-  }, [connections, debouncedSearch, serviceFilter]);
+  }, [connections, serviceFilter]);
 
   const pagination = useClientPagination(filteredConnections, {
     resetKey: `${statusFilter}::${serviceFilter}::${fromDate}::${toDate}::${overdueOnly}::${debouncedSearch}`,
@@ -435,12 +429,22 @@ export function TechnicalLifecycleSection({
               type="search"
               label="Search connections"
               isLabelHidden
-              placeholder="Search Account ID, customer, city, phone..."
+              placeholder="Search Account ID, Order Code, customer, city, phone..."
               startIcon={<Icon icon="search" />}
               hasClear
               width={320}
               value={searchInput}
-              onChange={setSearchInput}
+              onChange={(value) => {
+                setSearchInput(value);
+                if (value === '') {
+                  setDebouncedSearch('');
+                }
+              }}
+              status={
+                isQueryTooLong
+                  ? { type: 'error', message: 'Search text must be 120 characters or fewer.' }
+                  : undefined
+              }
             />
             <Button
               variant={overdueOnly ? 'primary' : 'secondary'}
@@ -462,6 +466,7 @@ export function TechnicalLifecycleSection({
                 label="Reset Filters"
                 onClick={() => {
                   setSearchInput('');
+                  setDebouncedSearch('');
                   setStatusFilter('ALL');
                   setServiceFilter('ALL');
                   setFromDate('');
@@ -509,6 +514,7 @@ export function TechnicalLifecycleSection({
           error={loadError}
           onDismiss={() => setLoadError(null)}
         />
+        <ServerTruncationBanner shown={connections.length} total={serverTotal} entityLabel="connections" />
 
         {loading ? (
           <Center padding={8}>
@@ -528,6 +534,7 @@ export function TechnicalLifecycleSection({
                   label="Reset Filters"
                   onClick={() => {
                     setSearchInput('');
+                    setDebouncedSearch('');
                     setStatusFilter('ALL');
                     setServiceFilter('ALL');
                     setFromDate('');
