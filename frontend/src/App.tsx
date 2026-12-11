@@ -31,6 +31,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { Theme } from '@astryxdesign/core/theme';
 import { defaultThemeSlug, themes } from './astryx-themes';
 import nexusLoginIllustration from './assets/nexus-login-illustration.png';
+import { RoleNotificationBell } from './components/RoleNotificationBell';
 import { ApiErrorBanner, OfflineBanner } from './components/StatusViews';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { HomePage } from './pages/HomePage';
@@ -787,6 +788,10 @@ function NexusAppContent() {
                       href={getDefaultRouteForRole(authenticatedRole)}
                     />
                   )}
+                  <RoleNotificationBell
+                    key={`${authenticatedRole}:${session.username ?? ''}`}
+                    role={authenticatedRole}
+                  />
                   <Token
                     size="sm"
                     color="blue"
