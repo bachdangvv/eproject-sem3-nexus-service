@@ -111,7 +111,10 @@ public interface IBillingStore
 }
 
 /// <summary>Service invoice generation, rollover and payment collection. Order deposits use DepositService.</summary>
-public sealed class BillingService(IOperationsStore operations, IBillingStore bills)
+public sealed class BillingService(
+    IOperationsStore operations,
+    IBillingStore bills,
+    NotificationService? notifications = null)
 {
     public async Task<IReadOnlyList<BillingView>> ListAsync(string? q, string? status, string? cityCode)
     {
@@ -262,6 +265,15 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
         }
 
         var updatedInvoices = await bills.ListInvoicesAsync(connectionId);
+        if (notifications is not null)
+        {
+            await notifications.NotifyCustomerAsync(
+                order.Request.CustomerId,
+                "New Invoice Issued",
+                $"Invoice {invoice.InvoiceNumber} (${invoice.TotalAmount:0.00}) generated for Account {order.Connection.AccountId}.",
+                "/customer/billing",
+                order.Code);
+        }
         return ToView(order, invoice, updatedInvoices);
     }
 
@@ -370,6 +382,27 @@ public sealed class BillingService(IOperationsStore operations, IBillingStore bi
         }
 
         var updatedAll = await bills.ListInvoicesAsync(connectionId);
+        if (notifications is not null)
+        {
+            if (string.Equals(channel, "CustomerPortal", StringComparison.Ordinal))
+            {
+                await notifications.NotifyRoleAsync(
+                    Roles.Billing,
+                    "Online Payment Received",
+                    $"{order.Request.Customer.Name} paid ${payAmount:0.00} online for Account {order.Connection.AccountId}.",
+                    "/billing/accounts",
+                    order.Code);
+            }
+            else
+            {
+                await notifications.NotifyCustomerAsync(
+                    order.Request.CustomerId,
+                    "Payment Recorded",
+                    $"Payment of ${payAmount:0.00} recorded for Account {order.Connection.AccountId} ({invoice.Status}).",
+                    "/customer/billing",
+                    order.Code);
+            }
+        }
         return ToView(order, invoice, updatedAll);
     }
 

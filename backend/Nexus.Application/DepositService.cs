@@ -21,7 +21,10 @@ public interface IDepositStore
 }
 
 /// <summary>Verified deposit receipts/refunds, independent of rental billing and outstanding debts.</summary>
-public sealed class DepositService(IDepositStore store, IOperationsStore operations)
+public sealed class DepositService(
+    IDepositStore store,
+    IOperationsStore operations,
+    NotificationService? notifications = null)
 {
     public async Task<IReadOnlyList<DepositView>> ListAsync(string? q, int? customerId = null) =>
         (await store.ListDepositOrdersAsync(q?.Trim(), customerId)).Select(ToView).ToArray();
@@ -71,7 +74,16 @@ public sealed class DepositService(IDepositStore store, IOperationsStore operati
             CollectedAfter = deposit.CollectedAmount, RefundedAfter = deposit.RefundedAmount
         });
         ApplyRefundSummary(order);
-        await SaveOrReplayAsync(order, input, actorId, kind);
+        var created = await SaveOrReplayAsync(order, input, actorId, kind);
+        if (created && refund && notifications is not null)
+        {
+            await notifications.NotifyCustomerAsync(
+                order.Request.CustomerId,
+                "Deposit Refund Processed",
+                $"Refund of ${input.Amount:0.00} for order {order.Code} was processed by Billing.",
+                "/customer/billing",
+                order.Code);
+        }
         return ToView(await FindOrderAsync(code, false));
     }
 
@@ -117,14 +129,19 @@ public sealed class DepositService(IDepositStore store, IOperationsStore operati
         return ToView(await FindOrderAsync(code, false));
     }
 
-    private async Task SaveOrReplayAsync(ServiceOrder order, DepositMoneyInput input, int actorId, string kind)
+    private async Task<bool> SaveOrReplayAsync(ServiceOrder order, DepositMoneyInput input, int actorId, string kind)
     {
-        try { await store.SaveDepositAsync(order); }
+        try
+        {
+            await store.SaveDepositAsync(order);
+            return true;
+        }
         catch (StoreWriteException)
         {
             var retry = await store.FindDepositTransactionAsync(input.OperationId);
             if (retry is null) throw new UseCaseException(UseCaseFailure.Conflict, "Deposit changed concurrently. Refresh and retry with the same operation ID.");
             EnsureSame(retry, order.Id, input, actorId, kind);
+            return false;
         }
     }
 

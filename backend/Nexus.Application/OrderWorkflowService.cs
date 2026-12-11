@@ -230,9 +230,13 @@ public sealed class OrderWorkflowService(
     ICatalogStore catalog,
     IInventoryStore inventory,
     IDocumentStorage documentStorage,
-    IPushNotificationPublisher? push = null)
+    IPushNotificationPublisher? push = null,
+    NotificationService? notifications = null)
 {
     private readonly IPushNotificationPublisher _push = push ?? NullPushNotificationPublisher.Instance;
+
+    private Task NotifyAsync(params NotificationDraft[] drafts) =>
+        notifications is null ? Task.CompletedTask : notifications.NotifyManyAsync(drafts);
 
     private Task PushAsync(string topic, string title, string body, string route, string orderCode) =>
         _push.NotifyTopicAsync(
@@ -351,6 +355,24 @@ public sealed class OrderWorkflowService(
                     : $"Order {order.Code} Stage 1 deposit awaiting Billing confirmation.",
                 "/billing/confirmations",
                 order.Code);
+
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Billing,
+                    null,
+                    "New Deposit to Confirm",
+                    requiredRemaining == 0m
+                        ? $"Order {order.Code} bulk waiver submitted by Retail."
+                        : $"Order {order.Code} Stage 1 deposit awaiting Billing confirmation.",
+                    "/billing/confirmations",
+                    order.Code),
+                new NotificationDraft(
+                    Roles.Customer,
+                    order.Request.CustomerId,
+                    "Initial Deposit Submitted",
+                    $"Stage 1 deposit for order {order.Code} was submitted and is awaiting Billing confirmation.",
+                    "/customer/orders",
+                    order.Code));
         }
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -417,6 +439,29 @@ public sealed class OrderWorkflowService(
             "/technical/survey",
             order.Code);
 
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "New Site Survey Ready",
+                $"Order {order.Code} deposit confirmed — ready for field survey.",
+                $"/technical/assessments/{order.Code}",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Stage 1 Deposit Confirmed",
+                $"Billing confirmed Stage 1 deposit for order {order.Code}. Dispatched for field survey.",
+                "/retail/orders",
+                order.Code),
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Deposit Confirmed — Survey Scheduled",
+                $"Billing confirmed your Stage 1 deposit for order {order.Code}. Technical team will perform the site survey.",
+                "/customer/orders",
+                order.Code));
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -451,6 +496,15 @@ public sealed class OrderWorkflowService(
             $"Order {order.Code} Stage 1 deposit was rejected — open order to review details.",
             "/retail/orders",
             order.Code);
+
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Deposit Rejected by Billing",
+                $"Order {order.Code} Stage 1 deposit was rejected: {reason}",
+                "/retail/orders",
+                order.Code));
 
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -554,6 +608,15 @@ public sealed class OrderWorkflowService(
             "/techlead/review",
             order.Code);
 
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.TechLead,
+                null,
+                "Survey Ready for Review",
+                $"Order {order.Code} survey v{nextVersion} awaiting feasibility and pricing review.",
+                "/tech-lead/surveys",
+                order.Code));
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -629,6 +692,22 @@ public sealed class OrderWorkflowService(
                     $"Order {order.Code} post-survey charge ready for Stage 2 collection.",
                     "/retail/orders",
                     order.Code);
+
+                await NotifyAsync(
+                    new NotificationDraft(
+                        Roles.Retail,
+                        null,
+                        "Extra Charge Approved",
+                        $"Order {order.Code} post-survey charge (${order.AdditionalChargeTotal:0.00}) ready for Stage 2 collection.",
+                        "/retail/orders",
+                        order.Code),
+                    new NotificationDraft(
+                        Roles.Customer,
+                        order.Request.CustomerId,
+                        "Site Survey Approved",
+                        $"Order {order.Code} passed survey. Post-survey charge of ${order.AdditionalChargeTotal:0.00} is ready for Stage 2 payment.",
+                        "/customer/orders",
+                        order.Code));
             }
             else
             {
@@ -638,6 +717,22 @@ public sealed class OrderWorkflowService(
                     $"Order {order.Code} approved with no extra charge — confirm to dispatch install.",
                     "/billing/confirmations",
                     order.Code);
+
+                await NotifyAsync(
+                    new NotificationDraft(
+                        Roles.Billing,
+                        null,
+                        "Stage 2 Ready to Dispatch",
+                        $"Order {order.Code} approved with no extra charge — confirm to dispatch installation.",
+                        "/billing/confirmations",
+                        order.Code),
+                    new NotificationDraft(
+                        Roles.Customer,
+                        order.Request.CustomerId,
+                        "Site Survey Approved",
+                        $"Order {order.Code} passed survey with no additional charges and is awaiting installation dispatch.",
+                        "/customer/orders",
+                        order.Code));
             }
         }
         else if (input.Decision == "RejectedForResurvey")
@@ -648,6 +743,15 @@ public sealed class OrderWorkflowService(
                 $"Order {order.Code} requires a revised field survey — open order for Tech Lead notes.",
                 "/technical/survey",
                 order.Code);
+
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Technical,
+                    null,
+                    "Re-Survey Requested",
+                    $"Order {order.Code} requires a revised field survey — check Tech Lead notes.",
+                    $"/technical/assessments/{order.Code}",
+                    order.Code));
         }
         else if (input.Decision == "NotFeasible")
         {
@@ -657,6 +761,23 @@ public sealed class OrderWorkflowService(
                 $"Order {order.Code} cannot be provisioned.",
                 "/retail/orders",
                 order.Code);
+            var drafts = new List<NotificationDraft>
+            {
+                new(
+                    Roles.Retail,
+                    null,
+                    "Order Marked Not Feasible",
+                    $"Order {order.Code} cannot be provisioned.",
+                    "/retail/orders",
+                    order.Code),
+                new(
+                    Roles.Customer,
+                    order.Request.CustomerId,
+                    "Order Not Feasible",
+                    $"Order {order.Code} cannot be provisioned at the installation address. Any paid deposit will be refunded.",
+                    "/customer/orders",
+                    order.Code)
+            };
             if (order.Deposit is { CollectedAmount: > 0m } deposit && deposit.CollectedAmount > deposit.RefundedAmount)
             {
                 await PushAsync(
@@ -665,7 +786,15 @@ public sealed class OrderWorkflowService(
                     $"Order {order.Code} marked not feasible — review deposit refund.",
                     "/billing/deposits",
                     order.Code);
+                drafts.Add(new NotificationDraft(
+                    Roles.Billing,
+                    null,
+                    "Deposit Refund Pending",
+                    $"Order {order.Code} marked not feasible — review deposit refund.",
+                    "/billing/deposits",
+                    order.Code));
             }
+            await NotifyAsync([.. drafts]);
         }
 
         return ToView(await FindOrderAsync(code, tracking: false));
@@ -728,6 +857,15 @@ public sealed class OrderWorkflowService(
                 $"Order {order.Code} Stage 2 payment awaiting Billing confirmation.",
                 "/billing/confirmations",
                 order.Code);
+
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Billing,
+                    null,
+                    "Extra Fee to Confirm",
+                    $"Order {order.Code} Stage 2 payment awaiting Billing confirmation.",
+                    "/billing/confirmations",
+                    order.Code));
         }
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -796,6 +934,29 @@ public sealed class OrderWorkflowService(
             "/technical/install",
             order.Code);
 
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "Ready for Installation",
+                $"Order {order.Code} Stage 2 cleared by Billing — dispatched for installation.",
+                "/technical/connections",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Stage 2 Payment Confirmed",
+                $"Billing cleared Stage 2 for order {order.Code}. Technical team dispatched for installation.",
+                "/retail/orders",
+                order.Code),
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Ready for Installation",
+                $"Order {order.Code} payment confirmed. Technical team is dispatched for installation.",
+                "/customer/orders",
+                order.Code));
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -837,6 +998,15 @@ public sealed class OrderWorkflowService(
             $"Order {order.Code} Stage 2 payment was rejected — open order to review details.",
             "/retail/orders",
             order.Code);
+
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Extra Fee Rejected by Billing",
+                $"Order {order.Code} Stage 2 payment was rejected: {reason}",
+                "/retail/orders",
+                order.Code));
 
         return ToView(await FindOrderAsync(code, tracking: false));
     }
@@ -908,6 +1078,7 @@ public sealed class OrderWorkflowService(
             Note = TextGuard.Truncate($"Billing refunded Stage 2 charge (${input.Amount:0.00}, {method}, Ref: {reference}): {note}", 500)
         });
 
+        var refundCreated = true;
         try { await store.SaveWorkflowAsync(order); }
         catch (StoreWriteException)
         {
@@ -915,6 +1086,19 @@ public sealed class OrderWorkflowService(
             if (retry is null)
                 throw new UseCaseException(UseCaseFailure.Conflict, "Order changed concurrently. Refresh and retry with the same operation ID.");
             EnsureSameStageRefund(retry, order.Id, input.Amount, method, reference, note, actorId);
+            refundCreated = false;
+        }
+
+        if (refundCreated)
+        {
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Customer,
+                    order.Request.CustomerId,
+                    "Additional Charge Refunded",
+                    $"Billing refunded ${input.Amount:0.00} of Stage 2 charges for order {order.Code}.",
+                    "/customer/orders",
+                    order.Code));
         }
 
         return ToView(await FindOrderAsync(code, tracking: false));
@@ -1036,6 +1220,15 @@ public sealed class OrderWorkflowService(
             "/techlead/activate",
             order.Code);
 
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.TechLead,
+                null,
+                "Installation Ready to Activate",
+                $"Order {order.Code} handover v{nextVersion} awaiting final approval.",
+                "/tech-lead/activations",
+                order.Code));
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 
@@ -1067,6 +1260,14 @@ public sealed class OrderWorkflowService(
                 $"Order {order.Code} handover requires rework — open order for Tech Lead notes.",
                 "/technical/install",
                 order.Code);
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Technical,
+                    null,
+                    "Installation Rework Required",
+                    $"Order {order.Code} handover requires rework — check Tech Lead notes.",
+                    "/technical/connections",
+                    order.Code));
             return ToView(await FindOrderAsync(code, tracking: false));
         }
 
@@ -1128,6 +1329,43 @@ public sealed class OrderWorkflowService(
         }
 
         // Customer activation notifications must target authenticated per-device tokens, never a shared customer topic.
+        var activatedAccountId = order.Connection!.AccountId;
+        var activationNotifications = new List<NotificationDraft>
+        {
+            new(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Service Activated",
+                $"Order {order.Code} is now Connected. Account ID: {activatedAccountId}.",
+                "/customer/billing",
+                order.Code),
+            new(
+                Roles.Retail,
+                null,
+                "Connection Activated",
+                $"Order {order.Code} activated by Tech Lead (Account {activatedAccountId}).",
+                "/retail/lifecycle",
+                order.Code),
+            new(
+                Roles.Billing,
+                null,
+                "New Active Account Ready to Bill",
+                $"Order {order.Code} activated as Account {activatedAccountId}.",
+                "/billing/accounts",
+                order.Code)
+        };
+        if (product is not null && product.QuantityInStock <= 2)
+        {
+            activationNotifications.Add(new NotificationDraft(
+                Roles.Admin,
+                null,
+                "Low Equipment Stock",
+                $"'{product.Name}' has only {product.QuantityInStock} unit(s) remaining after activating {order.Code}.",
+                "/admin/purchases",
+                order.Code));
+        }
+        await NotifyAsync([.. activationNotifications]);
+
         return ToView(await FindOrderAsync(code, tracking: false));
     }
 

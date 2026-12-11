@@ -37,6 +37,7 @@ export interface RoleNotificationItem {
 export interface RoleNotificationBellProps {
   role: UserRole;
   items?: readonly RoleNotificationItem[];
+  unreadCount?: number;
   onSelectItem?: (item: RoleNotificationItem) => void;
   onMarkAllRead?: () => void;
 }
@@ -137,6 +138,7 @@ function NotificationListContent({
 export function RoleNotificationBell({
   role,
   items = EMPTY_ITEMS,
+  unreadCount,
   onSelectItem,
   onMarkAllRead,
 }: RoleNotificationBellProps): JSX.Element {
@@ -147,14 +149,15 @@ export function RoleNotificationBell({
     () => items.filter((item) => item.role === role),
     [items, role],
   );
-  const unreadCount = useMemo(
+  const computedUnreadCount = useMemo(
     () => roleItems.filter((item) => !item.isRead).length,
     [roleItems],
   );
+  const effectiveUnreadCount = unreadCount ?? computedUnreadCount;
 
   const buttonLabel =
-    unreadCount > 0
-      ? `${meta.tokenLabel} notifications (${unreadCount} unread)`
+    effectiveUnreadCount > 0
+      ? `${meta.tokenLabel} notifications (${effectiveUnreadCount} unread)`
       : `${meta.tokenLabel} notifications`;
 
   const handleSelectItem = (item: RoleNotificationItem) => {
@@ -170,10 +173,10 @@ export function RoleNotificationBell({
             <Heading level={4}>Notifications</Heading>
             <Token size="sm" color={meta.tokenColor} label={meta.tokenLabel} />
           </HStack>
-          {unreadCount > 0 && onMarkAllRead ? (
+          {effectiveUnreadCount > 0 && onMarkAllRead ? (
             <Button size="sm" variant="ghost" label="Mark all read" onClick={onMarkAllRead} />
-          ) : unreadCount > 0 ? (
-            <Badge variant="error" label={`${unreadCount} unread`} />
+          ) : effectiveUnreadCount > 0 ? (
+            <Badge variant="error" label={`${effectiveUnreadCount} unread`} />
           ) : (
             <Badge variant="neutral" label="0 unread" />
           )}
@@ -217,12 +220,14 @@ export function RoleNotificationBell({
       <Button
         size="sm"
         variant="secondary"
-        isIconOnly={unreadCount === 0}
+        isIconOnly={effectiveUnreadCount === 0}
         label={buttonLabel}
         tooltip={isOpen ? undefined : buttonLabel}
-        icon={<Icon icon={unreadCount > 0 ? 'nexus:bell-unread' : 'nexus:bell'} size="sm" />}
+        icon={<Icon icon={effectiveUnreadCount > 0 ? 'nexus:bell-unread' : 'nexus:bell'} size="sm" />}
       >
-        {unreadCount > 0 ? <Badge variant="error" label={unreadCount > 99 ? '99+' : unreadCount} /> : undefined}
+        {effectiveUnreadCount > 0 ? (
+          <Badge variant="error" label={effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount} />
+        ) : undefined}
       </Button>
     </Popover>
   );

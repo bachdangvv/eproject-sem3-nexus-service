@@ -247,6 +247,20 @@ public sealed class BackendVerificationTests
         }
     }
 
+    [Fact]
+    public async Task RoleScopedNotifications_PassIsolationAndWorkflowChecks()
+    {
+        var (directory, createContext, actorId, customerId) = CreateMigratedFixture();
+        try
+        {
+            await NotificationChecks.RunAsync(createContext, actorId, customerId);
+        }
+        finally
+        {
+            CleanupDirectory(directory);
+        }
+    }
+
     private static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
     {
         invoice.RentalAmount, invoice.Subtotal, invoice.TaxAmount, invoice.DepositAmount, invoice.DiscountAmount,

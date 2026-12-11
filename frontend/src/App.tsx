@@ -34,6 +34,7 @@ import nexusLoginIllustration from './assets/nexus-login-illustration.png';
 import { RoleNotificationBell } from './components/RoleNotificationBell';
 import { ApiErrorBanner, OfflineBanner } from './components/StatusViews';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { useRoleNotifications } from './hooks/useRoleNotifications';
 import { HomePage } from './pages/HomePage';
 import { AdminPortal } from './pages/admin/AdminPortal';
 import { RegisterPage } from './pages/auth/RegisterPage';
@@ -312,6 +313,18 @@ function NexusAppContent() {
   const technicalSurveyCode = matchTechnicalSurveyRoute(path);
 
   const authenticatedRole = session?.username && session?.role ? session.role : null;
+  const {
+    items: notificationItems,
+    unreadCount: notificationUnreadCount,
+    markRead: markNotificationRead,
+    markAllRead: markAllNotificationsRead,
+  } = useRoleNotifications({
+    role: authenticatedRole,
+    username: session?.username ?? null,
+    onIncoming: (item) => {
+      toast({ body: `${item.title}: ${item.body}` });
+    },
+  });
   const isAuthRoute = path === RoutePath.LOGIN || path === RoutePath.REGISTER;
   const isWorkspaceRoute =
     path.startsWith('/admin') ||
@@ -791,6 +804,15 @@ function NexusAppContent() {
                   <RoleNotificationBell
                     key={`${authenticatedRole}:${session.username ?? ''}`}
                     role={authenticatedRole}
+                    items={notificationItems}
+                    unreadCount={notificationUnreadCount}
+                    onMarkAllRead={() => void markAllNotificationsRead()}
+                    onSelectItem={(item) => {
+                      void markNotificationRead(item);
+                      if (item.route && item.route.startsWith('/') && !item.route.startsWith('//')) {
+                        navigate(item.route);
+                      }
+                    }}
                   />
                   <Token
                     size="sm"

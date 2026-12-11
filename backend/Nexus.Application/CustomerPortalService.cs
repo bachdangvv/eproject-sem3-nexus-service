@@ -36,7 +36,8 @@ public sealed class CustomerPortalService(
     IOperationsStore operations,
     BillingService billing,
     OperationsService operationsService,
-    IPasswordService passwords)
+    IPasswordService passwords,
+    NotificationService? notifications = null)
 {
     /// <summary>Self-registers an active customer profile and linked active Customer portal login.</summary>
     public async Task<CustomerRegistrationOutcome> RegisterAsync(RegisterCustomerInput input)
@@ -195,6 +196,14 @@ public sealed class CustomerPortalService(
 
         portal.Add(request);
         await portal.SaveChangesAsync();
+        if (notifications is not null)
+        {
+            await notifications.NotifyRoleAsync(
+                Roles.Retail,
+                "New Customer Service Request",
+                $"{customer.Name} requested {plan.Name} ({count} line(s)).",
+                "/retail/requests");
+        }
         return OperationsService.ToView(request);
     }
 

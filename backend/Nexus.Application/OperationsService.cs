@@ -129,9 +129,17 @@ public sealed record FaqItemView(
 
 
 /// <summary>Application service orchestrating customer requests, order lifecycle, documents, plan changes, and inquiries.</summary>
-public sealed class OperationsService(IOperationsStore operations, ICatalogStore catalog, IDocumentStorage documentStorage, IInventoryStore? inventory = null)
+public sealed class OperationsService(
+    IOperationsStore operations,
+    ICatalogStore catalog,
+    IDocumentStorage documentStorage,
+    IInventoryStore? inventory = null,
+    NotificationService? notifications = null)
 {
     private IInventoryStore? InventoryStore => inventory ?? operations as IInventoryStore;
+
+    private Task NotifyAsync(params NotificationDraft[] drafts) =>
+        notifications is null ? Task.CompletedTask : notifications.NotifyManyAsync(drafts);
 
     public async Task<IReadOnlyList<CustomerView>> CustomersAsync(string? q) =>
         (await CustomersPagedAsync(q, 1, 100)).Items;
@@ -240,6 +248,13 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
             if (existing is null) throw;
             return new Creation<OrderView>(ToView(existing), false);
         }
+        await NotifyAsync(new NotificationDraft(
+            Roles.Customer,
+            order.Request.CustomerId,
+            "Service Order Confirmed",
+            $"Order {order.Code} for {order.Request.PlanName} has been confirmed.",
+            "/customer/orders",
+            order.Code));
         return new Creation<OrderView>(ToView(order), true);
     }
 
@@ -368,6 +383,29 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         order.Cancel(input.Reason, actorId);
         try { await operations.SaveChangesAsync(); }
         catch (StoreWriteException) { throw new UseCaseException(UseCaseFailure.Conflict, "Order or deposit changed concurrently. Refresh before cancelling."); }
+
+        var cancelDrafts = new List<NotificationDraft>
+        {
+            new(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Order Cancelled",
+                $"Order {order.Code} has been cancelled.",
+                "/customer/orders",
+                order.Code)
+        };
+        if ((order.Deposit is { } d && d.CollectedAmount > d.RefundedAmount) ||
+            order.AdditionalChargePaid > order.AdditionalChargeRefunded)
+        {
+            cancelDrafts.Add(new NotificationDraft(
+                Roles.Billing,
+                null,
+                "Cancelled Order Refund Pending",
+                $"Order {order.Code} was cancelled with held funds awaiting refund.",
+                "/billing/deposits",
+                order.Code));
+        }
+        await NotifyAsync([.. cancelDrafts]);
         return ToView(order);
     }
 
@@ -511,6 +549,21 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         });
 
         await operations.SaveChangesAsync();
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Connection Suspended",
+                $"Account {conn.AccountId} was temporarily suspended: {conn.SuspendReason}",
+                "/customer/billing",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Connection Suspended",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was suspended.",
+                "/retail/lifecycle",
+                order.Code));
         return ToLifecycleView(order);
     }
 
@@ -540,6 +593,13 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         });
 
         await operations.SaveChangesAsync();
+        await NotifyAsync(new NotificationDraft(
+            Roles.Customer,
+            order.Request.CustomerId,
+            "Connection Reactivated",
+            $"Account {conn.AccountId} has been restored to Active.",
+            "/customer/billing",
+            order.Code));
         return ToLifecycleView(order);
     }
 
@@ -575,6 +635,21 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         });
 
         await operations.SaveChangesAsync();
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Connection Terminated",
+                $"Account {conn.AccountId} has been permanently terminated.",
+                "/customer/billing",
+                order.Code),
+            new NotificationDraft(
+                Roles.Billing,
+                null,
+                "Connection Terminated — Review Refund",
+                $"Account {conn.AccountId} (Order {order.Code}) was terminated. Review deposit/advance refund.",
+                "/billing/deposits",
+                order.Code));
         return ToLifecycleView(order);
     }
 
@@ -903,6 +978,12 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         operations.Add(request);
         await operations.SaveChangesAsync();
 
+        var planChangeBody = $"Account {conn.AccountId} requested change from {order.Request.PlanName} to {targetPlan.Name}.";
+        await NotifyAsync(
+            new NotificationDraft(Roles.Admin, null, "New Plan Change Request", planChangeBody, "/admin/plan-changes", order.Code),
+            new NotificationDraft(Roles.Technical, null, "New Plan Change Request", planChangeBody, "/technical/plan-changes", order.Code),
+            new NotificationDraft(Roles.TechLead, null, "New Plan Change Request", planChangeBody, "/tech-lead/plan-changes", order.Code));
+
         return ToPlanChangeView(request, order);
     }
 
@@ -968,6 +1049,22 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
 
         await operations.SaveChangesAsync();
 
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Plan Change Approved",
+                $"Your plan change to {targetPlan.Name} for Account {order.Connection.AccountId} was approved.",
+                "/customer/support",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Plan Change Approved",
+                $"Account {order.Connection.AccountId} switched to {targetPlan.Name}.",
+                "/retail/plan-changes",
+                order.Code));
+
         var actor = await operations.FindEmployeeByIdAsync(actorId);
         return ToPlanChangeView(request, order, actor?.DisplayName ?? actor?.Username);
     }
@@ -1006,6 +1103,26 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         }
 
         await operations.SaveChangesAsync();
+
+        if (order is not null)
+        {
+            var reasonText = string.IsNullOrWhiteSpace(request.Note) ? "Request rejected." : request.Note;
+            await NotifyAsync(
+                new NotificationDraft(
+                    Roles.Customer,
+                    order.Request.CustomerId,
+                    "Plan Change Rejected",
+                    $"Plan change request for Account {order.Connection?.AccountId} was rejected: {reasonText}",
+                    "/customer/support",
+                    order.Code),
+                new NotificationDraft(
+                    Roles.Retail,
+                    null,
+                    "Plan Change Rejected",
+                    $"Plan change request for Account {order.Connection?.AccountId} was rejected.",
+                    "/retail/plan-changes",
+                    order.Code));
+        }
 
         var actor = await operations.FindEmployeeByIdAsync(actorId);
         return ToPlanChangeView(request, order, actor?.DisplayName ?? actor?.Username);
@@ -1078,6 +1195,18 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         operations.Add(query);
         await operations.SaveChangesAsync();
 
+        var creator = await operations.FindEmployeeByIdAsync(actorId);
+        var queryBody = $"{customer.Name} ({query.Category}): {query.Subject}";
+        var queryDrafts = new List<NotificationDraft>
+        {
+            new(Roles.Admin, null, "New Support Query", queryBody, "/admin/queries")
+        };
+        if (string.Equals(creator?.Role, Roles.Customer, StringComparison.Ordinal))
+        {
+            queryDrafts.Add(new NotificationDraft(Roles.Retail, null, "New Support Query", queryBody, "/retail/queries"));
+        }
+        await NotifyAsync([.. queryDrafts]);
+
         return ToQueryView(query);
     }
 
@@ -1105,6 +1234,13 @@ public sealed class OperationsService(IOperationsStore operations, ICatalogStore
         query.IsFaq = input.IsFaq;
 
         await operations.SaveChangesAsync();
+
+        await NotifyAsync(new NotificationDraft(
+            Roles.Customer,
+            query.CustomerId,
+            "Support Query Answered",
+            $"Your inquiry \"{query.Subject}\" has received a reply.",
+            "/customer/support"));
 
         var actor = await operations.FindEmployeeByIdAsync(actorId);
         return ToQueryView(query, actor?.DisplayName ?? actor?.Username);
