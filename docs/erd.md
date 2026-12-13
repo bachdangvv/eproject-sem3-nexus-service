@@ -68,6 +68,8 @@ erDiagram
     PRODUCT ||--o{ INSTALLATION_REPORT : assigns_hardware
     CUSTOMER_DOCUMENT ||--o{ INSTALLATION_REPORT : archives_file
     INSTALLATION_REPORT ||--o{ INSTALLATION_MATERIAL_ITEM : delivers
+    EMPLOYEE ||--o{ USER_DEVICE_TOKEN : registers_device
+    CUSTOMER ||--o{ USER_DEVICE_TOKEN : receives_push
 
     ADVANCE_ACCOUNT {
         long OrderId PK,FK
@@ -404,6 +406,39 @@ erDiagram
         int ClosedById FK
         bool IsFaq
     }
+    ROLE_NOTIFICATION {
+        long Id PK
+        string TargetRole
+        int TargetCustomerId FK "nullable; required iff Customer"
+        string Title
+        string Body
+        string Route
+        string OrderCode
+        datetime CreatedAt
+    }
+    ROLE_NOTIFICATION_READ {
+        long NotificationId PK,FK
+        int EmployeeId PK,FK
+        datetime ReadAt
+    }
+    USER_DEVICE_TOKEN {
+        long Id PK
+        int EmployeeId FK
+        int CustomerId FK "nullable; bound to Customer owner"
+        string Token UK "max 512"
+        string Platform "android | ios | web"
+        datetime CreatedAt
+        datetime UpdatedAt
+    }
+    USER_DEVICE_TOKEN {
+        long Id PK
+        int EmployeeId FK
+        int CustomerId FK "nullable; set for Customer accounts"
+        string Token UK "max 512, IX_UserDeviceTokens_Token"
+        string Platform "android | ios | web"
+        datetime CreatedAt
+        datetime UpdatedAt
+    }
     EQUIPMENT_INCIDENT {
         int Id PK
         long ConnectionId FK
@@ -518,3 +553,7 @@ Hệ thống duy trì song song hai bộ migration đồng bộ cho SQLite (`Dem
 | 12 | `20261127122439_BillingRetrySafety` | `20261127122445_BillingRetrySafety` | `Connections.BillingVersion`, `PaymentTransactions.OperationId` unique và `RequestFingerprint` chống lặp giao dịch thanh toán đồng thời |
 | 13 | `20261130112927_FinancialAndInventoryRemediation` | `20261130112937_FinancialAndInventoryRemediation` | `Invoices.DueDate`, đảo giao dịch `PaymentTransactions` (`ReversedAt`/`ReversedById`/`ReversalReason`), `EquipmentAssignments` và sổ kho bất biến `StockMovements` |
 | 14 | `20261203095934_TechLeadOrderWorkflow` | `20261203095943_TechLeadOrderWorkflow` | Luồng 8 bước Tech Lead: `ServiceRequests.RequestedProductId`, các cột phí phát sinh + thuế 12.24% trên `ServiceOrders`, và 5 bảng mới `OrderStagePayments`, `SurveyReports`, `SurveyMaterialItems`, `InstallationReports`, `InstallationMaterialItems` |
+| 15 | `20261206142645_HardeningAndAuditSafety` | `20261206142654_HardeningAndAuditSafety` | Bảng sổ hoàn tiền đợt 2 `OrderStagePaymentRefunds` (unique `OperationId`), `PurchaseOrders.Version` concurrency token, filtered unique indexes chống trùng serial active / plan change pending / Stage 2 `PendingBilling` |
+| 16 | `20261211105549_RoleNotifications` | `20261211105604_RoleNotifications` | Bảng `RoleNotifications` (`Id`, `TargetRole`, `TargetCustomerId` FK `Restrict`, `Title`, `Body`, `Route`, `OrderCode`, `CreatedAt`, ràng buộc `CK_RoleNotifications_CustomerScope`, index `(TargetRole, TargetCustomerId, Id)`) và `RoleNotificationReads` (PK kép `(NotificationId, EmployeeId)`, FK `Cascade` tới `RoleNotifications`, FK `Restrict` tới `Employees`) cho thông báo in-app & SSE real-time theo từng tài khoản |
+| 17 | `20261213163921_UserDeviceTokens` | `20261213164000_UserDeviceTokens` | Bảng `UserDeviceTokens` (`Id`, `EmployeeId` FK `Restrict`, `CustomerId` nullable FK `Restrict`, `Token` unique `IX_UserDeviceTokens_Token`, `Platform`, `CreatedAt`, `UpdatedAt`) lưu FCM registration token theo thiết bị/tài khoản phục vụ unicast push cho `Customer` (tối đa 10 token/tài khoản, tự chuyển chủ khi dùng chung máy và tự dọn khi vô hiệu hóa/đổi role/FCM báo token lỗi) |
+| 17 | `20261213163921_UserDeviceTokens` | `20261213164000_UserDeviceTokens` | Bảng `UserDeviceTokens` (`Id`, `EmployeeId` FK `Restrict`, `CustomerId` nullable FK `Restrict`, `Token` max `512` unique `IX_UserDeviceTokens_Token`, `Platform` max `32`, `CreatedAt`, `UpdatedAt`, indexes trên `EmployeeId` và `CustomerId`) lưu token FCM theo thiết bị cho thông báo đẩy đơn tuyến (unicast) của khách hàng |
