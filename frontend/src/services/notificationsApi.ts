@@ -36,8 +36,9 @@ function normalizeNotification(dto: NotificationItemDto): RoleNotificationItem {
 
 export async function getNotifications(
   limit = 50,
+  signal?: AbortSignal,
 ): Promise<{ items: RoleNotificationItem[]; unreadCount: number }> {
-  const feed = await apiRequest<NotificationFeedDto>(`/notifications?limit=${limit}`);
+  const feed = await apiRequest<NotificationFeedDto>(`/notifications?limit=${limit}`, { signal });
   return {
     items: (feed.items ?? []).map(normalizeNotification),
     unreadCount: typeof feed.unreadCount === 'number' ? feed.unreadCount : 0,

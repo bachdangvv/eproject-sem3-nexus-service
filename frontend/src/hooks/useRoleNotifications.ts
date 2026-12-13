@@ -47,50 +47,84 @@ export function useRoleNotifications({
 
   const onIncomingRef = useRef(onIncoming);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const liveIdsRef = useRef<Set<string>>(new Set());
+  const activeScopeRef = useRef<string | null>(scopeKey);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     onIncomingRef.current = onIncoming;
   }, [onIncoming]);
 
   const fetchFeed = useCallback(
-    async (expectedScopeKey: string, expectedRole: UserRole) => {
-      const feed = await getNotifications(MAX_FEED_ITEMS);
-      const scopedItems = feed.items.filter((item) => item.role === expectedRole);
-      for (const item of scopedItems) {
-        seenIdsRef.current.add(item.id);
+    async (expectedScopeKey: string, expectedRole: UserRole, mergeLive = false) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
+      const feed = await getNotifications(MAX_FEED_ITEMS, controller.signal);
+      if (
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current ||
+        activeScopeRef.current !== expectedScopeKey
+      ) {
+        return;
       }
-      setState({
-        scopeKey: expectedScopeKey,
-        items: scopedItems,
-        unreadCount: feed.unreadCount,
+
+      const scopedItems = feed.items.filter((item) => item.role === expectedRole);
+      const fetchedIds = new Set(scopedItems.map((item) => item.id));
+      for (const id of fetchedIds) {
+        seenIdsRef.current.add(id);
+        liveIdsRef.current.delete(id);
+      }
+
+      setState((prev) => {
+        const extraLive =
+          mergeLive && prev.scopeKey === expectedScopeKey
+            ? prev.items.filter((item) => !fetchedIds.has(item.id) && liveIdsRef.current.has(item.id))
+            : [];
+        const extraUnread = extraLive.reduce((count, item) => count + (item.isRead ? 0 : 1), 0);
+        return {
+          scopeKey: expectedScopeKey,
+          items: [...extraLive, ...scopedItems].slice(0, MAX_FEED_ITEMS),
+          unreadCount: feed.unreadCount + extraUnread,
+        };
       });
     },
     [],
   );
 
   useEffect(() => {
+    activeScopeRef.current = scopeKey;
+    requestSeqRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    seenIdsRef.current = new Set();
+    liveIdsRef.current = new Set();
+
     if (!scopeKey || !role) {
-      seenIdsRef.current = new Set();
       return;
     }
 
     let active = true;
+    let hasOpenedOnce = false;
     let needsResync = false;
-    seenIdsRef.current = new Set();
 
-    const sync = () => {
-      void fetchFeed(scopeKey, role).catch(() => {
-        // Non-fatal: keep existing items if offline/reconnecting.
+    const sync = (mergeLive: boolean) => {
+      void fetchFeed(scopeKey, role, mergeLive).catch(() => {
+        // Non-fatal: keep existing items if offline/reconnecting or aborted.
       });
     };
 
-    sync();
+    sync(true);
 
     const closeStream = openNotificationStream({
       onNotification: (item) => {
-        if (!active || item.role !== role) return;
+        if (!active || activeScopeRef.current !== scopeKey || item.role !== role) return;
         if (seenIdsRef.current.has(item.id)) return;
         seenIdsRef.current.add(item.id);
+        liveIdsRef.current.add(item.id);
 
         setState((prev) => {
           const baseItems = prev.scopeKey === scopeKey ? prev.items : [];
@@ -110,9 +144,11 @@ export function useRoleNotifications({
         }
       },
       onOpen: () => {
-        if (active && needsResync) {
+        if (!active) return;
+        if (!hasOpenedOnce || needsResync) {
+          hasOpenedOnce = true;
           needsResync = false;
-          sync();
+          sync(true);
         }
       },
       onError: () => {
@@ -122,6 +158,9 @@ export function useRoleNotifications({
 
     return () => {
       active = false;
+      requestSeqRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       closeStream();
     };
   }, [fetchFeed, role, scopeKey]);
