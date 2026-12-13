@@ -14,7 +14,7 @@ public static class PushTopics
     public const string Admin = "nexus_role_admin";
 }
 
-/// <summary>Publishes best-effort push notifications to mobile role topics without blocking domain transactions.</summary>
+/// <summary>Publishes best-effort push notifications to mobile role topics and per-customer device tokens without blocking domain transactions.</summary>
 public interface IPushNotificationPublisher
 {
     Task NotifyTopicAsync(
@@ -22,6 +22,41 @@ public interface IPushNotificationPublisher
         string title,
         string body,
         IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken cancellationToken = default);
+
+    Task NotifyCustomerAsync(
+        int customerId,
+        string title,
+        string body,
+        IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Persistence port for authenticated per-device FCM tokens.</summary>
+public interface IPushTokenStore
+{
+    Task UpsertTokenAsync(
+        int employeeId,
+        int? customerId,
+        string token,
+        string platform,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveTokenAsync(
+        int employeeId,
+        string token,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveAllTokensForEmployeeAsync(
+        int employeeId,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveTokensAsync(
+        IReadOnlyCollection<string> tokens,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<string>> ListCustomerTokensAsync(
+        int customerId,
         CancellationToken cancellationToken = default);
 }
 
@@ -32,6 +67,13 @@ public sealed class NullPushNotificationPublisher : IPushNotificationPublisher
 
     public Task NotifyTopicAsync(
         string topic,
+        string title,
+        string body,
+        IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    public Task NotifyCustomerAsync(
+        int customerId,
         string title,
         string body,
         IReadOnlyDictionary<string, string>? data = null,

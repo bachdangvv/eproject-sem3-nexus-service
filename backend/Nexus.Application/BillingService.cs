@@ -447,6 +447,20 @@ public sealed class BillingService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Payment or invoice changed concurrently. Refresh and verify payment history.");
         }
 
+        if (notifications is not null)
+        {
+            var order = await operations.FindOrderByAccountIdAsync(invoice.Connection.AccountId);
+            if (order is not null)
+            {
+                await notifications.NotifyCustomerAsync(
+                    order.Request.CustomerId,
+                    "Payment Reversed",
+                    $"Payment of ${payment.Amount:0.00} on Account {invoice.Connection.AccountId} was reversed: {payment.ReversalReason}",
+                    "/customer/billing",
+                    order.Code);
+            }
+        }
+
         return await FindAsync(invoice.Connection.AccountId);
     }
 

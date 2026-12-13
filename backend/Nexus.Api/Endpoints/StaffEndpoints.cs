@@ -14,9 +14,11 @@ public static class StaffEndpoints
     public static void MapStaff(this RouteGroupBuilder api)
     {
         api.MapPost("/login", Login).RequireRateLimiting("login");
-        api.MapPost("/logout", async (HttpContext context) =>
+        api.MapPost("/logout", async (HttpContext context, INotificationStream stream) =>
         {
+            var actorId = EndpointHelpers.ActorId(context.User);
             await context.SignOutAsync();
+            stream.DisconnectActor(actorId);
             return Results.NoContent();
         }).RequireAuthorization();
 
@@ -24,10 +26,39 @@ public static class StaffEndpoints
         users.MapGet("", (StaffService service) => service.EmployeesAsync());
         users.MapPost("", async (EmployeeInput input, StaffService service) =>
             Results.Json(await service.CreateAsync(input), statusCode: 201));
-        users.MapPut("/{id:int}", (int id, EmployeeUpdateInput input, StaffService service, ClaimsPrincipal actor) =>
-            service.UpdateAsync(id, input, EndpointHelpers.ActorId(actor)));
-        users.MapDelete("/{id:int}", async (int id, StaffService service, ClaimsPrincipal actor) =>
-            Results.Ok(await service.DeactivateAsync(id, EndpointHelpers.ActorId(actor))));
+        users.MapPut("/{id:int}", async (
+            int id,
+            EmployeeUpdateInput input,
+            StaffService service,
+            IStaffStore staffStore,
+            INotificationStream stream,
+            IPushTokenStore pushTokenStore,
+            ClaimsPrincipal actor,
+            CancellationToken cancellationToken) =>
+        {
+            var previous = await staffStore.FindEmployeeByIdAsync(id);
+            var updated = await service.UpdateAsync(id, input, EndpointHelpers.ActorId(actor));
+            stream.DisconnectActor(id);
+            if (!updated.Active ||
+                (previous is not null && !string.Equals(previous.Role, updated.Role, StringComparison.Ordinal)))
+            {
+                await pushTokenStore.RemoveAllTokensForEmployeeAsync(id, cancellationToken);
+            }
+            return updated;
+        });
+        users.MapDelete("/{id:int}", async (
+            int id,
+            StaffService service,
+            INotificationStream stream,
+            IPushTokenStore pushTokenStore,
+            ClaimsPrincipal actor,
+            CancellationToken cancellationToken) =>
+        {
+            var deactivated = await service.DeactivateAsync(id, EndpointHelpers.ActorId(actor));
+            stream.DisconnectActor(id);
+            await pushTokenStore.RemoveAllTokensForEmployeeAsync(id, cancellationToken);
+            return Results.Ok(deactivated);
+        });
     }
 
     private static async Task<IResult> Login(LoginInput input, StaffService service, HttpContext context)

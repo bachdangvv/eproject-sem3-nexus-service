@@ -196,4 +196,5 @@ api.MapDeposits();
 api.MapAdvances();
 api.MapOrderWorkflow();
 api.MapNotifications();
+api.MapPushTokens();
 app.Run();

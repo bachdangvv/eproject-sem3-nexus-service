@@ -267,6 +267,30 @@ internal static class NotificationChecks
             var retail2FeedFinal = await ns.ListAsync(retail2Id, Roles.Retail, null);
             Assert.True(retail2FeedFinal.UnreadCount >= 4);
         }
+
+        // 6. Verify per-actor SSE subscription cap (evicts oldest) and DisconnectActor immediate revocation
+        var testHub = new NotificationStreamHub();
+        var actorSubs = new List<INotificationSubscription>();
+        try
+        {
+            for (var i = 0; i < 10; i++)
+                actorSubs.Add(testHub.Subscribe(Roles.Retail, null, actorId: 42));
+
+            await using var peerSub = testHub.Subscribe(Roles.Retail, null, actorId: 99);
+            Assert.True(actorSubs[0].Reader.Completion.IsCompleted);
+            Assert.True(actorSubs[1].Reader.Completion.IsCompleted);
+            Assert.False(actorSubs[9].Reader.Completion.IsCompleted);
+
+            testHub.DisconnectActor(42);
+            for (var i = 2; i < 10; i++)
+                Assert.True(actorSubs[i].Reader.Completion.IsCompleted);
+            Assert.False(peerSub.Reader.Completion.IsCompleted);
+        }
+        finally
+        {
+            foreach (var sub in actorSubs)
+                await sub.DisposeAsync();
+        }
     }
 
     private sealed class NoopDocuments : IDocumentStorage

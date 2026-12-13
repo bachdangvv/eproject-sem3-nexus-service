@@ -652,6 +652,18 @@ try {
     $custOrderDetail = Call $regClient "/customer/orders/$($custOrder.code)"
     Check ($custFeedback.rating -eq 5 -and $custOrderDetail.feedback.Count -eq 1 -and $custOrderDetail.feedback[0].comment -eq 'Great self-service experience!') 'customer feedback persisted on order detail and duplicate rejected with 409'
 
+    # Per-device push token registration, validation, reassignment, and unregister
+    $pushAnon = @{ Cookies = [Microsoft.PowerShell.Commands.WebRequestSession]::new(); Csrf = '' }
+    $null = Call $pushAnon '/push-tokens' 'POST' @{token='fcm_smoke_unauthenticated_000001';platform='android'} 401
+    $null = Call $regClient '/push-tokens' 'POST' @{token='too_short';platform='android'} 400
+    $null = Call $regClient '/push-tokens' 'POST' @{token='fcm_smoke_bad_platform_000000001';platform='windows'} 400
+    $smokePushTok = 'fcm_smoke_customer_token_0000001'
+    $null = Call $regClient '/push-tokens' 'POST' @{token=$smokePushTok;platform='android'} 204
+    $null = Call $retail '/push-tokens' 'POST' @{token=$smokePushTok;platform='ios'} 204
+    $null = Call $retail '/push-tokens/unregister' 'POST' @{token=$smokePushTok} 204
+    $null = Call $retail '/push-tokens/unregister' 'POST' @{token=$smokePushTok} 204
+    Check $true 'push token auth/validation, shared-device upsert, and idempotent unregister pass'
+
     # Bulk policy regression: independently specified boundaries, all services, and recurring bills.
     $bulkCases = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../docs/fixtures/bulk-discount-cases.json') -Raw | ConvertFrom-Json
     $bulkPlans = @(

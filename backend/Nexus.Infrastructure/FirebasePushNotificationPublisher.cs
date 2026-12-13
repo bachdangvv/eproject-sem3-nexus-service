@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -6,6 +7,7 @@ using FirebaseAdmin;
 using FirebaseAdmin.Messaging;
 using Google.Apis.Auth.OAuth2;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Nexus.Application;
@@ -13,7 +15,7 @@ using Nexus.Application;
 namespace Nexus.Infrastructure;
 
 /// <summary>
-/// Sends best-effort Firebase Cloud Messaging (FCM) staff topic notifications asynchronously via a bounded background channel.
+/// Sends best-effort Firebase Cloud Messaging (FCM) staff topic and per-customer device notifications asynchronously via a bounded background channel.
 /// Strictly opt-in via Firebase:Enabled=true; degrades gracefully without blocking HTTP workflow transactions.
 /// </summary>
 public sealed class FirebasePushNotificationPublisher : BackgroundService, IPushNotificationPublisher
@@ -33,6 +35,7 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
     private readonly IConfiguration _configuration;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<FirebasePushNotificationPublisher> _logger;
+    private readonly IServiceScopeFactory? _scopeFactory;
     private readonly bool _enabled;
     private readonly TimeSpan _sendTimeout;
     private readonly Func<Message, CancellationToken, Task<string>>? _sendOverride;
@@ -42,8 +45,9 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
     public FirebasePushNotificationPublisher(
         IConfiguration configuration,
         IHostEnvironment environment,
-        ILogger<FirebasePushNotificationPublisher> logger)
-        : this(configuration, environment, logger, sendTimeout: null, sendOverride: null)
+        ILogger<FirebasePushNotificationPublisher> logger,
+        IServiceScopeFactory? scopeFactory = null)
+        : this(configuration, environment, logger, sendTimeout: null, sendOverride: null, scopeFactory: scopeFactory)
     {
     }
 
@@ -52,11 +56,13 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
         IHostEnvironment environment,
         ILogger<FirebasePushNotificationPublisher> logger,
         TimeSpan? sendTimeout,
-        Func<Message, CancellationToken, Task<string>>? sendOverride)
+        Func<Message, CancellationToken, Task<string>>? sendOverride,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _configuration = configuration;
         _environment = environment;
         _logger = logger;
+        _scopeFactory = scopeFactory;
         _enabled = ParseEnabled(configuration);
         _sendTimeout = sendTimeout ?? DefaultSendTimeout;
         _sendOverride = sendOverride;
@@ -94,8 +100,31 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
             return Task.CompletedTask;
         }
 
-        var message = BuildMessage(trimmedTopic, safeTitle, safeBody, data);
-        _channel.Writer.TryWrite(new PushWorkItem(trimmedTopic, safeTitle, message));
+        var payload = BuildPayloadData(safeTitle, safeBody, data);
+        var message = BuildMessage(topic: trimmedTopic, token: null, safeTitle, safeBody, payload);
+        _channel.Writer.TryWrite(PushWorkItem.ForTopic(trimmedTopic, safeTitle, safeBody, payload, message));
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyCustomerAsync(
+        int customerId,
+        string title,
+        string body,
+        IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_enabled || customerId <= 0 || _scopeFactory is null)
+            return Task.CompletedTask;
+
+        var safeTitle = TruncateUtf8(title, MaxTitleChars, MaxTitleUtf8Bytes);
+        var safeBody = TruncateUtf8(body, MaxBodyChars, MaxBodyUtf8Bytes);
+        if (string.IsNullOrEmpty(safeTitle) && string.IsNullOrEmpty(safeBody))
+        {
+            return Task.CompletedTask;
+        }
+
+        var payload = BuildPayloadData(safeTitle, safeBody, data);
+        _channel.Writer.TryWrite(PushWorkItem.ForCustomer(customerId, safeTitle, safeBody, payload));
         return Task.CompletedTask;
     }
 
@@ -128,6 +157,15 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
 
     private async Task DispatchItemAsync(PushWorkItem item, CancellationToken stoppingToken)
     {
+        if (item.CustomerId.HasValue)
+        {
+            await DispatchCustomerItemAsync(item, stoppingToken);
+            return;
+        }
+
+        if (item.TopicMessage is null)
+            return;
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         timeoutCts.CancelAfter(_sendTimeout);
 
@@ -136,13 +174,13 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
             string? messageId;
             if (_sendOverride is not null)
             {
-                messageId = await _sendOverride(item.Message, timeoutCts.Token);
+                messageId = await _sendOverride(item.TopicMessage, timeoutCts.Token);
             }
             else
             {
                 var messaging = _lazyMessaging.Value;
                 if (messaging is null) return;
-                messageId = await messaging.SendAsync(item.Message, timeoutCts.Token);
+                messageId = await messaging.SendAsync(item.TopicMessage, timeoutCts.Token);
             }
 
             _logger.LogInformation("Sent FCM push to topic {Topic}: {Title} (id: {MessageId})", item.Topic, item.Title, messageId);
@@ -163,6 +201,114 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Best-effort FCM push to topic {Topic} failed for '{Title}'.", item.Topic, item.Title);
+        }
+    }
+
+    private async Task DispatchCustomerItemAsync(PushWorkItem item, CancellationToken stoppingToken)
+    {
+        if (_scopeFactory is null || item.CustomerId is not int customerId)
+            return;
+
+        FirebaseMessaging? messaging = null;
+        if (_sendOverride is null)
+        {
+            messaging = _lazyMessaging.Value;
+            if (messaging is null) return;
+        }
+
+        IReadOnlyList<string> tokens;
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var tokenStore = scope.ServiceProvider.GetRequiredService<IPushTokenStore>();
+            tokens = await tokenStore.ListCustomerTokensAsync(customerId, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load push tokens for customer {CustomerId}.", customerId);
+            return;
+        }
+
+        if (tokens.Count == 0)
+            return;
+
+        var staleTokens = new ConcurrentBag<string>();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        timeoutCts.CancelAfter(_sendTimeout);
+
+        await Task.WhenAll(tokens.Select(token =>
+            SendToCustomerTokenAsync(customerId, token, item, messaging, staleTokens, timeoutCts.Token, stoppingToken)));
+
+        if (staleTokens.IsEmpty)
+            return;
+
+        var staleList = staleTokens.ToArray();
+        try
+        {
+            using var pruneScope = _scopeFactory.CreateScope();
+            var tokenStore = pruneScope.ServiceProvider.GetRequiredService<IPushTokenStore>();
+            await tokenStore.RemoveTokensAsync(staleList, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to prune {Count} stale FCM token(s) for customer {CustomerId}.", staleList.Length, customerId);
+        }
+    }
+
+    private async Task SendToCustomerTokenAsync(
+        int customerId,
+        string token,
+        PushWorkItem item,
+        FirebaseMessaging? messaging,
+        ConcurrentBag<string> staleTokens,
+        CancellationToken sendToken,
+        CancellationToken stoppingToken)
+    {
+        var message = BuildMessage(topic: null, token: token, item.Title, item.Body, item.Data);
+        try
+        {
+            var messageId = _sendOverride is not null
+                ? await _sendOverride(message, sendToken)
+                : await messaging!.SendAsync(message, sendToken);
+
+            _logger.LogInformation(
+                "Sent unicast FCM push to customer {CustomerId}: {Title} (id: {MessageId})",
+                customerId,
+                item.Title,
+                messageId);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Best-effort unicast FCM push to customer {CustomerId} timed out after {TimeoutSeconds:0.##}s for '{Title}'.",
+                customerId,
+                _sendTimeout.TotalSeconds,
+                item.Title);
+        }
+        catch (FirebaseMessagingException ex) when (ex.MessagingErrorCode is MessagingErrorCode.Unregistered or MessagingErrorCode.InvalidArgument or MessagingErrorCode.SenderIdMismatch)
+        {
+            staleTokens.Add(token);
+            _logger.LogInformation(
+                "Pruning invalid/unregistered FCM token for customer {CustomerId} (error: {ErrorCode}).",
+                customerId,
+                ex.MessagingErrorCode);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Best-effort unicast FCM push to customer {CustomerId} failed for '{Title}'.", customerId, item.Title);
         }
     }
 
@@ -260,8 +406,7 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
         return null;
     }
 
-    private static Message BuildMessage(
-        string topic,
+    private static Dictionary<string, string> BuildPayloadData(
         string title,
         string body,
         IReadOnlyDictionary<string, string>? data)
@@ -281,10 +426,22 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
         // Canonical title/body stay bounded and cannot be overwritten by caller data entries.
         payload["title"] = title;
         payload["body"] = body;
+        return payload;
+    }
 
+    private static Message BuildMessage(
+        string? topic,
+        string? token,
+        string title,
+        string body,
+        IReadOnlyDictionary<string, string> payload)
+    {
+        // Flutter firebase_messaging getToken()/onTokenRefresh supplies FCM registration tokens targeting Message.Token ("token").
+#pragma warning disable CS0618
         return new Message
         {
             Topic = topic,
+            Token = token,
             Notification = new Notification
             {
                 Title = title,
@@ -301,6 +458,7 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
             },
             Data = payload
         };
+#pragma warning restore CS0618
     }
 
     private static bool IsReservedDataKey(string key) =>
@@ -351,5 +509,27 @@ public sealed class FirebasePushNotificationPublisher : BackgroundService, IPush
         return len == trimmed.Length ? trimmed : trimmed[..len];
     }
 
-    private sealed record PushWorkItem(string Topic, string Title, Message Message);
+    private sealed record PushWorkItem(
+        string? Topic,
+        int? CustomerId,
+        string Title,
+        string Body,
+        IReadOnlyDictionary<string, string> Data,
+        Message? TopicMessage)
+    {
+        public static PushWorkItem ForTopic(
+            string topic,
+            string title,
+            string body,
+            IReadOnlyDictionary<string, string> data,
+            Message message) =>
+            new(topic, null, title, body, data, message);
+
+        public static PushWorkItem ForCustomer(
+            int customerId,
+            string title,
+            string body,
+            IReadOnlyDictionary<string, string> data) =>
+            new(null, customerId, title, body, data, null);
+    }
 }

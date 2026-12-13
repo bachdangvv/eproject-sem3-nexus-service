@@ -66,7 +66,7 @@ public static class NotificationEndpoints
             IHostApplicationLifetime lifetime,
             CancellationToken cancellationToken) =>
         {
-            var (_, role, customerId, error) = await ResolveActorScopeAsync(user, staffStore);
+            var (actorId, role, customerId, error) = await ResolveActorScopeAsync(user, staffStore);
             if (error is not null)
             {
                 await error.ExecuteAsync(httpContext);
@@ -82,7 +82,7 @@ public static class NotificationEndpoints
                 .Value.SerializerOptions;
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.ApplicationStopping);
-            await using var subscription = stream.Subscribe(role, customerId);
+            await using var subscription = stream.Subscribe(role, customerId, actorId);
 
             try
             {
@@ -99,6 +99,15 @@ public static class NotificationEndpoints
 
                     if (completed != pendingRead)
                     {
+                        var current = await staffStore.FindEmployeeByIdAsync(actorId);
+                        if (current is null ||
+                            !current.Active ||
+                            !string.Equals(current.Role, role, StringComparison.Ordinal) ||
+                            (string.Equals(role, Roles.Customer, StringComparison.Ordinal) && current.CustomerId != customerId))
+                        {
+                            break;
+                        }
+
                         await httpContext.Response.WriteAsync(": ping\n\n", linkedCts.Token);
                         await httpContext.Response.Body.FlushAsync(linkedCts.Token);
                         continue;
@@ -120,9 +129,9 @@ public static class NotificationEndpoints
                     await httpContext.Response.Body.FlushAsync(linkedCts.Token);
                 }
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
             {
-                // Normal client disconnect or application shutdown.
+                // Normal client disconnect, abrupt socket reset, or application shutdown.
             }
         });
     }

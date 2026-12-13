@@ -63,23 +63,61 @@ public interface INotificationSubscription : IAsyncDisposable
 /// <summary>In-memory real-time fan-out hub routing notifications to active SSE subscribers by role/customer.</summary>
 public interface INotificationStream
 {
-    INotificationSubscription Subscribe(string role, int? customerId);
+    INotificationSubscription Subscribe(string role, int? customerId, int actorId = 0);
     void Publish(NotificationView notification, int? targetCustomerId);
+    void DisconnectActor(int actorId);
 }
 
 public sealed class NotificationStreamHub : INotificationStream
 {
     private const int ChannelCapacity = 64;
+    private const int MaxSubscriptionsPerActor = 8;
     private readonly ConcurrentDictionary<Guid, Subscription> _subscriptions = new();
+    private long _nextSequence;
 
-    public INotificationSubscription Subscribe(string role, int? customerId)
+    public INotificationSubscription Subscribe(string role, int? customerId, int actorId = 0)
     {
         var normalizedCustomerId = string.Equals(role, Roles.Customer, StringComparison.Ordinal)
             ? customerId
             : null;
-        var sub = new Subscription(this, Guid.NewGuid(), role, normalizedCustomerId);
+        var seq = Interlocked.Increment(ref _nextSequence);
+        var sub = new Subscription(this, Guid.NewGuid(), actorId, seq, role, normalizedCustomerId);
         _subscriptions[sub.Id] = sub;
+
+        if (actorId > 0)
+        {
+            EnforceActorLimit(actorId);
+        }
+
         return sub;
+    }
+
+    public void DisconnectActor(int actorId)
+    {
+        if (actorId <= 0)
+            return;
+
+        foreach (var sub in _subscriptions.Values)
+        {
+            if (sub.ActorId == actorId)
+            {
+                sub.Close();
+            }
+        }
+    }
+
+    private void EnforceActorLimit(int actorId)
+    {
+        var actorSubs = _subscriptions.Values
+            .Where(s => s.ActorId == actorId)
+            .OrderBy(s => s.Sequence)
+            .ToList();
+
+        var overflow = actorSubs.Count - MaxSubscriptionsPerActor;
+        for (var i = 0; i < overflow; i++)
+        {
+            actorSubs[i].Close();
+        }
     }
 
     public void Publish(NotificationView notification, int? targetCustomerId)
@@ -101,7 +139,7 @@ public sealed class NotificationStreamHub : INotificationStream
 
     private void Remove(Guid id) => _subscriptions.TryRemove(id, out _);
 
-    private sealed class Subscription(NotificationStreamHub hub, Guid id, string role, int? customerId)
+    private sealed class Subscription(NotificationStreamHub hub, Guid id, int actorId, long sequence, string role, int? customerId)
         : INotificationSubscription
     {
         private readonly Channel<NotificationView> _channel = Channel.CreateBounded<NotificationView>(
@@ -115,6 +153,8 @@ public sealed class NotificationStreamHub : INotificationStream
         private int _disposed;
 
         public Guid Id { get; } = id;
+        public int ActorId { get; } = actorId;
+        public long Sequence { get; } = sequence;
         public string Role { get; } = role;
         public int? CustomerId { get; } = customerId;
         public ChannelReader<NotificationView> Reader => _channel.Reader;
@@ -127,22 +167,31 @@ public sealed class NotificationStreamHub : INotificationStream
             }
         }
 
-        public ValueTask DisposeAsync()
+        public void Close()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 hub.Remove(Id);
                 _channel.Writer.TryComplete();
             }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Close();
             return ValueTask.CompletedTask;
         }
     }
 }
 
 /// <summary>Application service managing role-scoped notification feeds, read tracking, and real-time dispatch.</summary>
-public sealed class NotificationService(INotificationStore store, INotificationStream stream)
+public sealed class NotificationService(
+    INotificationStore store,
+    INotificationStream stream,
+    IPushNotificationPublisher? push = null)
 {
     private static readonly HashSet<string> ValidRoles = new(Roles.All, StringComparer.Ordinal);
+    private readonly IPushNotificationPublisher _push = push ?? NullPushNotificationPublisher.Instance;
 
     public Task<NotificationFeedView> ListAsync(
         int actorId,
@@ -258,6 +307,31 @@ public sealed class NotificationService(INotificationStore store, INotificationS
             {
                 stream.Publish(ToView(item, isRead: false), item.TargetCustomerId);
             }
+
+            foreach (var item in saved)
+            {
+                if (!string.Equals(item.TargetRole, Roles.Customer, StringComparison.Ordinal) ||
+                    !item.TargetCustomerId.HasValue)
+                    continue;
+
+                var data = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["route"] = MapCustomerMobileRoute(item.Route)
+                };
+                if (!string.IsNullOrWhiteSpace(item.OrderCode))
+                {
+                    data["orderCode"] = item.OrderCode;
+                }
+
+                try
+                {
+                    await _push.NotifyCustomerAsync(item.TargetCustomerId.Value, item.Title, item.Body, data);
+                }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning($"Customer push dispatch failed: {ex.Message}");
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -291,6 +365,27 @@ public sealed class NotificationService(INotificationStore store, INotificationS
         }
 
         return (trimmed, null);
+    }
+
+    private static string MapCustomerMobileRoute(string? route)
+    {
+        if (string.IsNullOrWhiteSpace(route))
+            return "/customer/orders";
+
+        var trimmed = route.Trim();
+        if (trimmed.Equals("/customer/billing", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/customer/billing/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("/customer/bills", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/customer/bills/", StringComparison.OrdinalIgnoreCase))
+            return "/customer/bills";
+
+        if (trimmed.Equals("/customer/support", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/customer/support/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("/customer/overview", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/customer/overview/", StringComparison.OrdinalIgnoreCase))
+            return "/customer/overview";
+
+        return "/customer/orders";
     }
 
     private static string? SanitizeInternalRoute(string? route)

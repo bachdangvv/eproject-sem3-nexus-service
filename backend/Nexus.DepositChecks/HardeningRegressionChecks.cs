@@ -493,9 +493,15 @@ internal static class HardeningRegressionChecks
     private sealed class RecordingPushPublisher : IPushNotificationPublisher
     {
         public List<(string Topic, string Title, string Body, IReadOnlyDictionary<string, string>? Data)> Messages { get; } = [];
+        public List<(int CustomerId, string Title, string Body, IReadOnlyDictionary<string, string>? Data)> CustomerMessages { get; } = [];
         public Task NotifyTopicAsync(string topic, string title, string body, IReadOnlyDictionary<string, string>? data = null, CancellationToken cancellationToken = default)
         {
             Messages.Add((topic, title, body, data));
+            return Task.CompletedTask;
+        }
+        public Task NotifyCustomerAsync(int customerId, string title, string body, IReadOnlyDictionary<string, string>? data = null, CancellationToken cancellationToken = default)
+        {
+            CustomerMessages.Add((customerId, title, body, data));
             return Task.CompletedTask;
         }
     }

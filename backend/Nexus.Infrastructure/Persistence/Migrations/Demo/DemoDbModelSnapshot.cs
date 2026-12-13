@@ -1916,6 +1916,47 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.ToTable("SurveyReports");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.UserDeviceToken", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.HasIndex("Token")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserDeviceTokens_Token");
+
+                    b.ToTable("UserDeviceTokens");
+                });
+
             modelBuilder.Entity("Nexus.Domain.Vendor", b =>
                 {
                     b.Property<int>("Id")
@@ -2693,6 +2734,24 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Navigation("ReviewedBy");
 
                     b.Navigation("SurveyedBy");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.UserDeviceToken", b =>
+                {
+                    b.HasOne("Nexus.Domain.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Employee");
                 });
 
             modelBuilder.Entity("Nexus.Domain.VendorPayment", b =>

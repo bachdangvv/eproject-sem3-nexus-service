@@ -1980,6 +1980,49 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.ToTable("SurveyReports");
                 });
 
+            modelBuilder.Entity("Nexus.Domain.UserDeviceToken", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.HasIndex("Token")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserDeviceTokens_Token");
+
+                    b.ToTable("UserDeviceTokens");
+                });
+
             modelBuilder.Entity("Nexus.Domain.Vendor", b =>
                 {
                     b.Property<int>("Id")
@@ -2761,6 +2804,24 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                     b.Navigation("ReviewedBy");
 
                     b.Navigation("SurveyedBy");
+                });
+
+            modelBuilder.Entity("Nexus.Domain.UserDeviceToken", b =>
+                {
+                    b.HasOne("Nexus.Domain.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nexus.Domain.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Employee");
                 });
 
             modelBuilder.Entity("Nexus.Domain.VendorPayment", b =>

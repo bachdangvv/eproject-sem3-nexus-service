@@ -41,6 +41,7 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
         ConfigureAdvances(model);
         ConfigureOrderWorkflow(model);
         ConfigureNotifications(model);
+        ConfigurePushTokens(model);
         model.Entity<Employee>().HasIndex(user => user.Username).IsUnique();
         model.Entity<Employee>().HasOne(user => user.RetailShop).WithMany()
             .HasForeignKey(user => user.RetailShopId).OnDelete(DeleteBehavior.Restrict);

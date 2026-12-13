@@ -261,6 +261,20 @@ public sealed class BackendVerificationTests
         }
     }
 
+    [Fact]
+    public async Task PushTokensAndCustomerUnicastFcm_PassSecurityAndDeliveryChecks()
+    {
+        var (directory, createContext, actorId, customerId) = CreateMigratedFixture();
+        try
+        {
+            await PushTokenChecks.RunAsync(createContext, actorId, customerId);
+        }
+        finally
+        {
+            CleanupDirectory(directory);
+        }
+    }
+
     private static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
     {
         invoice.RentalAmount, invoice.Subtotal, invoice.TaxAmount, invoice.DepositAmount, invoice.DiscountAmount,

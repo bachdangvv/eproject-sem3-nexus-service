@@ -126,51 +126,48 @@ public sealed partial class EfNexusStore : INotificationStore
         int? targetCustomerId,
         CancellationToken cancellationToken = default)
     {
-        var unreadIds = await ScopedNotifications(targetRole, targetCustomerId)
-            .Where(n => !db.RoleNotificationReads.Any(r => r.NotificationId == n.Id && r.EmployeeId == actorId))
-            .Select(n => n.Id)
-            .ToListAsync(cancellationToken);
-
-        if (unreadIds.Count == 0)
-            return 0;
-
-        var now = DateTime.UtcNow;
-        var entries = unreadIds.Select(id => new RoleNotificationRead
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            NotificationId = id,
-            EmployeeId = actorId,
-            ReadAt = now
-        }).ToList();
-
-        db.RoleNotificationReads.AddRange(entries);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return entries.Count;
-        }
-        catch (DbUpdateException)
-        {
-            foreach (var entry in entries)
-                db.Entry(entry).State = EntityState.Detached;
-
-            var remainingIds = await ScopedNotifications(targetRole, targetCustomerId)
+            var unreadIds = await ScopedNotifications(targetRole, targetCustomerId)
                 .Where(n => !db.RoleNotificationReads.Any(r => r.NotificationId == n.Id && r.EmployeeId == actorId))
                 .Select(n => n.Id)
                 .ToListAsync(cancellationToken);
 
-            if (remainingIds.Count == 0)
+            if (unreadIds.Count == 0)
                 return 0;
 
-            var retryEntries = remainingIds.Select(id => new RoleNotificationRead
+            var now = DateTime.UtcNow;
+            var entries = unreadIds.Select(id => new RoleNotificationRead
             {
                 NotificationId = id,
                 EmployeeId = actorId,
-                ReadAt = DateTime.UtcNow
+                ReadAt = now
             }).ToList();
-            db.RoleNotificationReads.AddRange(retryEntries);
-            await db.SaveChangesAsync(cancellationToken);
-            return retryEntries.Count;
+
+            db.RoleNotificationReads.AddRange(entries);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return entries.Count;
+            }
+            catch (DbUpdateException)
+            {
+                foreach (var entry in entries)
+                    db.Entry(entry).State = EntityState.Detached;
+
+                if (attempt == maxAttempts)
+                {
+                    var stillUnread = await ScopedNotifications(targetRole, targetCustomerId)
+                        .AnyAsync(n => !db.RoleNotificationReads.Any(r => r.NotificationId == n.Id && r.EmployeeId == actorId), cancellationToken);
+                    if (!stillUnread)
+                        return 0;
+                    throw;
+                }
+            }
         }
+
+        return 0;
     }
 
     public async Task<IReadOnlyList<RoleNotification>> AddNotificationsAsync(
@@ -181,7 +178,16 @@ public sealed partial class EfNexusStore : INotificationStore
             return notifications;
 
         db.RoleNotifications.AddRange(notifications);
-        await db.SaveChangesAsync(cancellationToken);
-        return notifications;
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return notifications;
+        }
+        catch
+        {
+            foreach (var notification in notifications)
+                db.Entry(notification).State = EntityState.Detached;
+            throw;
+        }
     }
 }
