@@ -6,13 +6,16 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -21,13 +24,22 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import {
+  PortalCredentialsBanner,
+  type IssuedPortalCredentials,
+} from '../../components/PortalCredentialsBanner';
 import { ApiErrorBanner, CopyableId, CustomerStatusPill, ServerTruncationBanner } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
 import { getCollectionTotalCount } from '../../services/apiClient';
 import { getCities } from '../../services/catalogApi';
-import { getCustomers, updateCustomer } from '../../services/operationsApi';
+import {
+  getCustomers,
+  provisionCustomerPortalLogin,
+  resetCustomerPortalPassword,
+  updateCustomer,
+} from '../../services/operationsApi';
 import type { CityView, CustomerStatus, CustomerView } from '../../types/nexus';
 import { DocumentsSection } from '../shared/DocumentsSection';
 import { extractErrorMessage, type AdminSectionProps, type CustomerRow } from './adminTypes';
@@ -49,11 +61,19 @@ export function CustomersSection({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerView | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [togglingCustomerId, setTogglingCustomerId] = useState<number | null>(null);
+  const [provisioningCustomerId, setProvisioningCustomerId] = useState<number | null>(null);
+  const [resetTarget, setResetTarget] = useState<CustomerView | null>(null);
+  const [resettingCustomerId, setResettingCustomerId] = useState<number | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedPortalCredentials | null>(null);
 
   const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
   const isMountedRef = useRef(true);
+  const provisioningRef = useRef(false);
+  const resettingRef = useRef(false);
 
   const trimmedInput = searchInput.trim();
   const isQueryTooLong = trimmedInput.length > 120;
@@ -156,11 +176,15 @@ export function CustomersSection({
     resetKey: debouncedQuery,
   });
 
-  const handleToggleCustomerStatus = async (customer: CustomerView) => {
+  const handleToggleCustomerStatus = async (customer: CustomerView, fromDrawer = false) => {
     if (togglingCustomerId !== null) return;
     const nextStatus: CustomerStatus = customer.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
     setTogglingCustomerId(customer.id);
-    setLoadError(null);
+    if (fromDrawer) {
+      setDetailError(null);
+    } else {
+      setLoadError(null);
+    }
     try {
       const updated = await updateCustomer(customer.id, {
         name: customer.name,
@@ -184,12 +208,15 @@ export function CustomersSection({
       });
     } catch (err) {
       if (!isMountedRef.current) return;
-      setLoadError(
-        extractErrorMessage(
-          err,
-          `Could not update status for customer "${customer.name}".`,
-        ),
+      const message = extractErrorMessage(
+        err,
+        `Could not update status for customer "${customer.name}".`,
       );
+      if (fromDrawer) {
+        setDetailError(message);
+      } else {
+        setLoadError(message);
+      }
     } finally {
       if (isMountedRef.current) {
         setTogglingCustomerId(null);
@@ -197,16 +224,134 @@ export function CustomersSection({
     }
   };
 
+  const handleProvisionPortalLogin = async (customer: CustomerView, fromDrawer = false) => {
+    if (
+      provisioningRef.current ||
+      provisioningCustomerId !== null ||
+      customer.status !== 'ACTIVE' ||
+      customer.portalUsername
+    ) {
+      return;
+    }
+    provisioningRef.current = true;
+    setProvisioningCustomerId(customer.id);
+    if (fromDrawer) {
+      setDetailError(null);
+    } else {
+      setLoadError(null);
+    }
+    try {
+      const provisioned = await provisionCustomerPortalLogin(customer.id);
+      if (!isMountedRef.current) return;
+      setIssuedCredentials({
+        customerCode: provisioned.customerCode,
+        customerName: customer.name,
+        username: provisioned.username,
+        temporaryPassword: provisioned.temporaryPassword,
+        mode: 'created',
+      });
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === customer.id
+            ? { ...c, portalUsername: provisioned.username, portalPasswordChangedByUser: false }
+            : c,
+        ),
+      );
+      setSelectedCustomer((prev) =>
+        prev && prev.id === customer.id
+          ? { ...prev, portalUsername: provisioned.username, portalPasswordChangedByUser: false }
+          : prev,
+      );
+      toast({
+        body: `Created login @${provisioned.username} for ${provisioned.customerCode}.`,
+      });
+      void fetchCustomers(debouncedQuery, true);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const message = extractErrorMessage(
+        err,
+        `Could not create login for customer "${customer.name}".`,
+      );
+      if (fromDrawer) {
+        setDetailError(message);
+      } else {
+        setLoadError(message);
+      }
+    } finally {
+      provisioningRef.current = false;
+      if (isMountedRef.current) {
+        setProvisioningCustomerId(null);
+      }
+    }
+  };
+
+  const openResetDialog = (customer: CustomerView) => {
+    setDetailError(null);
+    setResetError(null);
+    setResetTarget(customer);
+  };
+
+  const handleConfirmResetPassword = async () => {
+    if (!resetTarget || resettingRef.current || resettingCustomerId !== null) {
+      return;
+    }
+    const target = resetTarget;
+    resettingRef.current = true;
+    setResettingCustomerId(target.id);
+    setResetError(null);
+    try {
+      const reset = await resetCustomerPortalPassword(target.id);
+      if (!isMountedRef.current) return;
+      setIssuedCredentials({
+        customerCode: reset.customerCode,
+        customerName: target.name,
+        username: reset.username,
+        temporaryPassword: reset.temporaryPassword,
+        mode: 'reset',
+      });
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === target.id
+            ? { ...c, portalUsername: reset.username, portalPasswordChangedByUser: false }
+            : c,
+        ),
+      );
+      setSelectedCustomer((prev) =>
+        prev && prev.id === target.id
+          ? { ...prev, portalUsername: reset.username, portalPasswordChangedByUser: false }
+          : prev,
+      );
+      setResetTarget(null);
+      toast({
+        body: `Reset password for @${reset.username} (${reset.customerCode}).`,
+      });
+      void fetchCustomers(debouncedQuery, true);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setResetError(
+        extractErrorMessage(
+          err,
+          `Could not reset password for customer "${target.name}".`,
+        ),
+      );
+    } finally {
+      resettingRef.current = false;
+      if (isMountedRef.current) {
+        setResettingCustomerId(null);
+      }
+    }
+  };
+
   const columns: TableColumn<CustomerRow>[] = [
     {
       key: 'code',
-      header: 'Customer Code',
-      width: pixel(200),
+      header: 'Code',
+      width: pixel(190),
       renderCell: (row) => <CopyableId value={row.code} label="Customer Code" />,
     },
     {
       key: 'name',
-      header: 'Customer Name',
+      header: 'Customer',
       width: proportional(2, { minWidth: 180 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
@@ -218,46 +363,111 @@ export function CustomersSection({
     {
       key: 'phone',
       header: 'Phone',
-      width: pixel(140),
+      width: pixel(135),
       renderCell: (row) => <Text type="body">{row.phone}</Text>,
     },
     {
       key: 'cityCode',
       header: 'City',
-      width: pixel(150),
+      width: pixel(145),
       renderCell: (row) => (
         <Token size="sm" color="gray" label={formatCityDisplay(row.cityCode)} />
       ),
     },
     {
+      key: 'portalUsername',
+      header: 'Login',
+      width: pixel(170),
+      renderCell: (row) =>
+        row.portalUsername ? (
+          <VStack gap={0.5}>
+            <Token size="sm" color="blue" label={`@${row.portalUsername}`} />
+            <Text type="supporting">
+              {row.portalPasswordChangedByUser ? 'Custom password' : 'Temp password'}
+            </Text>
+          </VStack>
+        ) : (
+          <Text type="supporting">No login</Text>
+        ),
+    },
+    {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
+      width: pixel(115),
       renderCell: (row) => <CustomerStatusPill status={row.status} />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(190),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View"
-            onClick={() => setSelectedCustomer(row)}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            label={row.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
-            isLoading={togglingCustomerId === row.id}
-            isDisabled={togglingCustomerId !== null}
-            onClick={() => void handleToggleCustomerStatus(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const isBusy =
+          togglingCustomerId !== null ||
+          provisioningCustomerId !== null ||
+          resettingCustomerId !== null;
+        const menuItems: DropdownMenuOption[] = [];
+
+        if (row.status === 'ACTIVE' && !row.portalUsername) {
+          menuItems.push({
+            id: 'create-login',
+            label: provisioningCustomerId === row.id ? 'Creating Login...' : 'Create Login',
+            isDisabled: isBusy,
+            onClick: () => void handleProvisionPortalLogin(row),
+          });
+        } else if (row.status === 'ACTIVE' && row.portalUsername) {
+          menuItems.push({
+            id: 'reset-password',
+            label: resettingCustomerId === row.id ? 'Resetting Password...' : 'Reset Password',
+            isDisabled: isBusy,
+            onClick: () => openResetDialog(row),
+          });
+        }
+
+        if (menuItems.length > 0) {
+          menuItems.push({ type: 'divider' });
+        }
+
+        if (row.status === 'ACTIVE') {
+          menuItems.push({
+            id: 'suspend',
+            label: togglingCustomerId === row.id ? 'Suspending...' : 'Suspend',
+            variant: 'destructive',
+            isDisabled: isBusy,
+            onClick: () => void handleToggleCustomerStatus(row),
+          });
+        } else {
+          menuItems.push({
+            id: 'reactivate',
+            label: togglingCustomerId === row.id ? 'Reactivating...' : 'Reactivate',
+            isDisabled: isBusy,
+            onClick: () => void handleToggleCustomerStatus(row),
+          });
+        }
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="View"
+              onClick={() => {
+                setDetailError(null);
+                setSelectedCustomer(row);
+              }}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -321,6 +531,11 @@ export function CustomersSection({
             <Text type="supporting">Up to 100 newest matching subscribers</Text>
           </HStack>
         </HStack>
+
+        <PortalCredentialsBanner
+          credentials={issuedCredentials}
+          onDismiss={() => setIssuedCredentials(null)}
+        />
 
         <ApiErrorBanner
           title="Customer lookup error"
@@ -387,7 +602,10 @@ export function CustomersSection({
       <Drawer
         isOpen={selectedCustomer !== null}
         onOpenChange={(open) => {
-          if (!open) setSelectedCustomer(null);
+          if (!open) {
+            setSelectedCustomer(null);
+            setDetailError(null);
+          }
         }}
         side="end"
         width={520}
@@ -403,47 +621,80 @@ export function CustomersSection({
                 selectedCustomer ? <CustomerStatusPill status={selectedCustomer.status} /> : undefined
               }
               onOpenChange={(open) => {
-                if (!open) setSelectedCustomer(null);
+                if (!open) {
+                  setSelectedCustomer(null);
+                  setDetailError(null);
+                }
               }}
             />
           }
           content={
             <LayoutContent>
               {selectedCustomer ? (
-                <MetadataList
-                  columns={2}
-                  title={<Heading level={4}>Subscriber Telemetry</Heading>}
-                >
-                  <MetadataListItem label="Customer Code">
-                    <CopyableId value={selectedCustomer.code} label="Customer Code" />
-                  </MetadataListItem>
-                  <MetadataListItem label="Account Status">
-                    <CustomerStatusPill status={selectedCustomer.status} />
-                  </MetadataListItem>
-                  <MetadataListItem label="Internal Record ID">
-                    #{selectedCustomer.id}
-                  </MetadataListItem>
-                  <MetadataListItem label="City Territory">
-                    {formatCityDisplay(selectedCustomer.cityCode)}
-                  </MetadataListItem>
-                  <MetadataListItem label="Full Name">{selectedCustomer.name}</MetadataListItem>
-                  <MetadataListItem label="Phone Number">{selectedCustomer.phone}</MetadataListItem>
-                  <MetadataListItem label="Customer Type">
-                    {selectedCustomer.customerType || 'Standard'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Contact Person">
-                    {selectedCustomer.contactPerson || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Email Address">
-                    {selectedCustomer.email || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Tax ID">
-                    {selectedCustomer.taxId || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Installation Address">
-                    {selectedCustomer.address}
-                  </MetadataListItem>
-                </MetadataList>
+                <VStack gap={4}>
+                  <ApiErrorBanner
+                    title="Customer action failed"
+                    error={detailError}
+                    onDismiss={() => setDetailError(null)}
+                  />
+                  {issuedCredentials && issuedCredentials.customerCode === selectedCustomer.code ? (
+                    <PortalCredentialsBanner
+                      credentials={issuedCredentials}
+                      onDismiss={() => setIssuedCredentials(null)}
+                    />
+                  ) : null}
+                  <MetadataList
+                    columns={2}
+                    title={<Heading level={4}>Subscriber Telemetry</Heading>}
+                  >
+                    <MetadataListItem label="Customer Code">
+                      <CopyableId value={selectedCustomer.code} label="Customer Code" />
+                    </MetadataListItem>
+                    <MetadataListItem label="Account Status">
+                      <CustomerStatusPill status={selectedCustomer.status} />
+                    </MetadataListItem>
+                    <MetadataListItem label="Login">
+                      {selectedCustomer.portalUsername ? (
+                        <VStack gap={1}>
+                          <CopyableId
+                            value={selectedCustomer.portalUsername}
+                            label="Username"
+                          />
+                          <Text type="supporting">
+                            {selectedCustomer.portalPasswordChangedByUser
+                              ? 'Customer has set a custom password'
+                              : 'Using temporary counter password'}
+                          </Text>
+                        </VStack>
+                      ) : (
+                        <Text type="supporting">No login</Text>
+                      )}
+                    </MetadataListItem>
+                    <MetadataListItem label="Internal Record ID">
+                      #{selectedCustomer.id}
+                    </MetadataListItem>
+                    <MetadataListItem label="City Territory">
+                      {formatCityDisplay(selectedCustomer.cityCode)}
+                    </MetadataListItem>
+                    <MetadataListItem label="Full Name">{selectedCustomer.name}</MetadataListItem>
+                    <MetadataListItem label="Phone Number">{selectedCustomer.phone}</MetadataListItem>
+                    <MetadataListItem label="Customer Type">
+                      {selectedCustomer.customerType || 'Standard'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Contact Person">
+                      {selectedCustomer.contactPerson || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Email Address">
+                      {selectedCustomer.email || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Tax ID">
+                      {selectedCustomer.taxId || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Installation Address">
+                      {selectedCustomer.address}
+                    </MetadataListItem>
+                  </MetadataList>
+                </VStack>
               ) : (
                 <EmptyState
                   title="No customer selected"
@@ -458,28 +709,134 @@ export function CustomersSection({
             <LayoutFooter hasDivider>
               <HStack hAlign="between" gap={2} wrap="wrap">
                 {selectedCustomer ? (
-                  <Button
-                    variant={selectedCustomer.status === 'ACTIVE' ? 'destructive' : 'primary'}
-                    label={
-                      selectedCustomer.status === 'ACTIVE'
-                        ? 'Suspend Customer'
-                        : 'Reactivate Customer'
-                    }
-                    isLoading={togglingCustomerId === selectedCustomer.id}
-                    isDisabled={togglingCustomerId !== null}
-                    onClick={() => void handleToggleCustomerStatus(selectedCustomer)}
-                  />
+                  <HStack gap={2} wrap="wrap">
+                    <Button
+                      variant={selectedCustomer.status === 'ACTIVE' ? 'destructive' : 'primary'}
+                      label={
+                        selectedCustomer.status === 'ACTIVE'
+                          ? 'Suspend Customer'
+                          : 'Reactivate Customer'
+                      }
+                      isLoading={togglingCustomerId === selectedCustomer.id}
+                      isDisabled={
+                        togglingCustomerId !== null ||
+                        provisioningCustomerId !== null ||
+                        resettingCustomerId !== null
+                      }
+                      onClick={() => void handleToggleCustomerStatus(selectedCustomer, true)}
+                    />
+                    {selectedCustomer.status === 'ACTIVE' && !selectedCustomer.portalUsername ? (
+                      <Button
+                        variant="secondary"
+                        label="Create Login"
+                        isLoading={provisioningCustomerId === selectedCustomer.id}
+                        isDisabled={
+                          provisioningCustomerId !== null ||
+                          togglingCustomerId !== null ||
+                          resettingCustomerId !== null
+                        }
+                        onClick={() => void handleProvisionPortalLogin(selectedCustomer, true)}
+                      />
+                    ) : selectedCustomer.status === 'ACTIVE' && selectedCustomer.portalUsername ? (
+                      <Button
+                        variant="secondary"
+                        label="Reset Password"
+                        isLoading={resettingCustomerId === selectedCustomer.id}
+                        isDisabled={
+                          provisioningCustomerId !== null ||
+                          togglingCustomerId !== null ||
+                          resettingCustomerId !== null
+                        }
+                        onClick={() => openResetDialog(selectedCustomer)}
+                      />
+                    ) : null}
+                  </HStack>
                 ) : null}
                 <Button
                   variant="secondary"
                   label="Close"
-                  onClick={() => setSelectedCustomer(null)}
+                  onClick={() => {
+                    setSelectedCustomer(null);
+                    setDetailError(null);
+                  }}
                 />
               </HStack>
             </LayoutFooter>
           }
         />
       </Drawer>
+
+      <Dialog
+        isOpen={resetTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && resettingCustomerId === null) {
+            setResetTarget(null);
+            setResetError(null);
+          }
+        }}
+        purpose="form"
+        width={480}
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title="Reset Customer Password"
+              subtitle={
+                resetTarget
+                  ? `${resetTarget.name} (${resetTarget.code}) — @${resetTarget.portalUsername}`
+                  : undefined
+              }
+              onOpenChange={(open) => {
+                if (!open && resettingCustomerId === null) {
+                  setResetTarget(null);
+                  setResetError(null);
+                }
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Could not reset password"
+                  error={resetError}
+                  onDismiss={() => setResetError(null)}
+                />
+                <Text type="body">
+                  {resetTarget?.portalPasswordChangedByUser
+                    ? 'This subscriber has already set their own custom password. Proceeding as Admin will immediately invalidate their current password, disconnect live notification streams, clear registered push tokens, and generate a new one-time temporary password.'
+                    : 'This generates a new one-time temporary password for this subscriber, immediately invalidates the previous temporary password, disconnects live notification streams, and clears registered push tokens.'}
+                </Text>
+                <Text type="supporting">
+                  The new temporary password is displayed once so you can share it securely with the subscriber.
+                </Text>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={resettingCustomerId !== null}
+                  onClick={() => {
+                    setResetTarget(null);
+                    setResetError(null);
+                  }}
+                />
+                <Button
+                  variant={resetTarget?.portalPasswordChangedByUser ? 'destructive' : 'primary'}
+                  label="Reset Password"
+                  isLoading={resettingCustomerId !== null}
+                  isDisabled={resettingCustomerId !== null}
+                  onClick={() => void handleConfirmResetPassword()}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
         </Card>
       )}
     </VStack>

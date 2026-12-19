@@ -13,11 +13,13 @@ import {
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -362,13 +364,13 @@ export function BillingRegistrySection({
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(245),
+      width: pixel(215),
       renderCell: (row) => <CopyableId value={row.accountId} label="Account ID" />,
     },
     {
       key: 'orderId',
       header: 'Order ID',
-      width: pixel(205),
+      width: pixel(190),
       renderCell: (row) => <CopyableId value={row.orderId} label="Order ID" />,
     },
     {
@@ -406,8 +408,8 @@ export function BillingRegistrySection({
     },
     {
       key: 'paidAt',
-      header: 'Paid At (UTC)',
-      width: pixel(195),
+      header: 'Paid (UTC)',
+      width: pixel(185),
       renderCell: (row) =>
         row.paidAt ? (
           <Timestamp value={row.paidAt} format="date_time" timezoneID="UTC" isTimezoneShown />
@@ -418,37 +420,66 @@ export function BillingRegistrySection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(235),
+      width: pixel(185),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View"
-            onClick={() => handleOpenDrawer(row)}
-          />
-          {row.status === 'NotBilled' ? (
-            <Button
+      renderCell: (row) => {
+        const isNotBilled = row.status === 'NotBilled';
+        const isPayable = row.status === 'Unpaid' || row.status === 'PartiallyPaid';
+
+        if (!isNotBilled && !isPayable) {
+          return (
+            <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+              <Button
+                size="sm"
+                variant="secondary"
+                label="View"
+                onClick={() => handleOpenDrawer(row)}
+              />
+            </HStack>
+          );
+        }
+
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'view',
+            label: 'View Account',
+            onClick: () => handleOpenDrawer(row),
+          },
+        ];
+
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            {isNotBilled ? (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Create Bill"
+                isLoading={busyAccountId === row.accountId}
+                isDisabled={busyAccountId !== null}
+                onClick={() => void handleCreateBill(row.accountId)}
+              />
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Record Payment"
+                isLoading={busyAccountId === row.accountId}
+                isDisabled={busyAccountId !== null}
+                onClick={() => void handleRecordPayment(row.accountId)}
+              >
+                Record Pay
+              </Button>
+            )}
+            <MoreMenu
               size="sm"
-              variant="primary"
-              label="Create Bill"
-              isLoading={busyAccountId === row.accountId}
-              isDisabled={busyAccountId !== null}
-              onClick={() => void handleCreateBill(row.accountId)}
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={menuItems}
             />
-          ) : row.status === 'Unpaid' || row.status === 'PartiallyPaid' ? (
-            <Button
-              size="sm"
-              variant="primary"
-              label="Record Payment"
-              isLoading={busyAccountId === row.accountId}
-              isDisabled={busyAccountId !== null}
-              onClick={() => void handleRecordPayment(row.accountId)}
-            />
-          ) : null}
-        </HStack>
-      ),
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -504,10 +535,10 @@ export function BillingRegistrySection({
             <TextInput
               type="search"
               label="Filter Billing Registry"
-              placeholder="Filter by Account ID, Order ID, customer, or plan..."
+              placeholder="Account ID, order, customer, or plan..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={340}
+              width={300}
               value={searchInput}
               onChange={setSearchInput}
             />

@@ -9,12 +9,14 @@ import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -543,20 +545,20 @@ export function PlansSection({
   const columns: TableColumn<PlanRow>[] = [
     {
       key: 'name',
-      header: 'Plan Name',
-      width: proportional(1.4, { minWidth: 160 }),
+      header: 'Plan',
+      width: proportional(1.4, { minWidth: 150 }),
       renderCell: (row) => <Text weight="semibold">{row.name}</Text>,
     },
     {
       key: 'type',
       header: 'Type',
-      width: pixel(140),
+      width: pixel(125),
       renderCell: (row) => <ServiceTypeToken type={row.type} />,
     },
     {
       key: 'description',
       header: 'Description',
-      width: proportional(2, { minWidth: 180 }),
+      width: proportional(1.8, { minWidth: 160 }),
       renderCell: (row) => (
         <Text type="supporting">{row.description ? row.description : '—'}</Text>
       ),
@@ -564,15 +566,15 @@ export function PlansSection({
     {
       key: 'validityMonths',
       header: 'Cycle',
-      width: pixel(140),
+      width: pixel(120),
       renderCell: (row) => (
         <Text type="supporting">{formatPlanCycleLabel(row.validityMonths)}</Text>
       ),
     },
     {
       key: 'price',
-      header: 'Cycle Price',
-      width: pixel(135),
+      header: 'Price',
+      width: pixel(120),
       align: 'end',
       renderCell: (row) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -585,7 +587,7 @@ export function PlansSection({
           {
             key: 'specs',
             header: 'Specs',
-            width: pixel(130),
+            width: pixel(125),
             renderCell: (row: PlanRow) => {
               const parts: string[] = [];
               if (row.hoursAllowance != null) parts.push(`${row.hoursAllowance} hrs`);
@@ -597,16 +599,16 @@ export function PlansSection({
       : []),
     {
       key: 'advancePerConnection',
-      header: 'Advance / Line',
-      width: pixel(150),
+      header: 'Advance',
+      width: pixel(125),
       renderCell: row => <Text type="supporting">{row.advancePerConnection == null ? 'Not configured' : formatUsd(row.advancePerConnection)}</Text>,
     },
     ...(typeFilter === 'T'
       ? [
           {
             key: 'callRates',
-            header: 'Call Tariffs ($/min)',
-            width: pixel(210),
+            header: 'Call Rates',
+            width: pixel(200),
             renderCell: (row: PlanRow) => (
               <Text type="supporting">
                 {`Local ${formatUsd(row.localCallRate ?? 0)} · STD ${formatUsd(row.stdCallRate ?? 0)} · Msg ${formatUsd(row.mobileMsgRate ?? 0)}`}
@@ -618,7 +620,7 @@ export function PlansSection({
     {
       key: 'active',
       header: 'Status',
-      width: pixel(165),
+      width: pixel(145),
       renderCell: (row) => (
         <HStack gap={2} vAlign="center" wrap="nowrap">
           <Switch
@@ -642,25 +644,41 @@ export function PlansSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Edit"
-            onClick={() => openEditDialog(row)}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            label="Archive"
-            isDisabled={!row.active || togglingId === row.id}
-            onClick={() => setArchivingPlan(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const menuItems: DropdownMenuOption[] = row.active
+          ? [
+              {
+                id: 'archive',
+                label: 'Archive',
+                variant: 'destructive',
+                isDisabled: !row.active || togglingId === row.id,
+                onClick: () => setArchivingPlan(row),
+              },
+            ]
+          : [];
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Edit"
+              onClick={() => openEditDialog(row)}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 

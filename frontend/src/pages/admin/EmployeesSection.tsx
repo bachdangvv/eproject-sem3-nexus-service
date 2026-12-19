@@ -8,6 +8,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -15,6 +16,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -365,25 +367,25 @@ export function EmployeesSection({
     {
       key: 'username',
       header: 'Username',
-      width: proportional(1, { minWidth: 120 }),
+      width: proportional(1, { minWidth: 115 }),
       renderCell: (row) => <Code>{row.username}</Code>,
     },
     {
       key: 'displayName',
       header: 'Display Name',
-      width: proportional(1.4, { minWidth: 140 }),
+      width: proportional(1.3, { minWidth: 130 }),
       renderCell: (row) => <Text weight="semibold">{row.displayName}</Text>,
     },
     {
       key: 'role',
       header: 'Role',
-      width: pixel(110),
+      width: pixel(105),
       renderCell: (row) => <RoleToken role={row.role} />,
     },
     {
       key: 'active',
       header: 'Status',
-      width: pixel(115),
+      width: pixel(105),
       renderCell: (row) => (
         <StatusLabel
           variant={row.active !== false ? 'success' : 'neutral'}
@@ -394,32 +396,53 @@ export function EmployeesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(190),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Edit"
-            onClick={() => {
-              setEditingEmployee(row);
-              setEditDisplayName(row.displayName);
-              setEditRole(row.role);
-              setEditPassword('');
-              setEditError(null);
-            }}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            label={row.active !== false ? 'Deactivate' : 'Reactivate'}
-            isLoading={togglingEmployeeId === row.id}
-            isDisabled={togglingEmployeeId !== null}
-            onClick={() => void handleToggleEmployeeActive(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const isActive = row.active !== false;
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: isActive ? 'deactivate' : 'reactivate',
+            label:
+              togglingEmployeeId === row.id
+                ? isActive
+                  ? 'Deactivating...'
+                  : 'Reactivating...'
+                : isActive
+                  ? 'Deactivate'
+                  : 'Reactivate',
+            variant: isActive ? 'destructive' : 'default',
+            isDisabled: togglingEmployeeId !== null,
+            onClick: () => void handleToggleEmployeeActive(row),
+          },
+        ];
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Edit"
+              onClick={() => {
+                setEditingEmployee(row);
+                setEditDisplayName(row.displayName);
+                setEditRole(row.role);
+                setEditPassword('');
+                setEditError(null);
+              }}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -585,7 +608,7 @@ export function EmployeesSection({
               title={editingEmployee ? `Edit Account: ${editingEmployee.username}` : 'Edit Account'}
               subtitle={
                 editingEmployee?.role === 'Customer'
-                  ? 'Update display name or reset password for this customer portal login.'
+                  ? 'Update display name or reset password for this customer login.'
                   : 'Update display name, department role, or reset password.'
               }
               onOpenChange={(open) => {
@@ -617,7 +640,7 @@ export function EmployeesSection({
                         <HStack gap={2} vAlign="center" wrap="wrap">
                           <RoleToken role="Customer" />
                           <Text type="supporting">
-                            Customer portal role is immutable and cannot be assigned a retail shop.
+                            Customer role is immutable and cannot be assigned a retail shop.
                           </Text>
                         </HStack>
                       </VStack>

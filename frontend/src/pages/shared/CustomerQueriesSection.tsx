@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleGroup } from '@astryxdesign/core/Collapsible';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -20,6 +21,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -538,7 +540,7 @@ export function CustomerQueriesSection({
     {
       key: 'id',
       header: 'ID',
-      width: pixel(80),
+      width: pixel(72),
       renderCell: (row) => <Code>{`#${row.id}`}</Code>,
     },
     {
@@ -555,7 +557,7 @@ export function CustomerQueriesSection({
     {
       key: 'category',
       header: 'Category',
-      width: pixel(120),
+      width: pixel(115),
       renderCell: (row) => (
         <Token
           size="sm"
@@ -566,7 +568,7 @@ export function CustomerQueriesSection({
     },
     {
       key: 'subject',
-      header: 'Subject & Question',
+      header: 'Subject',
       width: proportional(2.1, { minWidth: 230 }),
       renderCell: (row) => (
         <VStack gap={1}>
@@ -583,46 +585,65 @@ export function CustomerQueriesSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(120),
+      width: pixel(115),
       renderCell: (row) => renderQueryStatus(row.status),
     },
     {
       key: 'createdAt',
       header: 'Logged',
-      width: pixel(145),
+      width: pixel(135),
       renderCell: (row) => <Timestamp value={row.createdAt} format="relative" />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(220),
+      width: pixel(160),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={1.5} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="ghost"
-            label="View"
-            onClick={() => setDetailTarget(row)}
-          />
-          {row.status !== 'Closed' && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                label={row.status === 'Answered' ? 'Edit FAQ' : 'Answer'}
-                onClick={() => openAnswerDialog(row)}
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                label="Close"
-                onClick={() => setCloseTarget(row)}
-              />
-            </>
-          )}
-        </HStack>
-      ),
+      renderCell: (row) => {
+        if (row.status === 'Closed') {
+          return (
+            <Button
+              size="sm"
+              variant="secondary"
+              label="View"
+              onClick={() => setDetailTarget(row)}
+            />
+          );
+        }
+
+        const moreItems: DropdownMenuOption[] = [
+          {
+            id: 'view',
+            label: 'View Details',
+            onClick: () => setDetailTarget(row),
+          },
+          { type: 'divider' },
+          {
+            id: 'close',
+            label: 'Close Query',
+            variant: 'destructive',
+            onClick: () => setCloseTarget(row),
+          },
+        ];
+
+        return (
+          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label={row.status === 'Answered' ? 'Edit FAQ' : 'Answer'}
+              onClick={() => openAnswerDialog(row)}
+            />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={moreItems}
+            />
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -671,9 +692,11 @@ export function CustomerQueriesSection({
                   type="search"
                   label="Search Inquiries"
                   placeholder="Subject, customer, question..."
+                  startIcon={<Icon icon="search" />}
                   value={searchInput}
                   onChange={setSearchInput}
                   hasClear
+                  width={240}
                 />
               </HStack>
 
@@ -766,9 +789,11 @@ export function CustomerQueriesSection({
                   type="search"
                   label="Search FAQ Catalog"
                   placeholder="Filter topics, questions, answers..."
+                  startIcon={<Icon icon="search" />}
                   value={faqSearchInput}
                   onChange={setFaqSearchInput}
                   hasClear
+                  width={260}
                 />
               </HStack>
 

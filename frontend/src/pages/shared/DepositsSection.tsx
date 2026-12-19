@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -10,6 +11,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -254,7 +256,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     {
       key: 'orderId',
       header: 'Order ID',
-      width: pixel(205),
+      width: pixel(195),
       renderCell: (row) => <CopyableId value={row.orderId} label="Order ID" />,
     },
     {
@@ -265,8 +267,8 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     },
     {
       key: 'status',
-      header: 'Deposit Status',
-      width: proportional(1.3, { minWidth: 160 }),
+      header: 'Status',
+      width: proportional(1.3, { minWidth: 155 }),
       renderCell: (row) => (
         <StatusLabel
           variant={depositStatusVariant(row.status)}
@@ -277,21 +279,21 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     {
       key: 'requiredAmount',
       header: 'Required',
-      width: pixel(105),
+      width: pixel(100),
       align: 'end',
       renderCell: (row) => <Text hasTabularNumbers>{formatUsd(row.requiredAmount)}</Text>,
     },
     {
       key: 'collectedAmount',
       header: 'Collected',
-      width: pixel(105),
+      width: pixel(100),
       align: 'end',
       renderCell: (row) => <Text hasTabularNumbers>{formatUsd(row.collectedAmount)}</Text>,
     },
     {
       key: 'actionSummary',
       header: 'Action Due',
-      width: pixel(150),
+      width: pixel(145),
       renderCell: (row) => {
         if (!row.needsReconciliation && row.orderStatus === 'Feasible' && !row.accountId && row.remainingToCollect > 0) {
           return <Text weight="semibold" hasTabularNumbers>{`Collect ${formatUsd(row.remainingToCollect)}`}</Text>;
@@ -312,29 +314,57 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     {
       key: 'actions',
       header: 'Actions',
-      width: customer ? pixel(105) : pixel(200),
+      width: customer ? pixel(115) : pixel(165),
       align: 'end',
       renderCell: (row) => {
         const rowActions = getDepositActions(row, role);
         const primaryAct = rowActions.find(
           a => a.value === 'Collection' || a.value === 'Refund' || a.value === 'Reconciliation',
         );
-        return (
-          <HStack gap={2} hAlign="end" vAlign="center" wrap="nowrap">
-            {primaryAct && (
-              <Button
-                size="sm"
-                variant="primary"
-                label={primaryAct.value === 'Collection' ? 'Collect' : primaryAct.value === 'Refund' ? 'Refund' : 'Reconcile'}
-                isDisabled={busy}
-                onClick={() => openActionDialogForRecord(row, primaryAct.value)}
-              />
-            )}
+        if (!primaryAct) {
+          return (
             <Button
               size="sm"
               variant={selected === row.orderId ? 'secondary' : 'ghost'}
               label={selected === row.orderId ? 'Viewing' : 'Details'}
               onClick={() => selectRecord(row.orderId)}
+            />
+          );
+        }
+
+        const secondaryCashActions = rowActions.filter(
+          a => a.value !== primaryAct.value && a.value !== 'Cancel',
+        );
+        const moreItems: DropdownMenuOption[] = [
+          ...secondaryCashActions.map(act => ({
+            id: act.value,
+            label: act.label,
+            isDisabled: busy,
+            onClick: () => openActionDialogForRecord(row, act.value),
+          })),
+          ...(secondaryCashActions.length > 0 ? [{ type: 'divider' as const }] : []),
+          {
+            id: 'details',
+            label: selected === row.orderId ? 'Viewing Details' : 'View Details',
+            onClick: () => selectRecord(row.orderId),
+          },
+        ];
+
+        return (
+          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="primary"
+              label={primaryAct.value === 'Collection' ? 'Collect' : primaryAct.value === 'Refund' ? 'Refund' : 'Reconcile'}
+              isDisabled={busy}
+              onClick={() => openActionDialogForRecord(row, primaryAct.value)}
+            />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={moreItems}
             />
           </HStack>
         );
@@ -408,8 +438,11 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
           {!loading && visibleRecords.length > 0 && (
             <VStack gap={3}>
               <ServerTruncationBanner shown={records.length} total={serverTotal} entityLabel="deposit records" />
-              <Table
+              <Table<DepositRow>
                 aria-label="Security Deposits"
+                density="compact"
+                dividers="rows"
+                hasHover
                 idKey="id"
                 columns={columns}
                 data={rows}

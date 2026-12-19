@@ -8,6 +8,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -15,6 +16,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Switch } from '@astryxdesign/core/Switch';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -379,8 +381,8 @@ export function ProductsSection({
   const columns: TableColumn<ProductRow>[] = [
     {
       key: 'name',
-      header: 'Product Name',
-      width: proportional(1.4, { minWidth: 160 }),
+      header: 'Product',
+      width: proportional(1.5, { minWidth: 160 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.name}</Text>
@@ -392,8 +394,8 @@ export function ProductsSection({
     },
     {
       key: 'quantityInStock',
-      header: 'Stock in Hand',
-      width: pixel(140),
+      header: 'Stock',
+      width: pixel(130),
       renderCell: (row) => {
         const stock = row.quantityInStock ?? 0;
         const isLow = stock < 10;
@@ -410,8 +412,8 @@ export function ProductsSection({
     },
     {
       key: 'allocations',
-      header: 'Demand vs Stock',
-      width: pixel(170),
+      header: 'Allocations',
+      width: pixel(160),
       renderCell: (row) => {
         const stats = equipmentStats[row.id];
         const pending = stats?.pendingAllocations ?? 0;
@@ -434,8 +436,9 @@ export function ProductsSection({
     },
     {
       key: 'replacementPrice',
-      header: 'Replacement Price',
-      width: pixel(150),
+      header: 'Replacement',
+      width: pixel(130),
+      align: 'end',
       renderCell: (row) => (
         <Text weight="semibold" hasTabularNumbers>
           {formatUsd(row.replacementPrice ?? 0)}
@@ -445,7 +448,7 @@ export function ProductsSection({
     {
       key: 'active',
       header: 'Status',
-      width: pixel(150),
+      width: pixel(145),
       renderCell: (row) => (
         <HStack gap={2} vAlign="center" wrap="nowrap">
           <Switch
@@ -469,25 +472,41 @@ export function ProductsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(170),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Edit"
-            onClick={() => openEditDialog(row)}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            label="Archive"
-            isDisabled={!row.active || togglingId === row.id}
-            onClick={() => setArchivingProduct(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const menuItems: DropdownMenuOption[] = row.active
+          ? [
+              {
+                id: 'archive',
+                label: 'Archive',
+                variant: 'destructive',
+                isDisabled: !row.active || togglingId === row.id,
+                onClick: () => setArchivingProduct(row),
+              },
+            ]
+          : [];
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Edit"
+              onClick={() => openEditDialog(row)}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 

@@ -6,6 +6,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -13,6 +14,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -56,6 +58,7 @@ export interface PlanChangesSectionProps {
   refreshTrigger: number;
   onCountChange: (count: number | null) => void;
   onRefreshingChange: (refreshing: boolean) => void;
+  hidePricing?: boolean;
 }
 
 const STATUS_FILTER_OPTIONS = [
@@ -91,6 +94,7 @@ export function PlanChangesSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
+  hidePricing = false,
 }: PlanChangesSectionProps): JSX.Element {
   const toast = useToast();
 
@@ -401,14 +405,14 @@ export function PlanChangesSection({
   const columns: TableColumn<PlanChangeRow>[] = [
     {
       key: 'id',
-      header: 'Req ID',
-      width: pixel(84),
+      header: 'ID',
+      width: pixel(72),
       renderCell: (row) => <Code>{`#${row.id}`}</Code>,
     },
     {
       key: 'connection',
-      header: 'Connection & Customer',
-      width: proportional(1.5, { minWidth: 245 }),
+      header: 'Connection',
+      width: proportional(1.5, { minWidth: 230 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           {row.accountId ? (
@@ -425,7 +429,7 @@ export function PlanChangesSection({
     },
     {
       key: 'plans',
-      header: 'Plan Transition',
+      header: 'Plan Change',
       width: proportional(1.8, { minWidth: 210 }),
       renderCell: (row) => {
         const currentPrice = formatPlanPriceWithCycle(
@@ -440,7 +444,9 @@ export function PlanChangesSection({
           return (
             <VStack gap={0.5}>
               <Text weight="medium">
-                {`Applied: ${row.targetPlanName} (${targetPrice})`}
+                {hidePricing
+                  ? `Applied: ${row.targetPlanName}`
+                  : `Applied: ${row.targetPlanName} (${targetPrice})`}
               </Text>
               <Token size="sm" color="green" label="Active Plan Updated" />
             </VStack>
@@ -449,10 +455,14 @@ export function PlanChangesSection({
         return (
           <VStack gap={0.5}>
             <Text type="supporting">
-              {`Current: ${row.currentPlanName} (${currentPrice})`}
+              {hidePricing
+                ? `Current: ${row.currentPlanName}`
+                : `Current: ${row.currentPlanName} (${currentPrice})`}
             </Text>
             <Text weight="medium">
-              {`Target: ${row.targetPlanName} (${targetPrice})`}
+              {hidePricing
+                ? `Target: ${row.targetPlanName}`
+                : `Target: ${row.targetPlanName} (${targetPrice})`}
             </Text>
           </VStack>
         );
@@ -461,13 +471,13 @@ export function PlanChangesSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(120),
+      width: pixel(110),
       renderCell: (row) => renderPlanChangeStatus(row.status),
     },
     {
       key: 'note',
       header: 'Note',
-      width: proportional(1.2, { minWidth: 150 }),
+      width: proportional(1.2, { minWidth: 145 }),
       renderCell: (row) => (
         <Text type="supporting" maxLines={2}>
           {row.note || '—'}
@@ -477,7 +487,7 @@ export function PlanChangesSection({
     {
       key: 'audit',
       header: 'Timeline',
-      width: pixel(195),
+      width: pixel(185),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text type="supporting">
@@ -495,43 +505,48 @@ export function PlanChangesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: roleMode !== 'retail' ? pixel(210) : pixel(110),
+      width: roleMode !== 'retail' ? pixel(155) : pixel(115),
       align: 'end',
       renderCell: (row) => {
-        if (roleMode !== 'retail') {
-          if (row.status === 'Pending') {
-            return (
-              <HStack gap={1.5} hAlign="end" wrap="nowrap">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label="Approve"
-                  onClick={() => {
-                    setReviewError(null);
-                    setApproveTarget(row);
-                  }}
-                />
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  label="Reject"
-                  onClick={() => {
-                    setReviewError(null);
-                    setRejectNote('');
-                    setRejectTarget(row);
-                  }}
-                />
-              </HStack>
-            );
-          }
+        if (roleMode !== 'retail' && row.status === 'Pending') {
+          const moreItems: DropdownMenuOption[] = [
+            {
+              id: 'details',
+              label: 'View Details',
+              onClick: () => setDetailTarget(row),
+            },
+            { type: 'divider' },
+            {
+              id: 'reject',
+              label: 'Reject',
+              variant: 'destructive',
+              isDisabled: reviewLoading,
+              onClick: () => {
+                setReviewError(null);
+                setRejectNote('');
+                setRejectTarget(row);
+              },
+            },
+          ];
+
           return (
-            <HStack gap={1.5} hAlign="end" wrap="nowrap">
-              <Token size="sm" color="gray" label="Reviewed" />
+            <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
               <Button
                 size="sm"
+                variant="primary"
+                label="Approve"
+                isDisabled={reviewLoading}
+                onClick={() => {
+                  setReviewError(null);
+                  setApproveTarget(row);
+                }}
+              />
+              <MoreMenu
+                size="sm"
                 variant="ghost"
-                label="Details"
-                onClick={() => setDetailTarget(row)}
+                alignment="end"
+                label="More actions"
+                items={moreItems}
               />
             </HStack>
           );
@@ -540,7 +555,7 @@ export function PlanChangesSection({
         return (
           <Button
             size="sm"
-            variant="ghost"
+            variant="secondary"
             label="Details"
             onClick={() => setDetailTarget(row)}
           />
@@ -566,9 +581,11 @@ export function PlanChangesSection({
               type="search"
               label="Search Requests"
               placeholder="Account ID, customer, plan, note..."
+              startIcon={<Icon icon="search" />}
               value={searchInput}
               onChange={setSearchInput}
               hasClear
+              width={260}
             />
           </HStack>
 
@@ -813,7 +830,11 @@ export function PlanChangesSection({
                       container="section"
                       collapsible={false}
                       title="Active Plan Update"
-                      description={`Approving updates the connection's active plan to ${approveTarget.targetPlanName} (${formatPlanPriceWithCycle(approveTarget.targetPlanPrice, plansById.get(approveTarget.targetPlanId)?.validityMonths)}) and logs an order event.`}
+                      description={
+                        hidePricing
+                          ? `Approving updates the connection's active plan to ${approveTarget.targetPlanName} and logs an order event.`
+                          : `Approving updates the connection's active plan to ${approveTarget.targetPlanName} (${formatPlanPriceWithCycle(approveTarget.targetPlanPrice, plansById.get(approveTarget.targetPlanId)?.validityMonths)}) and logs an order event.`
+                      }
                     />
                     <MetadataList columns={2}>
                       <MetadataListItem label="Account ID">
@@ -823,10 +844,14 @@ export function PlanChangesSection({
                         {approveTarget.customerName}
                       </MetadataListItem>
                       <MetadataListItem label="Current Plan">
-                        {`${approveTarget.currentPlanName} (${formatPlanPriceWithCycle(approveTarget.currentPlanPrice, plansById.get(approveTarget.currentPlanId)?.validityMonths)})`}
+                        {hidePricing
+                          ? approveTarget.currentPlanName
+                          : `${approveTarget.currentPlanName} (${formatPlanPriceWithCycle(approveTarget.currentPlanPrice, plansById.get(approveTarget.currentPlanId)?.validityMonths)})`}
                       </MetadataListItem>
                       <MetadataListItem label="Target Plan">
-                        {`${approveTarget.targetPlanName} (${formatPlanPriceWithCycle(approveTarget.targetPlanPrice, plansById.get(approveTarget.targetPlanId)?.validityMonths)})`}
+                        {hidePricing
+                          ? approveTarget.targetPlanName
+                          : `${approveTarget.targetPlanName} (${formatPlanPriceWithCycle(approveTarget.targetPlanPrice, plansById.get(approveTarget.targetPlanId)?.validityMonths)})`}
                       </MetadataListItem>
                       <MetadataListItem label="Request Note">
                         {approveTarget.note || '—'}
@@ -993,10 +1018,14 @@ export function PlanChangesSection({
                       <ServiceTypeToken type={detailTarget.serviceType as ServiceTypeCode} />
                     </MetadataListItem>
                     <MetadataListItem label="Current Plan">
-                      {`${detailTarget.currentPlanName} (${formatPlanPriceWithCycle(detailTarget.currentPlanPrice, plansById.get(detailTarget.currentPlanId)?.validityMonths)})`}
+                      {hidePricing
+                        ? detailTarget.currentPlanName
+                        : `${detailTarget.currentPlanName} (${formatPlanPriceWithCycle(detailTarget.currentPlanPrice, plansById.get(detailTarget.currentPlanId)?.validityMonths)})`}
                     </MetadataListItem>
                     <MetadataListItem label="Target Plan">
-                      {`${detailTarget.targetPlanName} (${formatPlanPriceWithCycle(detailTarget.targetPlanPrice, plansById.get(detailTarget.targetPlanId)?.validityMonths)})`}
+                      {hidePricing
+                        ? detailTarget.targetPlanName
+                        : `${detailTarget.targetPlanName} (${formatPlanPriceWithCycle(detailTarget.targetPlanPrice, plansById.get(detailTarget.targetPlanId)?.validityMonths)})`}
                     </MetadataListItem>
                     <MetadataListItem label="Requested At">
                       <Timestamp value={detailTarget.requestedAt} format="date_time" />

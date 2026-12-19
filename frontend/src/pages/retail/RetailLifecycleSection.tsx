@@ -281,7 +281,7 @@ export function RetailLifecycleSection({
     {
       key: 'timelineAction',
       header: 'Overview',
-      width: pixel(140),
+      width: pixel(165),
       align: 'end',
       renderCell: (row) => (
         <Button

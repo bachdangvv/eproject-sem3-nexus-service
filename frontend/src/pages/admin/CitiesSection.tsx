@@ -223,20 +223,20 @@ export function CitiesSection({
   const columns: TableColumn<CityRow>[] = [
     {
       key: 'code',
-      header: 'City Code',
-      width: pixel(145),
+      header: 'Code',
+      width: pixel(130),
       renderCell: (row) => <CopyableId value={row.code} label="City Code" />,
     },
     {
       key: 'name',
-      header: 'City Name',
+      header: 'City',
       width: proportional(1, { minWidth: 160 }),
       renderCell: (row) => <Text weight="semibold">{row.name}</Text>,
     },
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(110),
+      width: pixel(96),
       align: 'end',
       renderCell: (row) => (
         <Button

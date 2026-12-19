@@ -9,6 +9,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
@@ -19,6 +20,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { Link } from '@astryxdesign/core/Link';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -547,14 +549,14 @@ export function DocumentsSection({
   const columns: TableColumn<DocumentRow>[] = [
     {
       key: 'id',
-      header: 'Doc ID',
-      width: pixel(84),
+      header: 'ID',
+      width: pixel(72),
       renderCell: (row) => <Code>{`#${row.id}`}</Code>,
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.4, { minWidth: 200 }),
+      width: proportional(1.2, { minWidth: 185 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.customerName}</Text>
@@ -568,7 +570,7 @@ export function DocumentsSection({
     {
       key: 'documentType',
       header: 'Type',
-      width: pixel(155),
+      width: pixel(145),
       renderCell: (row) => (
         <Token
           size="sm"
@@ -579,8 +581,8 @@ export function DocumentsSection({
     },
     {
       key: 'title',
-      header: 'Title & Reference',
-      width: proportional(1.8, { minWidth: 210 }),
+      header: 'Document',
+      width: proportional(1.8, { minWidth: 200 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="medium">{row.title}</Text>
@@ -593,13 +595,13 @@ export function DocumentsSection({
     {
       key: 'year',
       header: 'Year',
-      width: pixel(80),
+      width: pixel(70),
       renderCell: (row) => <Code>{String(row.year)}</Code>,
     },
     {
       key: 'cityCode',
       header: 'City',
-      width: pixel(140),
+      width: pixel(135),
       renderCell: (row) => {
         const cityName = cityNameMap.get(row.cityCode);
         return (
@@ -614,7 +616,7 @@ export function DocumentsSection({
     {
       key: 'uploaded',
       header: 'Archived',
-      width: pixel(180),
+      width: pixel(165),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Timestamp value={row.uploadedAt} format="date_time" />
@@ -627,37 +629,58 @@ export function DocumentsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(210),
+      width: pixel(160),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-          {row.hasStoredFile && (
-            <>
-              <Link href={getDocumentDownloadUrl(row.id)} download isStandalone>
-                Download
-              </Link>
-              <Button
-                size="sm"
-                variant="secondary"
-                label="Preview"
-                onClick={() =>
-                  window.open(
-                    getDocumentDownloadUrl(row.id, true),
-                    '_blank',
-                    'noopener,noreferrer',
-                  )
-                }
-              />
-            </>
-          )}
-          <Button
-            size="sm"
-            variant={row.hasStoredFile ? 'ghost' : 'secondary'}
-            label="Inspect"
-            onClick={() => setDetailTarget(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        if (!row.hasStoredFile) {
+          return (
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Inspect"
+              onClick={() => setDetailTarget(row)}
+            />
+          );
+        }
+
+        const moreItems: DropdownMenuOption[] = [
+          {
+            id: 'download',
+            label: 'Download File',
+            href: getDocumentDownloadUrl(row.id),
+            rel: 'external',
+          },
+          {
+            id: 'inspect',
+            label: 'Inspect Details',
+            onClick: () => setDetailTarget(row),
+          },
+        ];
+
+        return (
+          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Preview"
+              onClick={() =>
+                window.open(
+                  getDocumentDownloadUrl(row.id, true),
+                  '_blank',
+                  'noopener,noreferrer',
+                )
+              }
+            />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={moreItems}
+            />
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -692,7 +715,7 @@ export function DocumentsSection({
             />
           </HStack>
 
-          <HStack gap={2} vAlign="center" wrap="wrap">
+          <HStack gap={3} vAlign="center" wrap="wrap">
             {hasActiveFilters && (
               <Button
                 size="sm"

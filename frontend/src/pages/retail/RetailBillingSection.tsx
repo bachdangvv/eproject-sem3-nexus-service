@@ -262,13 +262,13 @@ export function RetailBillingSection({
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(245),
+      width: pixel(220),
       renderCell: (r: RetailBillingRow) => <CopyableId value={r.accountId} label="Account ID" />,
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.5),
+      width: proportional(1.5, { minWidth: 150 }),
       renderCell: (r: RetailBillingRow) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{r.customerName}</Text>
@@ -278,8 +278,8 @@ export function RetailBillingSection({
     },
     {
       key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.5),
+      header: 'Plan',
+      width: proportional(1.4, { minWidth: 150 }),
       renderCell: (r: RetailBillingRow) => (
         <VStack gap={0.5}>
           <Text>{r.planName}</Text>
@@ -293,14 +293,16 @@ export function RetailBillingSection({
     },
     {
       key: 'amount',
-      header: 'Total Invoiced',
-      width: pixel(120),
+      header: 'Invoiced',
+      width: pixel(110),
+      align: 'end',
       renderCell: (r: RetailBillingRow) => <Text weight="semibold">{formatUsd(r.totalAmount ?? r.amount)}</Text>,
     },
     {
       key: 'due',
-      header: 'Balance Due',
-      width: pixel(120),
+      header: 'Due',
+      width: pixel(110),
+      align: 'end',
       renderCell: (r: RetailBillingRow) => {
         const due = r.dueAmount ?? (r.status === 'Paid' ? 0 : r.amount);
         return (
@@ -313,13 +315,13 @@ export function RetailBillingSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(130),
+      width: pixel(125),
       renderCell: (r: RetailBillingRow) => <BillingStatusPill status={r.status} />,
     },
     {
       key: 'paidAt',
       header: 'Last Payment',
-      width: pixel(140),
+      width: pixel(130),
       renderCell: (r: RetailBillingRow) => {
         const at = lastPaymentAt(r);
         return at ? (
@@ -332,18 +334,21 @@ export function RetailBillingSection({
     {
       key: 'actions',
       header: 'Action',
-      width: pixel(180),
+      width: pixel(120),
       align: 'end',
-      renderCell: (r: RetailBillingRow) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="View & Collect"
-            onClick={() => void handleOpenAccount(r)}
-          />
-        </HStack>
-      ),
+      renderCell: (r: RetailBillingRow) => {
+        const isCollectible = r.status === 'Unpaid' || r.status === 'PartiallyPaid';
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label={isCollectible ? 'Collect' : 'View'}
+              onClick={() => void handleOpenAccount(r)}
+            />
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -355,14 +360,15 @@ export function RetailBillingSection({
   return (
     <VStack gap={4}>
       <Card padding={4}>
-        <HStack gap={4} wrap="wrap" vAlign="end">
-          <HStack gap={3} wrap="wrap">
+        <HStack hAlign="between" gap={4} wrap="wrap" vAlign="end">
+          <HStack gap={3} wrap="wrap" vAlign="end">
             <TextInput
               type="search"
               label="Search Connected Accounts"
               placeholder="Search by Account ID, Order ID, customer, phone, or city..."
               startIcon={<Icon icon="search" />}
               hasClear
+              width={280}
               value={searchQuery}
               onChange={setSearchQuery}
             />

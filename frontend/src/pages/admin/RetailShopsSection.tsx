@@ -8,6 +8,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -15,6 +16,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -395,14 +397,14 @@ export function RetailShopsSection({
   const columns: TableColumn<RetailShopRow>[] = [
     {
       key: 'code',
-      header: 'Outlet Code',
-      width: pixel(205),
+      header: 'Code',
+      width: pixel(175),
       renderCell: (row) => <CopyableId value={row.code} label="Code" />,
     },
     {
       key: 'name',
-      header: 'Shop Name',
-      width: proportional(1.5, { minWidth: 170 }),
+      header: 'Outlet',
+      width: proportional(1.5, { minWidth: 165 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.name}</Text>
@@ -415,13 +417,13 @@ export function RetailShopsSection({
     {
       key: 'address',
       header: 'Address',
-      width: proportional(2.0, { minWidth: 200 }),
+      width: proportional(2.0, { minWidth: 190 }),
       renderCell: (row) => <Text type="supporting">{row.address}</Text>,
     },
     {
       key: 'phone',
-      header: 'Phone Contact',
-      width: pixel(150),
+      header: 'Phone',
+      width: pixel(140),
       renderCell: (row) => (
         <Text type="body" hasTabularNumbers>
           {row.phone}
@@ -431,7 +433,7 @@ export function RetailShopsSection({
     {
       key: 'active',
       header: 'Status',
-      width: pixel(140),
+      width: pixel(135),
       renderCell: (row) => (
         <HStack gap={2} vAlign="center" wrap="nowrap">
           <Switch
@@ -453,25 +455,39 @@ export function RetailShopsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(160),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Edit"
-            onClick={() => openEditDialog(row)}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            label="Delete"
-            isDisabled={togglingId === row.id}
-            onClick={() => setDeletingShop(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'delete',
+            label: 'Delete',
+            variant: 'destructive',
+            isDisabled: togglingId === row.id,
+            onClick: () => setDeletingShop(row),
+          },
+        ];
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Edit"
+              onClick={() => openEditDialog(row)}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 
