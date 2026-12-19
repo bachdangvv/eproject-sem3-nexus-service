@@ -3,8 +3,14 @@ import type { ConnectionType, ServicePlan } from '../types/nexus';
 export const SERVICE_TAX_RATE = 0.1224; // 12.24% government service tax
 
 export const EXTRA_CABLE_ITEM_NAME = 'Extra Cable Pulling';
+export const FREE_CABLE_ALLOWANCE_METERS = 100;
 export const EXTRA_CABLE_RATE_PER_10M_USD = 1;
 export const EXTRA_CABLE_RATE_PER_METER_USD = 0.1; // $1.00 per 10m, pro-rated
+
+export function computeBillableExtraCableMeters(distanceMeters: number): number {
+  if (!Number.isFinite(distanceMeters) || distanceMeters <= FREE_CABLE_ALLOWANCE_METERS) return 0;
+  return Math.round(((distanceMeters - FREE_CABLE_ALLOWANCE_METERS) + Number.EPSILON) * 100) / 100;
+}
 
 export function computeExtraCableFee(meters: number): number {
   if (!Number.isFinite(meters) || meters <= 0) return 0;

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+  FREE_CABLE_ALLOWANCE_METERS,
   computeAdvanceQuote,
   computeBillAmounts,
+  computeBillableExtraCableMeters,
   computeExtraCableFee,
   getBulkDiscountPercent,
 } from '../src/data/tariffs.ts';
@@ -101,4 +103,16 @@ test('computeExtraCableFee calculates $1 per 10m pro-rated ($0.10/m) and guards 
   assert.equal(computeExtraCableFee(13), 1.3);
   assert.equal(computeExtraCableFee(25.5), 2.55);
   assert.equal(computeExtraCableFee(12.55), 1.26);
+});
+
+test('computeBillableExtraCableMeters deducts the 100m free allowance cleanly', () => {
+  assert.equal(FREE_CABLE_ALLOWANCE_METERS, 100);
+  assert.equal(computeBillableExtraCableMeters(0), 0);
+  assert.equal(computeBillableExtraCableMeters(-10), 0);
+  assert.equal(computeBillableExtraCableMeters(Number.NaN), 0);
+  assert.equal(computeBillableExtraCableMeters(85), 0);
+  assert.equal(computeBillableExtraCableMeters(100), 0);
+  assert.equal(computeBillableExtraCableMeters(120), 20);
+  assert.equal(computeBillableExtraCableMeters(113.5), 13.5);
+  assert.equal(computeExtraCableFee(computeBillableExtraCableMeters(120)), 2);
 });

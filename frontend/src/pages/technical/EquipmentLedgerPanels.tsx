@@ -3,11 +3,13 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -92,13 +94,13 @@ export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number })
     {
       key: 'createdAt',
       header: 'Timestamp (UTC)',
-      width: pixel(165),
+      width: pixel(175),
       renderCell: (m) => <Timestamp value={m.createdAt} format="date_time" timezoneID="UTC" isTimezoneShown />,
     },
     {
       key: 'productName',
       header: 'Product / Serial',
-      width: proportional(1.5),
+      width: proportional(1.5, { minWidth: 180 }),
       renderCell: (m) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{m.productName}</Text>
@@ -109,7 +111,7 @@ export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number })
     {
       key: 'movementType',
       header: 'Movement',
-      width: pixel(120),
+      width: pixel(140),
       renderCell: (m) => (
         <Token
           size="sm"
@@ -122,12 +124,13 @@ export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number })
       key: 'quantityAfter',
       header: 'Stock After',
       width: pixel(95),
-      renderCell: (m) => <Text weight="semibold">{m.quantityAfter}</Text>,
+      align: 'end',
+      renderCell: (m) => <Text weight="semibold" hasTabularNumbers>{m.quantityAfter}</Text>,
     },
     {
       key: 'referenceId',
       header: 'Reference & Note',
-      width: proportional(1.6),
+      width: proportional(1.6, { minWidth: 200 }),
       renderCell: (m) => (
         <VStack gap={0.5}>
           <Text>{m.referenceType}: {m.referenceId}</Text>
@@ -338,13 +341,13 @@ export function EquipmentAssignmentsPanel({
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(180),
+      width: pixel(205),
       renderCell: (a) => <CopyableId value={a.accountId} />,
     },
     {
       key: 'productName',
       header: 'Equipment / Serial',
-      width: proportional(1.5),
+      width: proportional(1.5, { minWidth: 180 }),
       renderCell: (a) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{a.productName} × {a.quantity}</Text>
@@ -355,7 +358,7 @@ export function EquipmentAssignmentsPanel({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(110),
+      width: pixel(105),
       renderCell: (a) => (
         <Token
           size="sm"
@@ -367,7 +370,7 @@ export function EquipmentAssignmentsPanel({
     {
       key: 'assignedAt',
       header: 'Assigned / Returned',
-      width: proportional(1.4),
+      width: proportional(1.4, { minWidth: 190 }),
       renderCell: (a) => (
         <VStack gap={0.5}>
           <Text type="supporting">Assigned <Timestamp value={a.assignedAt} format="date" />{a.assignedByUsername ? ` by ${a.assignedByUsername}` : ''}</Text>
@@ -379,10 +382,36 @@ export function EquipmentAssignmentsPanel({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(165),
-      renderCell: (a) =>
-        a.status === 'Assigned' ? (
-          <HStack gap={1.5}>
+      width: pixel(150),
+      align: 'end',
+      renderCell: (a) => {
+        if (a.status !== 'Assigned') {
+          return <Text type="supporting">—</Text>;
+        }
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'replace',
+            label: 'Replace',
+            onClick: () => {
+              const activeMatch = equipment.find((e) => e.active && e.id === a.productId);
+              setReplacingItem(a);
+              setNewProductId(activeMatch ? String(activeMatch.id) : '');
+              setNewSerialNumber('');
+              setReplacementFee(
+                String(
+                  activeMatch?.replacementPrice ??
+                    equipment.find((e) => e.id === a.productId)?.replacementPrice ??
+                    0,
+                ),
+              );
+              setRestockOld(false);
+              setReplaceNote('');
+              setDialogError(null);
+            },
+          },
+        ];
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
             <Button
               size="sm"
               variant="secondary"
@@ -394,31 +423,16 @@ export function EquipmentAssignmentsPanel({
                 setDialogError(null);
               }}
             />
-            <Button
+            <MoreMenu
               size="sm"
-              variant="primary"
-              label="Replace"
-              onClick={() => {
-                const activeMatch = equipment.find((e) => e.active && e.id === a.productId);
-                setReplacingItem(a);
-                setNewProductId(activeMatch ? String(activeMatch.id) : '');
-                setNewSerialNumber('');
-                setReplacementFee(
-                  String(
-                    activeMatch?.replacementPrice ??
-                      equipment.find((e) => e.id === a.productId)?.replacementPrice ??
-                      0,
-                  ),
-                );
-                setRestockOld(false);
-                setReplaceNote('');
-                setDialogError(null);
-              }}
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={menuItems}
             />
           </HStack>
-        ) : (
-          <Text type="supporting">—</Text>
-        ),
+        );
+      },
     },
   ];
 
@@ -429,7 +443,7 @@ export function EquipmentAssignmentsPanel({
           <Badge variant="neutral" label={`${items.length} assignments`} />
           <Text type="supporting">Track hardware allocated per Connection with return, restock, and replacement billing.</Text>
         </HStack>
-        <HStack gap={2} wrap="wrap">
+        <HStack gap={2} vAlign="end" wrap="wrap">
           <TextInput
             label="Filter by Account ID"
             placeholder="e.g. B101000000000001"

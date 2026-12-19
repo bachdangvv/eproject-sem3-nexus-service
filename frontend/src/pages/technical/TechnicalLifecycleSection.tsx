@@ -69,6 +69,7 @@ export function TechnicalLifecycleSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
+  hidePricing = false,
 }: TechnicalSectionProps): JSX.Element {
   const toast = useToast();
 
@@ -257,9 +258,10 @@ export function TechnicalLifecycleSection({
         note: terminateNote.trim() || undefined,
       });
       if (!isMountedRef.current) return;
-      const refundNotice = updated.refundAmount !== null
-        ? `Refund: ${formatUsd(updated.refundAmount)} (${updated.refundStatus})`
-        : 'Terminated';
+      const refundNotice =
+        !hidePricing && updated.refundAmount !== null
+          ? `Refund: ${formatUsd(updated.refundAmount)} (${updated.refundStatus})`
+          : 'Terminated';
       toast({ body: `Connection ${updated.accountId} permanently terminated. ${refundNotice}` });
       setTerminateTarget(null);
       void fetchConnections({ q: debouncedSearch, status: statusFilter, serviceType: serviceFilter, fromDate, toDate, overdueOnly }, true);
@@ -323,7 +325,11 @@ export function TechnicalLifecycleSection({
             <StatusLabel variant="error" label="Terminated" />
           )}
           {row.isOverdue && (
-            <Token size="sm" color="red" label={`Overdue ${formatUsd(row.overdueAmount ?? 0)}`} />
+            <Token
+              size="sm"
+              color="red"
+              label={hidePricing ? 'Overdue' : `Overdue ${formatUsd(row.overdueAmount ?? 0)}`}
+            />
           )}
         </VStack>
       ),
@@ -349,7 +355,11 @@ export function TechnicalLifecycleSection({
           const amount = row.refundAmount !== null && row.refundAmount !== undefined ? row.refundAmount : 0;
           return (
             <VStack gap={0.5}>
-              <Text weight="semibold">Refund: {formatUsd(amount)} ({row.refundStatus || 'None'})</Text>
+              <Text weight="semibold">
+                {hidePricing
+                  ? `Refund Status: ${row.refundStatus || 'None'}`
+                  : `Refund: ${formatUsd(amount)} (${row.refundStatus || 'None'})`}
+              </Text>
               {row.terminatedAt && (
                 <Text type="supporting">
                   <Timestamp value={row.terminatedAt} format="date_time" />
@@ -801,11 +811,11 @@ export function TechnicalLifecycleSection({
                         <MetadataListItem label="Connection Type">
                           <ServiceTypeToken type={terminateTarget.type as ServiceTypeCode} />
                         </MetadataListItem>
-                        <MetadataListItem label="Verified Held Deposit">
+                        <MetadataListItem label={hidePricing ? 'Deposit Settlement' : 'Verified Held Deposit'}>
                           <Text weight="semibold">
-                            {formatUsd(
-                              terminateTarget.deposit?.balance ?? 0,
-                            )}
+                            {hidePricing
+                              ? 'Billing Handles Separately'
+                              : formatUsd(terminateTarget.deposit?.balance ?? 0)}
                           </Text>
                         </MetadataListItem>
                         <MetadataListItem label="Unpaid Invoice Dues">

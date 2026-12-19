@@ -47,6 +47,7 @@ export function TechnicalOrdersSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
+  hidePricing = false,
 }: TechnicalSectionProps): JSX.Element {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [serverTotal, setServerTotal] = useState<number | null>(null);
@@ -420,6 +421,7 @@ export function TechnicalOrdersSection({
 
       <OrderWorkflowDrawer
         orderCode={workflowCode}
+        hidePricing={hidePricing}
         onClose={() => setWorkflowCode(null)}
       />
     </Card>

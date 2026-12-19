@@ -1,5 +1,5 @@
 /**
- * Tech Lead workspace portal covering Step 5 (Survey Report review & post-survey repricing with 12.24% tax),
+ * Tech Lead workspace portal covering Step 5 (Survey Report technical review),
  * Step 8 (Installation Report acceptance & Connection activation), Overdue lifecycle controls, orders, and plan changes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
@@ -9,22 +9,21 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { Section } from '@astryxdesign/core/Section';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
@@ -34,10 +33,8 @@ import {
   CopyableId,
   OrderStatusPill,
   ServiceTypeToken,
-  formatUsd,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
-import { SERVICE_TAX_RATE } from '../../data/tariffs';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
 import {
@@ -46,7 +43,11 @@ import {
   reviewSurveyReport,
 } from '../../services/orderWorkflowApi';
 import type { OrderWorkflowView, SurveyReportView } from '../../types/nexus';
-import { printInstallationReport, printSurveyReport } from '../../utils/printWorkflowReport';
+import {
+  printInstallationReport,
+  printSurveyReport,
+  stripPricingFromNote,
+} from '../../utils/printWorkflowReport';
 import { OrderWorkflowDrawer, WorkflowAttachmentPreview } from '../shared/OrderWorkflowDrawer';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 import { TechnicalLifecycleSection } from '../technical/TechnicalLifecycleSection';
@@ -55,22 +56,6 @@ import { TechnicalOrdersSection } from '../technical/TechnicalOrdersSection';
 export type TechLeadSection = 'surveys' | 'activations' | 'lifecycle' | 'orders' | 'plan-changes';
 
 type WorkflowQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
-
-const USD_AMOUNT_REGEX = /^\d+(\.\d{1,2})?$/;
-
-function parseNonNegativeUsd(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed || !USD_AMOUNT_REGEX.test(trimmed)) return null;
-  const num = Number(trimmed);
-  return Number.isFinite(num) && num >= 0 ? num : null;
-}
-
-function parseNonNegativeNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  return Number.isFinite(num) && num >= 0 ? num : null;
-}
 
 function isSurveyFeasible(r: SurveyReportView): boolean {
   return r.distanceOk && r.serverAvailable && r.landlineFeasible !== false;
@@ -124,9 +109,6 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const [reviewingSurveyOrder, setReviewingSurveyOrder] = useState<OrderWorkflowView | null>(null);
   const [surveyDecision, setSurveyDecision] = useState<'Approved' | 'RejectedForResurvey' | 'NotFeasible'>('Approved');
-  const [approvedEquipFee, setApprovedEquipFee] = useState('0');
-  const [approvedInstallFee, setApprovedInstallFee] = useState('0');
-  const [materialEdits, setMaterialEdits] = useState<Record<number, { qty: string; price: string }>>({});
   const [surveyReviewNote, setSurveyReviewNote] = useState('');
   const [submittingSurvey, setSubmittingSurvey] = useState(false);
   const [surveyReviewError, setSurveyReviewError] = useState<string | null>(null);
@@ -139,6 +121,8 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const submittingSurveyRef = useRef(false);
+  const submittingInstallRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -198,7 +182,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const handlePrintSurvey = useCallback(
     (wf: OrderWorkflowView, report: SurveyReportView) => {
-      if (!printSurveyReport(wf, report)) {
+      if (!printSurveyReport(wf, report, { hidePricing: true })) {
         toast({
           type: 'error',
           body: 'Pop-up blocked. Allow pop-ups for this site to print the survey report.',
@@ -210,7 +194,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
 
   const handlePrintInstallation = useCallback(
     (wf: OrderWorkflowView, report: OrderWorkflowView['installationReports'][number]) => {
-      if (!printInstallationReport(wf, report)) {
+      if (!printInstallationReport(wf, report, { hidePricing: true })) {
         toast({
           type: 'error',
           body: 'Pop-up blocked. Allow pop-ups for this site to print the installation report.',
@@ -225,13 +209,6 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     if (!latest) return;
     setReviewingSurveyOrder(wf);
     setSurveyDecision(isSurveyFeasible(latest) ? 'Approved' : 'NotFeasible');
-    setApprovedEquipFee(String(latest.proposedEquipmentFee ?? 0));
-    setApprovedInstallFee(String(latest.proposedInstallationFee ?? 0));
-    const edits: Record<number, { qty: string; price: string }> = {};
-    for (const m of latest.materials) {
-      edits[m.id] = { qty: String(m.approvedQuantity), price: String(m.approvedUnitPrice) };
-    }
-    setMaterialEdits(edits);
     setSurveyReviewNote('');
     setSurveyReviewError(null);
   };
@@ -248,25 +225,15 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     : null;
   const latestReviewFeasible = latestReviewSurvey ? isSurveyFeasible(latestReviewSurvey) : false;
 
-  const computedReprice = (() => {
-    const equip = Math.max(0, Number(approvedEquipFee) || 0);
-    const install = Math.max(0, Number(approvedInstallFee) || 0);
-    let matTotal = 0;
-    if (latestReviewSurvey) {
-      for (const m of latestReviewSurvey.materials) {
-        const edit = materialEdits[m.id];
-        const q = Math.max(0, Number(edit?.qty ?? m.approvedQuantity) || 0);
-        const p = Math.max(0, Number(edit?.price ?? m.approvedUnitPrice) || 0);
-        matTotal += Math.round(q * p * 100) / 100;
-      }
-    }
-    const subtotal = Math.round((equip + install + matTotal) * 100) / 100;
-    const tax = Math.round(subtotal * SERVICE_TAX_RATE * 100) / 100;
-    return { equip, install, matTotal, subtotal, tax, total: Math.round((subtotal + tax) * 100) / 100 };
-  })();
-
   const handleSubmitSurveyReview = async () => {
-    if (!reviewingSurveyOrder || !latestReviewSurvey) return;
+    if (
+      !reviewingSurveyOrder ||
+      !latestReviewSurvey ||
+      submittingSurveyRef.current ||
+      submittingSurvey
+    ) {
+      return;
+    }
     if (surveyDecision === 'Approved' && !isSurveyFeasible(latestReviewSurvey)) {
       setSurveyReviewError(
         'Cannot approve while Distance, Server, or required Dial-Up Landline check is FAIL.',
@@ -278,78 +245,43 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       return;
     }
 
-    let parsedEquipFee = 0;
-    let parsedInstallFee = 0;
-    let materialsPayload:
-      | Array<{ id: number; approvedQuantity: number; approvedUnitPrice: number }>
-      | undefined;
-
-    if (surveyDecision === 'Approved') {
-      const equip = parseNonNegativeUsd(approvedEquipFee);
-      if (equip === null) {
-        setSurveyReviewError('Approved Equipment Surcharge must be a valid non-negative USD amount (up to 2 decimals).');
-        return;
-      }
-      const install = parseNonNegativeUsd(approvedInstallFee);
-      if (install === null) {
-        setSurveyReviewError('Approved Installation Fee must be a valid non-negative USD amount (up to 2 decimals).');
-        return;
-      }
-      parsedEquipFee = equip;
-      parsedInstallFee = install;
-
-      materialsPayload = [];
-      for (const m of latestReviewSurvey.materials) {
-        const edit = materialEdits[m.id];
-        const qty = parseNonNegativeNumber(edit?.qty ?? String(m.approvedQuantity));
-        if (qty === null) {
-          setSurveyReviewError(`Approved quantity for "${m.itemName}" must be a valid non-negative number.`);
-          return;
-        }
-        const price = parseNonNegativeUsd(edit?.price ?? String(m.approvedUnitPrice));
-        if (price === null) {
-          setSurveyReviewError(`Approved unit price for "${m.itemName}" must be a valid non-negative USD amount (up to 2 decimals).`);
-          return;
-        }
-        materialsPayload.push({
-          id: m.id,
-          approvedQuantity: qty,
-          approvedUnitPrice: price,
-        });
-      }
-    }
-
+    submittingSurveyRef.current = true;
     setSubmittingSurvey(true);
     setSurveyReviewError(null);
     try {
       await reviewSurveyReport(reviewingSurveyOrder.order.code, {
         decision: surveyDecision,
-        approvedEquipmentFee: parsedEquipFee,
-        approvedInstallationFee: parsedInstallFee,
+        approvedEquipmentFee: surveyDecision === 'Approved' ? latestReviewSurvey.proposedEquipmentFee : 0,
+        approvedInstallationFee: surveyDecision === 'Approved' ? latestReviewSurvey.proposedInstallationFee : 0,
         reviewNote: surveyReviewNote.trim() || null,
-        materials: materialsPayload,
       });
+      if (!isMountedRef.current) return;
       toast({
         body:
           surveyDecision === 'Approved'
-            ? `Approved ${reviewingSurveyOrder.order.code} (Stage 2 total: ${formatUsd(computedReprice.total)} incl. 12.24% tax). Sent to Billing.`
+            ? `Approved ${reviewingSurveyOrder.order.code}. Sent to Billing.`
             : `Updated ${reviewingSurveyOrder.order.code} -> ${surveyDecision}.`,
       });
       setReviewingSurveyOrder(null);
       setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setSurveyReviewError(err instanceof Error ? err.message : 'Unable to submit survey review.');
     } finally {
-      setSubmittingSurvey(false);
+      submittingSurveyRef.current = false;
+      if (isMountedRef.current) {
+        setSubmittingSurvey(false);
+      }
     }
   };
 
   const handleSubmitInstallReview = async () => {
-    if (!reviewingInstallOrder) return;
+    if (!reviewingInstallOrder || submittingInstallRef.current || submittingInstall) return;
     if (installDecision === 'RejectedForRework' && !installReviewNote.trim()) {
       setInstallReviewError('Please enter rework instructions before returning this installation.');
       return;
     }
+    submittingInstallRef.current = true;
     setSubmittingInstall(true);
     setInstallReviewError(null);
     try {
@@ -357,6 +289,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         decision: installDecision,
         reviewNote: installReviewNote.trim() || null,
       });
+      if (!isMountedRef.current) return;
       toast({
         body:
           installDecision === 'Approved'
@@ -366,9 +299,13 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       setReviewingInstallOrder(null);
       setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setInstallReviewError(err instanceof Error ? err.message : 'Unable to submit installation review.');
     } finally {
-      setSubmittingInstall(false);
+      submittingInstallRef.current = false;
+      if (isMountedRef.current) {
+        setSubmittingInstall(false);
+      }
     }
   };
 
@@ -396,14 +333,14 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
           <Text weight="medium">{wf.order.request.customerName}</Text>
           <Text type="supporting">{wf.order.request.address}</Text>
           <Text type="supporting" hasTabularNumbers>
-            {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1} · Deposit ${formatUsd(wf.depositCollected)}/${formatUsd(wf.depositRequired)}`}
+            {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1}`}
           </Text>
         </VStack>
       ),
     },
     {
       key: 'details',
-      header: section === 'surveys' ? 'Survey Findings & Surcharges' : 'Installation & Handover',
+      header: section === 'surveys' ? 'Survey Report' : 'Installation & Handover',
       width: proportional(1.7, { minWidth: 240 }),
       renderCell: (wf) => {
         if (section === 'surveys') {
@@ -417,8 +354,8 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
               <Text type="supporting">
                 {`Distance ${latestSurvey.distanceOk ? 'OK' : 'FAIL'}${latestSurvey.distanceMeters != null ? ` (${latestSurvey.distanceMeters}m)` : ''} · Server ${latestSurvey.serverAvailable ? 'OK' : 'FAIL'}${latestSurvey.landlineFeasible !== null ? ` · Landline ${latestSurvey.landlineFeasible ? 'OK' : 'FAIL'}` : ''}`}
               </Text>
-              <Text type="supporting" hasTabularNumbers>
-                {`Equip ${formatUsd(latestSurvey.proposedEquipmentFee)} · Install ${formatUsd(latestSurvey.proposedInstallationFee)} · ${latestSurvey.materials.length} material(s)`}
+              <Text type="supporting">
+                {`Equipment: ${latestSurvey.recommendedProductName || 'None'}${latestSurvey.materials.length > 0 ? ` · ${latestSurvey.materials.length} material(s)` : ''}`}
               </Text>
             </VStack>
           );
@@ -443,50 +380,69 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(310),
+      width: pixel(195),
       align: 'end',
       renderCell: (wf) => {
         const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
         const latestInstall = wf.installationReports[wf.installationReports.length - 1];
+        const canReviewSurvey = section === 'surveys' && Boolean(latestSurvey);
+        const canReviewInstall = section === 'activations' && Boolean(latestInstall);
+
+        const menuItems: DropdownMenuOption[] = [];
+        if (canReviewSurvey || canReviewInstall) {
+          menuItems.push({
+            id: 'workflow',
+            label: 'View Workflow',
+            onClick: () => setDrawerOrderCode(wf.order.code),
+          });
+        }
+        if (latestSurvey) {
+          menuItems.push({
+            id: 'print-survey',
+            label: 'Print Survey',
+            onClick: () => handlePrintSurvey(wf, latestSurvey),
+          });
+        }
+        if (latestInstall) {
+          menuItems.push({
+            id: 'print-install',
+            label: 'Print Installation',
+            onClick: () => handlePrintInstallation(wf, latestInstall),
+          });
+        }
+
         return (
-          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              label="Workflow"
-              onClick={() => setDrawerOrderCode(wf.order.code)}
-            />
-            {section === 'surveys' && latestSurvey && (
-              <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Print Survey"
-                  onClick={() => handlePrintSurvey(wf, latestSurvey)}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label="Review & Reprice"
-                  onClick={() => openSurveyModal(wf)}
-                />
-              </>
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            {canReviewSurvey ? (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Review Survey"
+                onClick={() => openSurveyModal(wf)}
+              />
+            ) : canReviewInstall ? (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Review Install"
+                onClick={() => openInstallModal(wf)}
+              />
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                label="Workflow"
+                onClick={() => setDrawerOrderCode(wf.order.code)}
+              />
             )}
-            {section === 'activations' && latestInstall && (
-              <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Print Installation"
-                  onClick={() => handlePrintInstallation(wf, latestInstall)}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label="Review & Activate"
-                  onClick={() => openInstallModal(wf)}
-                />
-              </>
+            {menuItems.length > 0 && (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
             )}
           </HStack>
         );
@@ -587,6 +543,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
           refreshTrigger={refreshTrigger}
           onCountChange={setSectionCount}
           onRefreshingChange={setLoading}
+          hidePricing
         />
       )}
       {section === 'orders' && (
@@ -594,6 +551,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
           refreshTrigger={refreshTrigger}
           onCountChange={setSectionCount}
           onRefreshingChange={setLoading}
+          hidePricing
         />
       )}
       {section === 'plan-changes' && (
@@ -602,21 +560,38 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
           refreshTrigger={refreshTrigger}
           onCountChange={setSectionCount}
           onRefreshingChange={setLoading}
+          hidePricing
         />
       )}
 
-      {/* Step 5 Survey Review & Repricing Dialog */}
+      {/* Step 5 Survey Review Dialog */}
       <Dialog
         isOpen={Boolean(reviewingSurveyOrder)}
         onOpenChange={(open) => {
           if (!open && !submittingSurvey) setReviewingSurveyOrder(null);
         }}
-        width={720}
+        width={700}
       >
         <Layout
           header={
             <DialogHeader
-              title={`Review Survey · ${reviewingSurveyOrder?.order.code ?? ''}`}
+              title="Field Survey Report"
+              subtitle={
+                reviewingSurveyOrder && latestReviewSurvey
+                  ? `${reviewingSurveyOrder.order.code} · Version #${latestReviewSurvey.version} · Surveyed by ${latestReviewSurvey.surveyedBy}`
+                  : undefined
+              }
+              endContent={
+                reviewingSurveyOrder && latestReviewSurvey ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="Print"
+                    onClick={() => handlePrintSurvey(reviewingSurveyOrder, latestReviewSurvey)}
+                  />
+                ) : undefined
+              }
+              hasDivider
               onOpenChange={(open) => {
                 if (!open && !submittingSurvey) setReviewingSurveyOrder(null);
               }}
@@ -631,34 +606,141 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                     error={surveyReviewError}
                     onDismiss={() => setSurveyReviewError(null)}
                   />
-                  <Section variant="muted" padding={3}>
-                    <VStack gap={1}>
-                      <Text weight="semibold">
-                        Survey v{latestReviewSurvey.version} by {latestReviewSurvey.surveyedBy} ·{' '}
-                        <Timestamp value={latestReviewSurvey.surveyedAt} format="date_time" />
-                      </Text>
-                      <Text type="supporting">
-                        Distance: {latestReviewSurvey.distanceOk ? 'PASS' : 'FAIL'}
-                        {latestReviewSurvey.distanceMeters != null ? ` (${latestReviewSurvey.distanceMeters}m)` : ''} ·
-                        Server: {latestReviewSurvey.serverAvailable ? 'PASS' : 'FAIL'}
-                        {latestReviewSurvey.landlineFeasible !== null
-                          ? ` · Landline: ${latestReviewSurvey.landlineFeasible ? 'PASS' : 'FAIL'}`
-                          : ''}
-                      </Text>
-                      <Text type="supporting">
-                        Recommended Equipment: {latestReviewSurvey.recommendedProductName || 'No equipment required'}
-                      </Text>
-                      {latestReviewSurvey.siteNotes && (
-                        <Text type="supporting">Notes: {latestReviewSurvey.siteNotes}</Text>
+
+                  <Card padding={4}>
+                    <VStack gap={3}>
+                      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                        <Text type="eyebrow">1. SUBSCRIBER & ORDER CONTEXT</Text>
+                        <HStack gap={1.5} vAlign="center">
+                          <ServiceTypeToken type={reviewingSurveyOrder.order.request.type} />
+                          <Token
+                            size="sm"
+                            color="orange"
+                            label={latestReviewSurvey.decision}
+                          />
+                        </HStack>
+                      </HStack>
+                      <MetadataList columns={2}>
+                        <MetadataListItem label="Order Code">
+                          <CopyableId
+                            value={reviewingSurveyOrder.order.code}
+                            label="Order Code"
+                          />
+                        </MetadataListItem>
+                        <MetadataListItem label="Customer">
+                          {reviewingSurveyOrder.order.request.customerPhone
+                            ? `${reviewingSurveyOrder.order.request.customerName} (${reviewingSurveyOrder.order.request.customerPhone})`
+                            : reviewingSurveyOrder.order.request.customerName}
+                        </MetadataListItem>
+                        <MetadataListItem label="Service Plan">
+                          {`${reviewingSurveyOrder.order.request.planName} × ${reviewingSurveyOrder.order.request.connectionCount ?? 1} line(s)`}
+                        </MetadataListItem>
+                        <MetadataListItem label="Installation Address">
+                          {`${reviewingSurveyOrder.order.request.address} (City ${reviewingSurveyOrder.order.request.cityCode})`}
+                        </MetadataListItem>
+                        <MetadataListItem label="Requested Equipment">
+                          {reviewingSurveyOrder.requestedProductName || 'None selected'}
+                        </MetadataListItem>
+                        <MetadataListItem label="Surveyed At">
+                          <Timestamp value={latestReviewSurvey.surveyedAt} format="date_time" />
+                        </MetadataListItem>
+                      </MetadataList>
+                    </VStack>
+                  </Card>
+
+                  <Card padding={4}>
+                    <VStack gap={3}>
+                      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                        <Text type="eyebrow">2. TECHNICAL FEASIBILITY FINDINGS</Text>
+                        <Token
+                          size="sm"
+                          color={latestReviewFeasible ? 'green' : 'red'}
+                          label={latestReviewFeasible ? 'FEASIBLE' : 'NOT FEASIBLE'}
+                        />
+                      </HStack>
+                      <MetadataList columns={2}>
+                        <MetadataListItem label="Cable / Loop Distance">
+                          {latestReviewSurvey.distanceMeters != null
+                            ? `${latestReviewSurvey.distanceMeters} m`
+                            : 'Not measured'}
+                        </MetadataListItem>
+                        <MetadataListItem label="Distance Check">
+                          <Token
+                            size="sm"
+                            color={latestReviewSurvey.distanceOk ? 'green' : 'red'}
+                            label={latestReviewSurvey.distanceOk ? 'PASS' : 'FAIL'}
+                          />
+                        </MetadataListItem>
+                        <MetadataListItem label="Server / Distribution Port">
+                          <Token
+                            size="sm"
+                            color={latestReviewSurvey.serverAvailable ? 'green' : 'red'}
+                            label={latestReviewSurvey.serverAvailable ? 'AVAILABLE' : 'UNAVAILABLE'}
+                          />
+                        </MetadataListItem>
+                        <MetadataListItem label="Landline Feasibility">
+                          {latestReviewSurvey.landlineFeasible === null ? (
+                            <Text type="supporting">Not required</Text>
+                          ) : (
+                            <Token
+                              size="sm"
+                              color={latestReviewSurvey.landlineFeasible ? 'green' : 'red'}
+                              label={latestReviewSurvey.landlineFeasible ? 'PASS' : 'FAIL'}
+                            />
+                          )}
+                        </MetadataListItem>
+                        <MetadataListItem label="Recommended Equipment">
+                          {latestReviewSurvey.recommendedProductName || 'No equipment required'}
+                        </MetadataListItem>
+                        <MetadataListItem label="Site Notes">
+                          {latestReviewSurvey.siteNotes?.trim() || 'No site notes recorded'}
+                        </MetadataListItem>
+                      </MetadataList>
+                    </VStack>
+                  </Card>
+
+                  <Card padding={4}>
+                    <VStack gap={3}>
+                      <Text type="eyebrow">3. MATERIALS & SITE EVIDENCE</Text>
+                      {latestReviewSurvey.materials.length > 0 ? (
+                        <VStack gap={2}>
+                          {latestReviewSurvey.materials.map((m) => {
+                            const sanitizedNote = stripPricingFromNote(m.note);
+                            return (
+                              <Card key={m.id} variant="muted" padding={3}>
+                                <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+                                  <VStack gap={0.5}>
+                                    <Text weight="medium">{m.itemName}</Text>
+                                    {sanitizedNote && (
+                                      <Text type="supporting">{sanitizedNote}</Text>
+                                    )}
+                                  </VStack>
+                                  <Token
+                                    size="sm"
+                                    color="gray"
+                                    label={`${m.quantity} ${m.unit}`}
+                                  />
+                                </HStack>
+                              </Card>
+                            );
+                          })}
+                        </VStack>
+                      ) : (
+                        <Text type="supporting">No additional materials proposed.</Text>
                       )}
-                      {latestReviewSurvey.attachmentDocumentId && (
+
+                      <Divider />
+
+                      {latestReviewSurvey.attachmentDocumentId ? (
                         <WorkflowAttachmentPreview
                           documentId={latestReviewSurvey.attachmentDocumentId}
                           fileName={latestReviewSurvey.attachmentFileName}
                         />
+                      ) : (
+                        <Text type="supporting">No site photo or report attachment uploaded.</Text>
                       )}
                     </VStack>
-                  </Section>
+                  </Card>
 
                   {!latestReviewFeasible && (
                     <Banner
@@ -670,115 +752,41 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                     />
                   )}
 
-                  <FormLayout>
-                    <Selector
-                      label="Decision"
-                      value={surveyDecision}
-                      onChange={(val) =>
-                        setSurveyDecision(val as 'Approved' | 'RejectedForResurvey' | 'NotFeasible')
-                      }
-                      options={
-                        latestReviewFeasible
-                          ? [
-                              { value: 'Approved', label: 'Approve & Send to Billing' },
-                              { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
-                              { value: 'NotFeasible', label: 'Not Feasible' },
-                            ]
-                          : [
-                              { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
-                              { value: 'NotFeasible', label: 'Not Feasible' },
-                            ]
-                      }
-                    />
+                  <Divider />
 
-                    {surveyDecision === 'Approved' && (
-                      <VStack gap={3}>
-                        <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
-                          <TextInput
-                            label="Approved Equipment Surcharge (USD)"
-                            inputMode="decimal"
-                            value={approvedEquipFee}
-                            onChange={setApprovedEquipFee}
-                          />
-                          <TextInput
-                            label="Approved Installation Fee (USD)"
-                            inputMode="decimal"
-                            value={approvedInstallFee}
-                            onChange={setApprovedInstallFee}
-                          />
-                        </Grid>
+                  <VStack gap={3}>
+                    <Heading level={4}>Tech Lead Approval</Heading>
+                    <FormLayout>
+                      <Selector
+                        label="Decision"
+                        value={surveyDecision}
+                        isDisabled={submittingSurvey}
+                        onChange={(val) =>
+                          setSurveyDecision(val as 'Approved' | 'RejectedForResurvey' | 'NotFeasible')
+                        }
+                        options={
+                          latestReviewFeasible
+                            ? [
+                                { value: 'Approved', label: 'Approve & Send to Billing' },
+                                { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
+                                { value: 'NotFeasible', label: 'Not Feasible' },
+                              ]
+                            : [
+                                { value: 'RejectedForResurvey', label: 'Return for Re-Survey' },
+                                { value: 'NotFeasible', label: 'Not Feasible' },
+                              ]
+                        }
+                      />
 
-                        {latestReviewSurvey.materials.length > 0 && (
-                          <VStack gap={2}>
-                            <Text type="eyebrow">ADJUST SURVEY MATERIALS</Text>
-                            {latestReviewSurvey.materials.map((m) => {
-                              const edit = materialEdits[m.id] ?? {
-                                qty: String(m.approvedQuantity),
-                                price: String(m.approvedUnitPrice),
-                              };
-                              return (
-                                <Grid key={m.id} columns={{ minWidth: 140, max: 3 }} gap={2} align="end">
-                                  <Text weight="medium">
-                                    {m.itemName} ({m.unit})
-                                  </Text>
-                                  <TextInput
-                                    label="Approved Qty"
-                                    inputMode="decimal"
-                                    value={edit.qty}
-                                    onChange={(v) =>
-                                      setMaterialEdits((prev) => {
-                                        const current = prev[m.id] ?? {
-                                          qty: String(m.approvedQuantity),
-                                          price: String(m.approvedUnitPrice),
-                                        };
-                                        return { ...prev, [m.id]: { ...current, qty: v } };
-                                      })
-                                    }
-                                  />
-                                  <TextInput
-                                    label="Approved Unit Price ($)"
-                                    inputMode="decimal"
-                                    value={edit.price}
-                                    onChange={(v) =>
-                                      setMaterialEdits((prev) => {
-                                        const current = prev[m.id] ?? {
-                                          qty: String(m.approvedQuantity),
-                                          price: String(m.approvedUnitPrice),
-                                        };
-                                        return { ...prev, [m.id]: { ...current, price: v } };
-                                      })
-                                    }
-                                  />
-                                </Grid>
-                              );
-                            })}
-                          </VStack>
-                        )}
-
-                        <Divider />
-                        <Section variant="muted" padding={3}>
-                          <MetadataList columns={1}>
-                            <MetadataListItem label="Equipment + Materials + Install">
-                              {`${formatUsd(computedReprice.equip)} + ${formatUsd(computedReprice.matTotal)} + ${formatUsd(computedReprice.install)} = ${formatUsd(computedReprice.subtotal)}`}
-                            </MetadataListItem>
-                            <MetadataListItem label="Government Service Tax (12.24%)">
-                              {formatUsd(computedReprice.tax)}
-                            </MetadataListItem>
-                            <MetadataListItem label="Final Stage 2 Amount Due">
-                              <Text weight="bold">{formatUsd(computedReprice.total)}</Text>
-                            </MetadataListItem>
-                          </MetadataList>
-                        </Section>
-                      </VStack>
-                    )}
-
-                    <TextArea
-                      label={surveyDecision === 'Approved' ? 'Review Note (optional)' : 'Reason / Instructions (required)'}
-                      value={surveyReviewNote}
-                      onChange={setSurveyReviewNote}
-                      isRequired={surveyDecision !== 'Approved'}
-                    />
-                  </FormLayout>
+                      <TextArea
+                        label={surveyDecision === 'Approved' ? 'Review Note (optional)' : 'Reason / Instructions (required)'}
+                        value={surveyReviewNote}
+                        isDisabled={submittingSurvey}
+                        onChange={setSurveyReviewNote}
+                        isRequired={surveyDecision !== 'Approved'}
+                      />
+                    </FormLayout>
+                  </VStack>
                 </VStack>
               )}
             </LayoutContent>
@@ -796,6 +804,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                   variant="primary"
                   label={surveyDecision === 'Approved' ? 'Approve & Send to Billing' : 'Submit Decision'}
                   isLoading={submittingSurvey}
+                  isDisabled={submittingSurvey}
                   onClick={() => void handleSubmitSurveyReview()}
                 />
               </HStack>
@@ -810,12 +819,39 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         onOpenChange={(open) => {
           if (!open && !submittingInstall) setReviewingInstallOrder(null);
         }}
-        width={600}
+        width={700}
       >
         <Layout
           header={
             <DialogHeader
-              title={`Activate Connection · ${reviewingInstallOrder?.order.code ?? ''}`}
+              title="Installation & Handover Report"
+              subtitle={(() => {
+                if (!reviewingInstallOrder) return undefined;
+                const latest =
+                  reviewingInstallOrder.installationReports[
+                    reviewingInstallOrder.installationReports.length - 1
+                  ];
+                return latest
+                  ? `${reviewingInstallOrder.order.code} · Version #${latest.version} · Installed by ${latest.installedBy}`
+                  : reviewingInstallOrder.order.code;
+              })()}
+              endContent={(() => {
+                if (!reviewingInstallOrder) return undefined;
+                const latest =
+                  reviewingInstallOrder.installationReports[
+                    reviewingInstallOrder.installationReports.length - 1
+                  ];
+                if (!latest) return undefined;
+                return (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="Print"
+                    onClick={() => handlePrintInstallation(reviewingInstallOrder, latest)}
+                  />
+                );
+              })()}
+              hasDivider
               onOpenChange={(open) => {
                 if (!open && !submittingInstall) setReviewingInstallOrder(null);
               }}
@@ -837,55 +873,167 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                       ];
                     if (!latest) return null;
                     return (
-                      <Section variant="muted" padding={3}>
-                        <VStack gap={1}>
-                          <Text weight="semibold">
-                            Installation Report v{latest.version} by {latest.installedBy}
-                          </Text>
-                          <Text type="supporting">
-                            Equipment: {latest.assignedProductName || 'None'} × {latest.equipmentQuantity}
-                            {latest.serialNumber ? ` · S/N ${latest.serialNumber}` : ''}
-                          </Text>
-                          <Text type="supporting">
-                            Signal Test: {latest.signalTestPassed ? 'PASSED' : 'FAILED'}
-                            {latest.measuredSpeedKbps ? ` (${latest.measuredSpeedKbps} Kbps)` : ''} · Customer Rep:{' '}
-                            {latest.customerRepresentative}
-                          </Text>
-                          {latest.materials.length > 0 && (
-                            <Text type="supporting">
-                              Materials delivered: {latest.materials.map((m) => `${m.itemName} (${m.quantity} ${m.unit})`).join(', ')}
-                            </Text>
-                          )}
-                          {latest.attachmentDocumentId && (
-                            <WorkflowAttachmentPreview
-                              documentId={latest.attachmentDocumentId}
-                              fileName={latest.attachmentFileName}
-                            />
-                          )}
-                        </VStack>
-                      </Section>
+                      <>
+                        <Card padding={4}>
+                          <VStack gap={3}>
+                            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                              <Text type="eyebrow">1. SUBSCRIBER & ORDER CONTEXT</Text>
+                              <HStack gap={1.5} vAlign="center">
+                                <ServiceTypeToken type={reviewingInstallOrder.order.request.type} />
+                                <Token size="sm" color="orange" label={latest.decision} />
+                              </HStack>
+                            </HStack>
+                            <MetadataList columns={2}>
+                              <MetadataListItem label="Order Code">
+                                <CopyableId
+                                  value={reviewingInstallOrder.order.code}
+                                  label="Order Code"
+                                />
+                              </MetadataListItem>
+                              <MetadataListItem label="Customer">
+                                {reviewingInstallOrder.order.request.customerPhone
+                                  ? `${reviewingInstallOrder.order.request.customerName} (${reviewingInstallOrder.order.request.customerPhone})`
+                                  : reviewingInstallOrder.order.request.customerName}
+                              </MetadataListItem>
+                              <MetadataListItem label="Service Plan">
+                                {`${reviewingInstallOrder.order.request.planName} × ${reviewingInstallOrder.order.request.connectionCount ?? 1} line(s)`}
+                              </MetadataListItem>
+                              <MetadataListItem label="Installation Address">
+                                {`${reviewingInstallOrder.order.request.address} (City ${reviewingInstallOrder.order.request.cityCode})`}
+                              </MetadataListItem>
+                              <MetadataListItem label="Installed At">
+                                <Timestamp value={latest.installedAt} format="date_time" />
+                              </MetadataListItem>
+                              <MetadataListItem label="Customer Representative">
+                                {latest.customerRepresentative}
+                              </MetadataListItem>
+                            </MetadataList>
+                          </VStack>
+                        </Card>
+
+                        <Card padding={4}>
+                          <VStack gap={3}>
+                            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                              <Text type="eyebrow">2. EQUIPMENT & ACCEPTANCE TEST</Text>
+                              <Token
+                                size="sm"
+                                color={latest.signalTestPassed && latest.customerAccepted ? 'green' : 'red'}
+                                label={
+                                  latest.signalTestPassed && latest.customerAccepted
+                                    ? 'HANDOVER PASSED'
+                                    : 'CHECK FAILED'
+                                }
+                              />
+                            </HStack>
+                            <MetadataList columns={2}>
+                              <MetadataListItem label="Assigned Equipment">
+                                {`${latest.assignedProductName || 'None'} × ${latest.equipmentQuantity}`}
+                              </MetadataListItem>
+                              <MetadataListItem label="Serial Number">
+                                {latest.serialNumber || '—'}
+                              </MetadataListItem>
+                              <MetadataListItem label="Port / Line Code">
+                                {latest.portOrLineCode || '—'}
+                              </MetadataListItem>
+                              <MetadataListItem label="Measured Speed">
+                                {latest.measuredSpeedKbps != null ? `${latest.measuredSpeedKbps} Kbps` : '—'}
+                              </MetadataListItem>
+                              <MetadataListItem label="Signal Test">
+                                <Token
+                                  size="sm"
+                                  color={latest.signalTestPassed ? 'green' : 'red'}
+                                  label={latest.signalTestPassed ? 'PASSED' : 'FAILED'}
+                                />
+                              </MetadataListItem>
+                              <MetadataListItem label="Customer Acceptance">
+                                <Token
+                                  size="sm"
+                                  color={latest.customerAccepted ? 'green' : 'red'}
+                                  label={latest.customerAccepted ? 'ACCEPTED' : 'NOT ACCEPTED'}
+                                />
+                              </MetadataListItem>
+                              <MetadataListItem label="Signal Notes">
+                                {latest.signalNote?.trim() || '—'}
+                              </MetadataListItem>
+                              <MetadataListItem label="Handover Notes">
+                                {latest.handoverNote?.trim() || '—'}
+                              </MetadataListItem>
+                            </MetadataList>
+                          </VStack>
+                        </Card>
+
+                        <Card padding={4}>
+                          <VStack gap={3}>
+                            <Text type="eyebrow">3. MATERIALS DELIVERED & EVIDENCE</Text>
+                            {latest.materials.length > 0 ? (
+                              <VStack gap={2}>
+                                {latest.materials.map((m) => {
+                                  const sanitizedNote = stripPricingFromNote(m.note);
+                                  return (
+                                    <Card key={m.id} variant="muted" padding={3}>
+                                      <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+                                        <VStack gap={0.5}>
+                                          <Text weight="medium">{m.itemName}</Text>
+                                          {sanitizedNote && (
+                                            <Text type="supporting">{sanitizedNote}</Text>
+                                          )}
+                                        </VStack>
+                                        <Token
+                                          size="sm"
+                                          color="gray"
+                                          label={`${m.quantity} ${m.unit}`}
+                                        />
+                                      </HStack>
+                                    </Card>
+                                  );
+                                })}
+                              </VStack>
+                            ) : (
+                              <Text type="supporting">No extra materials delivered.</Text>
+                            )}
+
+                            <Divider />
+
+                            {latest.attachmentDocumentId ? (
+                              <WorkflowAttachmentPreview
+                                documentId={latest.attachmentDocumentId}
+                                fileName={latest.attachmentFileName}
+                              />
+                            ) : (
+                              <Text type="supporting">No handover photo or attachment uploaded.</Text>
+                            )}
+                          </VStack>
+                        </Card>
+                      </>
                     );
                   })()}
 
-                  <FormLayout>
-                    <Selector
-                      label="Decision"
-                      value={installDecision}
-                      onChange={(val) =>
-                        setInstallDecision(val as 'Approved' | 'RejectedForRework')
-                      }
-                      options={[
-                        { value: 'Approved', label: 'Approve & Activate' },
-                        { value: 'RejectedForRework', label: 'Return for Rework' },
-                      ]}
-                    />
-                    <TextArea
-                      label={installDecision === 'Approved' ? 'Activation Note (optional)' : 'Rework Instructions (required)'}
-                      value={installReviewNote}
-                      onChange={setInstallReviewNote}
-                      isRequired={installDecision !== 'Approved'}
-                    />
-                  </FormLayout>
+                  <Divider />
+
+                  <VStack gap={3}>
+                    <Heading level={4}>Tech Lead Activation Decision</Heading>
+                    <FormLayout>
+                      <Selector
+                        label="Decision"
+                        value={installDecision}
+                        isDisabled={submittingInstall}
+                        onChange={(val) =>
+                          setInstallDecision(val as 'Approved' | 'RejectedForRework')
+                        }
+                        options={[
+                          { value: 'Approved', label: 'Approve & Activate' },
+                          { value: 'RejectedForRework', label: 'Return for Rework' },
+                        ]}
+                      />
+                      <TextArea
+                        label={installDecision === 'Approved' ? 'Activation Note (optional)' : 'Rework Instructions (required)'}
+                        value={installReviewNote}
+                        isDisabled={submittingInstall}
+                        onChange={setInstallReviewNote}
+                        isRequired={installDecision !== 'Approved'}
+                      />
+                    </FormLayout>
+                  </VStack>
                 </VStack>
               )}
             </LayoutContent>
@@ -903,6 +1051,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                   variant="primary"
                   label={installDecision === 'Approved' ? 'Approve & Activate' : 'Return for Rework'}
                   isLoading={submittingInstall}
+                  isDisabled={submittingInstall}
                   onClick={() => void handleSubmitInstallReview()}
                 />
               </HStack>
@@ -911,7 +1060,11 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         />
       </Dialog>
 
-      <OrderWorkflowDrawer orderCode={drawerOrderCode} onClose={() => setDrawerOrderCode(null)} />
+      <OrderWorkflowDrawer
+        orderCode={drawerOrderCode}
+        hidePricing
+        onClose={() => setDrawerOrderCode(null)}
+      />
     </VStack>
   );
 }

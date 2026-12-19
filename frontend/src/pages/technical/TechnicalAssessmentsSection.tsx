@@ -5,9 +5,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -125,7 +127,7 @@ export function TechnicalAssessmentsSection({
     },
     {
       key: 'plan',
-      header: 'Plan & Requested Equipment',
+      header: 'Plan & Equipment',
       width: proportional(1.5, { minWidth: 210 }),
       renderCell: (wf) => {
         const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
@@ -147,24 +149,34 @@ export function TechnicalAssessmentsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(215),
+      width: pixel(195),
       align: 'end',
-      renderCell: (wf) => (
-        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Workflow"
-            onClick={() => setDrawerCode(wf.order.code)}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Submit Survey"
-            href={getTechnicalSurveyRoute(wf.order.code)}
-          />
-        </HStack>
-      ),
+      renderCell: (wf) => {
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'workflow',
+            label: 'View Workflow',
+            onClick: () => setDrawerCode(wf.order.code),
+          },
+        ];
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="primary"
+              label="Submit Survey"
+              href={getTechnicalSurveyRoute(wf.order.code)}
+            />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={menuItems}
+            />
+          </HStack>
+        );
+      },
     },
   ];
 

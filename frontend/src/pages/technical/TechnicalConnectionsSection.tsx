@@ -7,7 +7,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Divider } from '@astryxdesign/core/Divider';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
@@ -15,6 +15,7 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -42,14 +43,6 @@ import type { EquipmentStockView, OrderWorkflowView } from '../../types/nexus';
 import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import type { TechnicalSectionProps } from './technicalTypes';
 
-interface DeliveredMaterialDraft {
-  uid: string;
-  itemName: string;
-  unit: string;
-  quantity: string;
-  note: string;
-}
-
 type InstallationQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -73,18 +66,17 @@ export function TechnicalConnectionsSection({
   const [portOrLineCode, setPortOrLineCode] = useState('');
   const [signalTestPassed, setSignalTestPassed] = useState(true);
   const [measuredSpeedKbps, setMeasuredSpeedKbps] = useState('');
-  const [signalNote, setSignalNote] = useState('');
   const [customerRep, setCustomerRep] = useState('');
   const [customerAccepted, setCustomerAccepted] = useState(true);
   const [handoverNote, setHandoverNote] = useState('');
-  const [materials, setMaterials] = useState<DeliveredMaterialDraft[]>([]);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
-  const nextMaterialUidRef = useRef(1);
+  const submittingRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -139,48 +131,47 @@ export function TechnicalConnectionsSection({
     const approvedSurvey = wf.surveyReports
       .filter((r) => r.decision === 'Approved')
       .slice(-1)[0];
-    const defaultProduct = approvedSurvey ? approvedSurvey.recommendedProductId : wf.requestedProductId;
+    const lastInstall = wf.installationReports[wf.installationReports.length - 1];
+    const isRework = lastInstall?.decision === 'RejectedForRework';
+    const isLockedEquipment = wf.requestedProductId != null;
+    const defaultProduct = isLockedEquipment
+      ? wf.requestedProductId
+      : isRework && lastInstall?.assignedProductId != null
+        ? lastInstall.assignedProductId
+        : approvedSurvey
+          ? approvedSurvey.recommendedProductId
+          : null;
     setActiveOrder(wf);
     setAssignedProductId(defaultProduct ? String(defaultProduct) : '');
-    setSerialNumber('');
-    setEquipmentQuantity(String(wf.order.request.connectionCount ?? 1));
-    setPortOrLineCode('');
-    setSignalTestPassed(true);
-    setMeasuredSpeedKbps('');
-    setSignalNote('');
-    setCustomerRep(wf.order.request.customerName);
-    setCustomerAccepted(true);
-    setHandoverNote('');
-    setMaterials(
-      (approvedSurvey?.materials ?? [])
-        .filter((m) => m.approvedQuantity > 0)
-        .map((m) => ({
-          uid: `dmat-${nextMaterialUidRef.current++}`,
-          itemName: m.itemName,
-          unit: m.unit,
-          quantity: String(m.approvedQuantity),
-          note: m.note ?? '',
-        })),
+    setSerialNumber(isRework ? (lastInstall.serialNumber ?? '') : '');
+    setEquipmentQuantity(
+      isLockedEquipment
+        ? String(Math.max(1, wf.order.request.connectionCount ?? 1))
+        : isRework && lastInstall.equipmentQuantity >= 1
+          ? String(lastInstall.equipmentQuantity)
+          : String(wf.order.request.connectionCount ?? 1),
     );
+    setPortOrLineCode(isRework ? (lastInstall.portOrLineCode ?? '') : '');
+    setSignalTestPassed(isRework ? lastInstall.signalTestPassed : true);
+    setMeasuredSpeedKbps(
+      isRework && lastInstall.measuredSpeedKbps != null
+        ? String(lastInstall.measuredSpeedKbps)
+        : '',
+    );
+    setCustomerRep(
+      isRework && lastInstall.customerRepresentative?.trim()
+        ? lastInstall.customerRepresentative
+        : wf.order.request.customerName,
+    );
+    setCustomerAccepted(isRework ? lastInstall.customerAccepted : true);
+    setHandoverNote(isRework ? (lastInstall.handoverNote ?? '') : '');
     setAttachmentFile(null);
+    setAttachmentError(null);
     setSubmitError(null);
   };
 
-  const addMaterialRow = () => {
-    const uid = `dmat-${nextMaterialUidRef.current++}`;
-    setMaterials((prev) => [...prev, { uid, itemName: '', unit: 'unit', quantity: '1', note: '' }]);
-  };
-
-  const updateMaterialRow = (uid: string, patch: Partial<Omit<DeliveredMaterialDraft, 'uid'>>) => {
-    setMaterials((prev) => prev.map((row) => (row.uid === uid ? { ...row, ...patch } : row)));
-  };
-
-  const removeMaterialRow = (uid: string) => {
-    setMaterials((prev) => prev.filter((row) => row.uid !== uid));
-  };
-
   const handleSubmit = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || submittingRef.current || submitting) return;
 
     const repName = customerRep.trim();
     if (!repName) {
@@ -188,8 +179,10 @@ export function TechnicalConnectionsSection({
       return;
     }
 
-    const parsedEqQty = Number(equipmentQuantity.trim());
-    if (!equipmentQuantity.trim() || !Number.isInteger(parsedEqQty) || parsedEqQty < 1) {
+    const isLockedEquipment = activeOrder.requestedProductId != null;
+    const lockedOrderQty = Math.max(1, activeOrder.order.request.connectionCount ?? 1);
+    const parsedEqQty = isLockedEquipment ? lockedOrderQty : Number(equipmentQuantity.trim());
+    if (!isLockedEquipment && (!equipmentQuantity.trim() || !Number.isInteger(parsedEqQty) || parsedEqQty < 1)) {
       setSubmitError('Equipment Quantity must be a positive whole number.');
       return;
     }
@@ -204,57 +197,68 @@ export function TechnicalConnectionsSection({
       parsedSpeed = speed;
     }
 
-    const cleanedMaterials: Array<{
-      itemName: string;
-      unit: string;
-      quantity: number;
-      note: string | null;
-    }> = [];
-    for (const m of materials) {
-      const itemName = m.itemName.trim();
-      if (!itemName) continue;
-      const qty = Number(m.quantity.trim());
-      if (!m.quantity.trim() || !Number.isFinite(qty) || qty <= 0) {
-        setSubmitError(`Quantity for material "${itemName}" must be a positive number.`);
-        return;
-      }
-      cleanedMaterials.push({
-        itemName,
-        unit: m.unit.trim() || 'unit',
-        quantity: qty,
-        note: m.note.trim() || null,
-      });
+    const approvedSurvey = activeOrder.surveyReports
+      .filter((r) => r.decision === 'Approved')
+      .slice(-1)[0];
+    const deliveredMaterials = (approvedSurvey?.materials ?? [])
+      .filter((m) => m.approvedQuantity > 0)
+      .map((m) => ({
+        itemName: m.itemName,
+        unit: m.unit,
+        quantity: m.approvedQuantity,
+        note: m.note ?? null,
+      }));
+
+    if (!attachmentFile) {
+      const msg = 'Please upload an installation handover photo or signed PDF report before submitting.';
+      setAttachmentError(msg);
+      setSubmitError(msg);
+      return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    setAttachmentError(null);
     setSubmitError(null);
     try {
+      const lockedAssignedProductId =
+        activeOrder.requestedProductId != null
+          ? activeOrder.requestedProductId
+          : assignedProductId
+            ? Number(assignedProductId)
+            : null;
+
       await submitInstallationReport(
         activeOrder.order.code,
         {
-          assignedProductId: assignedProductId ? Number(assignedProductId) : null,
+          assignedProductId: lockedAssignedProductId,
           serialNumber: serialNumber.trim() || null,
           equipmentQuantity: parsedEqQty,
           portOrLineCode: portOrLineCode.trim() || null,
           signalTestPassed,
           measuredSpeedKbps: parsedSpeed,
-          signalNote: signalNote.trim(),
+          signalNote: '',
           customerRepresentative: repName,
           customerAccepted,
           handoverNote: handoverNote.trim(),
-          materials: cleanedMaterials,
+          materials: deliveredMaterials,
         },
         attachmentFile,
       );
+      if (!isMountedRef.current) return;
       toast({
         body: `Submitted Installation Report for ${activeOrder.order.code}. Sent to Tech Lead for activation.`,
       });
       setActiveOrder(null);
       await load();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setSubmitError(err instanceof Error ? err.message : 'Unable to submit installation report.');
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -294,7 +298,7 @@ export function TechnicalConnectionsSection({
     },
     {
       key: 'equipment',
-      header: 'Approved Equipment & Stage 2',
+      header: 'Equipment & Stage 2',
       width: proportional(1.5, { minWidth: 210 }),
       renderCell: (wf) => {
         const lastInstall = wf.installationReports[wf.installationReports.length - 1];
@@ -317,24 +321,36 @@ export function TechnicalConnectionsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(235),
+      width: pixel(195),
       align: 'end',
-      renderCell: (wf) => (
-        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="wrap">
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Workflow"
-            onClick={() => setDrawerCode(wf.order.code)}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            label="Submit Installation"
-            onClick={() => openInstallModal(wf)}
-          />
-        </HStack>
-      ),
+      renderCell: (wf) => {
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'workflow',
+            label: 'View Workflow',
+            onClick: () => setDrawerCode(wf.order.code),
+          },
+        ];
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="primary"
+              label="Submit Installation"
+              onClick={() => openInstallModal(wf)}
+            >
+              Submit Install
+            </Button>
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={menuItems}
+            />
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -403,30 +419,52 @@ export function TechnicalConnectionsSection({
                     onDismiss={() => setSubmitError(null)}
                   />
                   <FormLayout>
-                    <Selector
-                      label="Installed Equipment"
-                      value={assignedProductId}
-                      onChange={setAssignedProductId}
-                      options={[
-                        { value: '', label: 'No equipment assigned' },
-                        ...products.map((p) => ({
-                          value: String(p.id),
-                          label: `${p.name} (Stock: ${p.quantityInStock})`,
-                        })),
-                      ]}
-                    />
+                    {activeOrder.requestedProductId != null ? (
+                      <TextInput
+                        label="Installed Router / Equipment"
+                        value={
+                          activeOrder.requestedProductName ||
+                          `Equipment #${activeOrder.requestedProductId}`
+                        }
+                        description="Locked from Retail service order — cannot be changed."
+                        isDisabled
+                        onChange={() => {}}
+                      />
+                    ) : (
+                      <Selector
+                        label="Installed Equipment"
+                        value={assignedProductId}
+                        isDisabled={submitting}
+                        onChange={setAssignedProductId}
+                        options={[
+                          { value: '', label: 'No equipment assigned' },
+                          ...products.map((p) => ({
+                            value: String(p.id),
+                            label: `${p.name} (Stock: ${p.quantityInStock})`,
+                          })),
+                        ]}
+                      />
+                    )}
                     <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
                       <TextInput
                         label="Serial Number"
                         placeholder="e.g. ONT-2026-0001"
+                        isDisabled={submitting}
                         value={serialNumber}
                         onChange={setSerialNumber}
                       />
                       <TextInput
                         label="Quantity"
                         inputMode="numeric"
-                        value={equipmentQuantity}
-                        onChange={setEquipmentQuantity}
+                        value={
+                          activeOrder.requestedProductId != null
+                            ? String(Math.max(1, activeOrder.order.request.connectionCount ?? 1))
+                            : equipmentQuantity
+                        }
+                        isDisabled={activeOrder.requestedProductId != null || submitting}
+                        onChange={
+                          activeOrder.requestedProductId != null ? () => {} : setEquipmentQuantity
+                        }
                       />
                     </Grid>
 
@@ -434,6 +472,7 @@ export function TechnicalConnectionsSection({
                       <TextInput
                         label="Port / Line Code"
                         placeholder="e.g. OLT-101-P04"
+                        isDisabled={submitting}
                         value={portOrLineCode}
                         onChange={setPortOrLineCode}
                       />
@@ -441,6 +480,7 @@ export function TechnicalConnectionsSection({
                         label="Measured Speed (Kbps)"
                         inputMode="numeric"
                         placeholder="e.g. 128"
+                        isDisabled={submitting}
                         value={measuredSpeedKbps}
                         onChange={setMeasuredSpeedKbps}
                       />
@@ -449,80 +489,29 @@ export function TechnicalConnectionsSection({
                     <VStack gap={2}>
                       <CheckboxInput
                         label="Line / signal test passed"
+                        isDisabled={submitting}
                         value={signalTestPassed}
                         onChange={setSignalTestPassed}
                       />
                       <CheckboxInput
                         label="Customer signed handover acceptance"
+                        isDisabled={submitting}
                         value={customerAccepted}
                         onChange={setCustomerAccepted}
                       />
                     </VStack>
 
-                    <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
-                      <TextInput
-                        label="Customer Representative Name"
-                        value={customerRep}
-                        onChange={setCustomerRep}
-                        isRequired
-                      />
-                      <TextInput
-                        label="Signal / Test Note"
-                        value={signalNote}
-                        onChange={setSignalNote}
-                        placeholder="e.g. -17 dBm optical power, 0% loss"
-                      />
-                    </Grid>
-
-                    <Divider />
-                    <HStack hAlign="between" vAlign="center">
-                      <Text type="eyebrow">MATERIALS PROVIDED TO CUSTOMER</Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label="+ Add Material"
-                        onClick={addMaterialRow}
-                      />
-                    </HStack>
-
-                    {materials.map((m) => (
-                      <VStack key={m.uid} gap={2}>
-                        <Grid columns={{ minWidth: 160, max: 2 }} gap={2} align="end">
-                          <TextInput
-                            label="Material Name"
-                            value={m.itemName}
-                            onChange={(v) => updateMaterialRow(m.uid, { itemName: v })}
-                          />
-                          <Grid columns={{ minWidth: 70, max: 4 }} gap={2} align="end">
-                            <TextInput
-                              label="Unit"
-                              value={m.unit}
-                              onChange={(v) => updateMaterialRow(m.uid, { unit: v })}
-                            />
-                            <TextInput
-                              label="Qty"
-                              inputMode="decimal"
-                              value={m.quantity}
-                              onChange={(v) => updateMaterialRow(m.uid, { quantity: v })}
-                            />
-                            <TextInput
-                              label="Note"
-                              value={m.note}
-                              onChange={(v) => updateMaterialRow(m.uid, { note: v })}
-                            />
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              label="Remove"
-                              onClick={() => removeMaterialRow(m.uid)}
-                            />
-                          </Grid>
-                        </Grid>
-                      </VStack>
-                    ))}
+                    <TextInput
+                      label="Customer Representative Name"
+                      isDisabled={submitting}
+                      value={customerRep}
+                      onChange={setCustomerRep}
+                      isRequired
+                    />
 
                     <TextArea
                       label="Handover Notes"
+                      isDisabled={submitting}
                       value={handoverNote}
                       onChange={setHandoverNote}
                       placeholder="Location, Wi-Fi setup, or handover notes..."
@@ -533,13 +522,16 @@ export function TechnicalConnectionsSection({
                       mode="dropzone"
                       accept=".pdf,.jpg,.jpeg,.png,.webp"
                       maxSize={MAX_ATTACHMENT_BYTES}
-                      description="Optional. Max 10 MB (PDF, JPG, PNG, WEBP)."
+                      isRequired
+                      isDisabled={submitting}
+                      description="Required. Max 10 MB (PDF, JPG, PNG, WEBP)."
+                      status={attachmentError ? { type: 'error', message: attachmentError } : undefined}
                       value={attachmentFile}
-                      onChange={(fileOrFiles) =>
-                        setAttachmentFile(
-                          Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
-                        )
-                      }
+                      onChange={(fileOrFiles) => {
+                        const nextFile = Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles;
+                        setAttachmentFile(nextFile);
+                        if (nextFile) setAttachmentError(null);
+                      }}
                       width="100%"
                     />
                   </FormLayout>
@@ -560,6 +552,7 @@ export function TechnicalConnectionsSection({
                   variant="primary"
                   label="Submit Installation Report"
                   isLoading={submitting}
+                  isDisabled={submitting}
                   onClick={() => void handleSubmit()}
                 />
               </HStack>

@@ -29,11 +29,16 @@ import {
 } from '../../components/StatusViews';
 import { getCustomerOrderWorkflow, getOrderWorkflow } from '../../services/orderWorkflowApi';
 import type { OrderWorkflowView } from '../../types/nexus';
-import { printInstallationReport, printSurveyReport } from '../../utils/printWorkflowReport';
+import {
+  printInstallationReport,
+  printSurveyReport,
+  stripPricingFromNote,
+} from '../../utils/printWorkflowReport';
 
 export interface OrderWorkflowDrawerProps {
   orderCode: string | null;
   customerMode?: boolean;
+  hidePricing?: boolean;
   onClose: () => void;
 }
 
@@ -71,6 +76,7 @@ export function WorkflowAttachmentPreview({
 export function OrderWorkflowDrawer({
   orderCode,
   customerMode = false,
+  hidePricing = false,
   onClose,
 }: OrderWorkflowDrawerProps) {
   const toast = useToast();
@@ -115,7 +121,7 @@ export function OrderWorkflowDrawer({
     wf: OrderWorkflowView,
     report: OrderWorkflowView['surveyReports'][number],
   ) => {
-    if (!printSurveyReport(wf, report)) {
+    if (!printSurveyReport(wf, report, { hidePricing, hideAttachments: customerMode })) {
       toast({
         type: 'error',
         body: 'Pop-up blocked. Allow pop-ups for this site to print the survey report.',
@@ -127,7 +133,7 @@ export function OrderWorkflowDrawer({
     wf: OrderWorkflowView,
     report: OrderWorkflowView['installationReports'][number],
   ) => {
-    if (!printInstallationReport(wf, report)) {
+    if (!printInstallationReport(wf, report, { hidePricing, hideAttachments: customerMode })) {
       toast({
         type: 'error',
         body: 'Pop-up blocked. Allow pop-ups for this site to print the installation report.',
@@ -182,12 +188,16 @@ export function OrderWorkflowDrawer({
                       <MetadataListItem label="Requested Equipment">
                         {workflow.requestedProductName || 'None selected'}
                       </MetadataListItem>
-                      <MetadataListItem label="Stage 1 Security Deposit">
-                        {`${formatUsd(workflow.depositCollected)} / ${formatUsd(workflow.depositRequired)} (${workflow.depositStatus})`}
-                      </MetadataListItem>
-                      <MetadataListItem label="Stage 2 Post-Survey Charges">
-                        {`${formatUsd(workflow.additionalChargePaid)} / ${formatUsd(workflow.additionalChargeTotal)} (Sub ${formatUsd(workflow.additionalChargeSubtotal)} + 12.24% tax ${formatUsd(workflow.additionalChargeTax)})`}
-                      </MetadataListItem>
+                      {!hidePricing && (
+                        <>
+                          <MetadataListItem label="Stage 1 Security Deposit">
+                            {`${formatUsd(workflow.depositCollected)} / ${formatUsd(workflow.depositRequired)} (${workflow.depositStatus})`}
+                          </MetadataListItem>
+                          <MetadataListItem label="Stage 2 Post-Survey Charges">
+                            {`${formatUsd(workflow.additionalChargePaid)} / ${formatUsd(workflow.additionalChargeTotal)} (Sub ${formatUsd(workflow.additionalChargeSubtotal)} + 12.24% tax ${formatUsd(workflow.additionalChargeTax)})`}
+                          </MetadataListItem>
+                        </>
+                      )}
                       {workflow.order.accountId && (
                         <MetadataListItem label="Activated Account ID">
                           <CopyableId value={workflow.order.accountId} label="Account ID" />
@@ -197,55 +207,59 @@ export function OrderWorkflowDrawer({
                   </VStack>
                 </Card>
 
-                {/* Stage Payments */}
-                <VStack gap={2}>
-                  <Heading level={3}>Stage Payments</Heading>
-                  {workflow.stagePayments.length === 0 ? (
-                    <Text type="supporting">No payments recorded.</Text>
-                  ) : (
-                    workflow.stagePayments.map((p) => (
-                      <Section key={p.id} variant="muted" padding={3}>
-                        <VStack gap={1.5}>
-                          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                            <HStack gap={2} vAlign="center">
-                              <Token
-                                size="sm"
-                                color={p.stage === 'InitialDeposit' ? 'blue' : 'purple'}
-                                label={p.stage === 'InitialDeposit' ? 'Stage 1 · Deposit' : 'Stage 2 · Post-Survey'}
-                              />
-                              <Text weight="semibold" hasTabularNumbers>
-                                {formatUsd(p.amount)}
-                              </Text>
+                {!hidePricing && (
+                  <>
+                    {/* Stage Payments */}
+                    <VStack gap={2}>
+                      <Heading level={3}>Stage Payments</Heading>
+                      {workflow.stagePayments.length === 0 ? (
+                        <Text type="supporting">No payments recorded.</Text>
+                      ) : (
+                        workflow.stagePayments.map((p) => (
+                          <Section key={p.id} variant="muted" padding={3}>
+                            <VStack gap={1.5}>
+                              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                                <HStack gap={2} vAlign="center">
+                                  <Token
+                                    size="sm"
+                                    color={p.stage === 'InitialDeposit' ? 'blue' : 'purple'}
+                                    label={p.stage === 'InitialDeposit' ? 'Stage 1 · Deposit' : 'Stage 2 · Post-Survey'}
+                                  />
+                                  <Text weight="semibold" hasTabularNumbers>
+                                    {formatUsd(p.amount)}
+                                  </Text>
+                                  <Text type="supporting">
+                                    {p.method} · Ref {p.reference}
+                                  </Text>
+                                </HStack>
+                                <Token
+                                  size="sm"
+                                  color={
+                                    p.status === 'Confirmed'
+                                      ? 'green'
+                                      : p.status === 'Rejected'
+                                        ? 'red'
+                                        : 'orange'
+                                  }
+                                  label={p.status}
+                                />
+                              </HStack>
                               <Text type="supporting">
-                                {p.method} · Ref {p.reference}
+                                Submitted by {p.submittedBy} · <Timestamp value={p.submittedAt} format="date_time" />
+                                {p.confirmedBy ? ` · Reviewed by ${p.confirmedBy}` : ''}
                               </Text>
-                            </HStack>
-                            <Token
-                              size="sm"
-                              color={
-                                p.status === 'Confirmed'
-                                  ? 'green'
-                                  : p.status === 'Rejected'
-                                    ? 'red'
-                                    : 'orange'
-                              }
-                              label={p.status}
-                            />
-                          </HStack>
-                          <Text type="supporting">
-                            Submitted by {p.submittedBy} · <Timestamp value={p.submittedAt} format="date_time" />
-                            {p.confirmedBy ? ` · Reviewed by ${p.confirmedBy}` : ''}
-                          </Text>
-                          {p.rejectionReason && (
-                            <Text type="supporting">Rejection reason: {p.rejectionReason}</Text>
-                          )}
-                        </VStack>
-                      </Section>
-                    ))
-                  )}
-                </VStack>
+                              {p.rejectionReason && (
+                                <Text type="supporting">Rejection reason: {p.rejectionReason}</Text>
+                              )}
+                            </VStack>
+                          </Section>
+                        ))
+                      )}
+                    </VStack>
 
-                <Divider />
+                    <Divider />
+                  </>
+                )}
 
                 {/* Survey Reports */}
                 <VStack gap={2}>
@@ -297,8 +311,8 @@ export function OrderWorkflowDrawer({
                             <MetadataListItem label="Recommended Equipment">
                               {r.recommendedProductName || 'None'}
                             </MetadataListItem>
-                            {r.decision === 'Approved' ? (
-                              <MetadataListItem label="Approved Repricing">
+                            {!hidePricing && (r.decision === 'Approved' ? (
+                              <MetadataListItem label="Approved Survey Charges">
                                 {`Equip ${formatUsd(r.approvedEquipmentFee)} + Materials ${formatUsd(r.approvedMaterialFee)} + Install ${formatUsd(r.approvedInstallationFee)} + Tax (12.24%) ${formatUsd(r.taxAmount)} = ${formatUsd(r.approvedAdditionalTotal)}`}
                               </MetadataListItem>
                             ) : (
@@ -324,7 +338,7 @@ export function OrderWorkflowDrawer({
                                   </MetadataListItem>
                                 );
                               })()
-                            )}
+                            ))}
                           </MetadataList>
                           {r.materials.length > 0 && (
                             <Section variant="muted" padding={3}>
@@ -332,9 +346,11 @@ export function OrderWorkflowDrawer({
                                 <Text type="eyebrow">MATERIALS ({r.materials.length})</Text>
                                 {r.materials.map((m) => (
                                   <Text key={m.id} type="supporting">
-                                    {r.decision === 'Approved'
-                                      ? `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} → Approved ${m.approvedQuantity} × ${formatUsd(m.approvedUnitPrice)} = ${formatUsd(m.approvedQuantity * m.approvedUnitPrice)}`
-                                      : `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} = ${formatUsd(m.quantity * m.unitPrice)}`}
+                                    {hidePricing
+                                      ? `• ${m.itemName}: ${r.decision === 'Approved' ? m.approvedQuantity : m.quantity} ${m.unit}`
+                                      : r.decision === 'Approved'
+                                        ? `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} → Approved ${m.approvedQuantity} × ${formatUsd(m.approvedUnitPrice)} = ${formatUsd(m.approvedQuantity * m.approvedUnitPrice)}`
+                                        : `• ${m.itemName} (${m.unit}): Proposed ${m.quantity} × ${formatUsd(m.unitPrice)} = ${formatUsd(m.quantity * m.unitPrice)}`}
                                   </Text>
                                 ))}
                               </VStack>
@@ -408,11 +424,17 @@ export function OrderWorkflowDrawer({
                             <Section variant="muted" padding={3}>
                               <VStack gap={1}>
                                 <Text type="eyebrow">MATERIALS DELIVERED ({r.materials.length})</Text>
-                                {r.materials.map((m) => (
-                                  <Text key={m.id} type="supporting">
-                                    • {m.itemName}: {m.quantity} {m.unit}{m.note ? ` (${m.note})` : ''}
-                                  </Text>
-                                ))}
+                                {r.materials.map((m) => {
+                                  const displayNote = hidePricing
+                                    ? stripPricingFromNote(m.note)
+                                    : m.note;
+                                  return (
+                                    <Text key={m.id} type="supporting">
+                                      • {m.itemName}: {m.quantity} {m.unit}
+                                      {displayNote ? ` (${displayNote})` : ''}
+                                    </Text>
+                                  );
+                                })}
                               </VStack>
                             </Section>
                           )}

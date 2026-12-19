@@ -68,6 +68,7 @@ export interface TechnicalSectionProps {
   refreshTrigger: number;
   onCountChange: (count: number | null) => void;
   onRefreshingChange: (refreshing: boolean) => void;
+  hidePricing?: boolean;
 }
 
 export type OrderStatusFilter = 'ALL' | OrderStatus;
