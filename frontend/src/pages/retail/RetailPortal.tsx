@@ -21,7 +21,6 @@ import { RetailBillingSection } from './RetailBillingSection';
 import { RetailCustomersSection } from './RetailCustomersSection';
 import { RetailLifecycleSection } from './RetailLifecycleSection';
 import { RetailOrdersSection } from './RetailOrdersSection';
-import { RetailRequestsSection } from './RetailRequestsSection';
 import { CustomerQueriesSection } from '../shared/CustomerQueriesSection';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 import { RETAIL_SECTION_META, type RetailSection } from './retailTypes';
@@ -110,8 +109,6 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
     switch (section) {
       case 'customers':
         return <RetailCustomersSection key="customers" initialView="directory" {...sharedProps} />;
-      case 'requests':
-        return <RetailRequestsSection key="requests" {...sharedProps} />;
       case 'orders':
         return <RetailOrdersSection key="orders" {...sharedProps} />;
       case 'billing':

@@ -1,19 +1,18 @@
 /* oxlint-disable react/only-export-components */
 /**
  * React authentication context managing cookie session state, CSRF bootstrap,
- * login/registration/logout actions, and backend offline detection.
+ * login/logout actions, and backend offline detection.
  */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { setUnauthorizedHandler } from '../services/apiClient';
 import * as authApi from '../services/authApi';
-import { ApiError, type RegisterCustomerInput, type SessionResponse } from '../types/nexus';
+import { ApiError, type SessionResponse } from '../types/nexus';
 
 export interface AuthContextValue {
   session: SessionResponse;
   isBootstrapping: boolean;
   backendOffline: boolean;
   login: (username: string, password: string) => Promise<SessionResponse>;
-  register: (input: RegisterCustomerInput) => Promise<SessionResponse>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<SessionResponse | null>;
 }
@@ -108,21 +107,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback(async (input: RegisterCustomerInput): Promise<SessionResponse> => {
-    try {
-      await authApi.registerCustomer(input);
-      const next = await authApi.getSession();
-      setSession(next);
-      setBackendOffline(false);
-      return next;
-    } catch (error) {
-      if (isOfflineError(error)) {
-        setBackendOffline(true);
-      }
-      throw error;
-    }
-  }, []);
-
   const logout = useCallback(async (): Promise<void> => {
     try {
       const next = await authApi.logout();
@@ -144,7 +128,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isBootstrapping,
         backendOffline,
         login,
-        register,
         logout,
         refreshSession,
       }}

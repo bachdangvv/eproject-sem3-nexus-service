@@ -3,12 +3,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -16,6 +16,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -26,13 +27,22 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import {
+  PortalCredentialsBanner,
+  type IssuedPortalCredentials,
+} from '../../components/PortalCredentialsBanner';
 import { ApiErrorBanner, CopyableId, CustomerStatusPill, ServerTruncationBanner } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { RoutePath, useRouter } from '../../router/router';
 import { getCollectionTotalCount } from '../../services/apiClient';
 import { getCities } from '../../services/catalogApi';
-import { createCustomer, getCustomers, updateCustomer } from '../../services/operationsApi';
+import {
+  getCustomers,
+  provisionCustomerPortalLogin,
+  resetCustomerPortalPassword,
+  updateCustomer,
+} from '../../services/operationsApi';
 import type { CityView, CustomerInput, CustomerStatus, CustomerView } from '../../types/nexus';
 import { DocumentsSection } from '../shared/DocumentsSection';
 import {
@@ -168,17 +178,16 @@ export function RetailCustomersSection({
   const [customers, setCustomers] = useState<CustomerView[]>([]);
   const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [cities, setCities] = useState<CityView[]>([]);
-  const [citiesLoaded, setCitiesLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerView | null>(null);
-
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [createForm, setCreateForm] = useState<CustomerFormState>(() => createEmptyForm());
-  const [createFieldErrors, setCreateFieldErrors] = useState<CustomerFieldErrors>({});
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [provisioningCustomerId, setProvisioningCustomerId] = useState<number | null>(null);
+  const [resetTarget, setResetTarget] = useState<CustomerView | null>(null);
+  const [resettingCustomerId, setResettingCustomerId] = useState<number | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedPortalCredentials | null>(null);
 
   const [editingCustomer, setEditingCustomer] = useState<CustomerView | null>(null);
   const [editForm, setEditForm] = useState<CustomerFormState>(() => createEmptyForm());
@@ -189,8 +198,9 @@ export function RetailCustomersSection({
   const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
   const isMountedRef = useRef(true);
-  const creatingRef = useRef(false);
   const savingEditRef = useRef(false);
+  const provisioningRef = useRef(false);
+  const resettingRef = useRef(false);
 
   const trimmedInput = searchInput.trim();
   const isQueryTooLong = trimmedInput.length > 120;
@@ -208,12 +218,8 @@ export function RetailCustomersSection({
       .then((list) => {
         if (!active || !isMountedRef.current) return;
         setCities(list);
-        setCitiesLoaded(true);
       })
-      .catch(() => {
-        if (!active || !isMountedRef.current) return;
-        setCitiesLoaded(true);
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -315,14 +321,6 @@ export function RetailCustomersSection({
     resetKey: debouncedQuery,
   });
 
-  const openCreateDrawer = () => {
-    const defaultCity = cities[0]?.code ?? '';
-    setCreateForm(createEmptyForm(defaultCity));
-    setCreateFieldErrors({});
-    setCreateError(null);
-    setIsCreateOpen(true);
-  };
-
   const openEditDialog = (customer: CustomerView) => {
     setEditingCustomer(customer);
     setEditForm({
@@ -338,71 +336,6 @@ export function RetailCustomersSection({
     });
     setEditFieldErrors({});
     setEditError(null);
-  };
-
-  const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (creatingRef.current || creating) return;
-
-    const errors = validateCustomerForm(createForm, cityCodeSet, false);
-    setCreateFieldErrors(errors);
-    setCreateError(null);
-    if (Object.keys(errors).length > 0) {
-      return;
-    }
-
-    const payload: CustomerInput = {
-      name: createForm.name.trim(),
-      phone: createForm.phone.trim(),
-      cityCode: createForm.cityCode.trim(),
-      address: createForm.address.trim(),
-      customerType: createForm.customerType.trim() || 'Corporate',
-      contactPerson: createForm.contactPerson.trim() || null,
-      email: createForm.email.trim() || null,
-      taxId: createForm.taxId.trim() || null,
-      status: 'ACTIVE',
-    };
-
-    creatingRef.current = true;
-    setCreating(true);
-    try {
-      const created = await createCustomer(payload);
-      if (!isMountedRef.current) return;
-      setIsCreateOpen(false);
-      setCreateForm(createEmptyForm(cities[0]?.code ?? ''));
-      setCreateFieldErrors({});
-      setCreateError(null);
-      toast({ body: `Registered customer ${created.code} (${created.name}).` });
-      pagination.focusItem((item) => item.id === created.id);
-      creatingRef.current = false;
-      setCreating(false);
-      if (debouncedQuery !== '') {
-        setSearchInput('');
-        setDebouncedQuery('');
-      } else {
-        void fetchCustomers('', true);
-      }
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      const serverFields = extractFieldErrors(err);
-      setCreateFieldErrors((prev) => ({
-        ...prev,
-        name: serverFields.name ?? prev.name,
-        phone: serverFields.phone ?? prev.phone,
-        cityCode: serverFields.citycode ?? prev.cityCode,
-        address: serverFields.address ?? prev.address,
-        customerType: serverFields.customertype ?? prev.customerType,
-        contactPerson: serverFields.contactperson ?? prev.contactPerson,
-        email: serverFields.email ?? prev.email,
-        taxId: serverFields.taxid ?? prev.taxId,
-      }));
-      setCreateError(extractErrorMessage(err, 'Could not register customer.'));
-    } finally {
-      creatingRef.current = false;
-      if (isMountedRef.current) {
-        setCreating(false);
-      }
-    }
   };
 
   const handleEditSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -445,10 +378,14 @@ export function RetailCustomersSection({
     } catch (err) {
       if (!isMountedRef.current) return;
       const serverFields = extractFieldErrors(err);
+      const errorMessage = extractErrorMessage(err, 'Could not update customer profile.');
+      const duplicatePhoneHint = errorMessage.toLowerCase().includes('phone number')
+        ? errorMessage
+        : undefined;
       setEditFieldErrors((prev) => ({
         ...prev,
         name: serverFields.name ?? prev.name,
-        phone: serverFields.phone ?? prev.phone,
+        phone: serverFields.phone ?? duplicatePhoneHint ?? prev.phone,
         cityCode: serverFields.citycode ?? prev.cityCode,
         address: serverFields.address ?? prev.address,
         customerType: serverFields.customertype ?? prev.customerType,
@@ -457,7 +394,7 @@ export function RetailCustomersSection({
         taxId: serverFields.taxid ?? prev.taxId,
         status: serverFields.status ?? prev.status,
       }));
-      setEditError(extractErrorMessage(err, 'Could not update customer profile.'));
+      setEditError(errorMessage);
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) {
@@ -466,16 +403,134 @@ export function RetailCustomersSection({
     }
   };
 
+  const handleProvisionPortalLogin = async (customer: CustomerView, fromDrawer = false) => {
+    if (
+      provisioningRef.current ||
+      provisioningCustomerId !== null ||
+      customer.status !== 'ACTIVE' ||
+      customer.portalUsername
+    ) {
+      return;
+    }
+    provisioningRef.current = true;
+    setProvisioningCustomerId(customer.id);
+    if (fromDrawer) {
+      setDetailError(null);
+    } else {
+      setLoadError(null);
+    }
+    try {
+      const provisioned = await provisionCustomerPortalLogin(customer.id);
+      if (!isMountedRef.current) return;
+      setIssuedCredentials({
+        customerCode: provisioned.customerCode,
+        customerName: customer.name,
+        username: provisioned.username,
+        temporaryPassword: provisioned.temporaryPassword,
+        mode: 'created',
+      });
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === customer.id
+            ? { ...c, portalUsername: provisioned.username, portalPasswordChangedByUser: false }
+            : c,
+        ),
+      );
+      setSelectedCustomer((prev) =>
+        prev && prev.id === customer.id
+          ? { ...prev, portalUsername: provisioned.username, portalPasswordChangedByUser: false }
+          : prev,
+      );
+      toast({
+        body: `Created login @${provisioned.username} for ${provisioned.customerCode}.`,
+      });
+      void fetchCustomers(debouncedQuery, true);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const message = extractErrorMessage(
+        err,
+        `Could not create login for customer "${customer.name}".`,
+      );
+      if (fromDrawer) {
+        setDetailError(message);
+      } else {
+        setLoadError(message);
+      }
+    } finally {
+      provisioningRef.current = false;
+      if (isMountedRef.current) {
+        setProvisioningCustomerId(null);
+      }
+    }
+  };
+
+  const openResetDialog = (customer: CustomerView) => {
+    setDetailError(null);
+    setResetError(null);
+    setResetTarget(customer);
+  };
+
+  const handleConfirmResetPassword = async () => {
+    if (!resetTarget || resettingRef.current || resettingCustomerId !== null) {
+      return;
+    }
+    const target = resetTarget;
+    resettingRef.current = true;
+    setResettingCustomerId(target.id);
+    setResetError(null);
+    try {
+      const reset = await resetCustomerPortalPassword(target.id);
+      if (!isMountedRef.current) return;
+      setIssuedCredentials({
+        customerCode: reset.customerCode,
+        customerName: target.name,
+        username: reset.username,
+        temporaryPassword: reset.temporaryPassword,
+        mode: 'reset',
+      });
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === target.id
+            ? { ...c, portalUsername: reset.username, portalPasswordChangedByUser: false }
+            : c,
+        ),
+      );
+      setSelectedCustomer((prev) =>
+        prev && prev.id === target.id
+          ? { ...prev, portalUsername: reset.username, portalPasswordChangedByUser: false }
+          : prev,
+      );
+      setResetTarget(null);
+      toast({
+        body: `Issued a new temporary password for @${reset.username} (${reset.customerCode}).`,
+      });
+      void fetchCustomers(debouncedQuery, true);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setResetError(
+        extractErrorMessage(
+          err,
+          `Could not reset temporary password for customer "${target.name}".`,
+        ),
+      );
+    } finally {
+      resettingRef.current = false;
+      if (isMountedRef.current) {
+        setResettingCustomerId(null);
+      }
+    }
+  };
+
   const columns: TableColumn<CustomerRow>[] = [
     {
       key: 'code',
-      header: 'Customer Code',
-      width: pixel(200),
+      header: 'Code',
+      width: pixel(190),
       renderCell: (row) => <CopyableId value={row.code} label="Customer Code" />,
     },
     {
       key: 'name',
-      header: 'Customer Name',
+      header: 'Customer',
       width: proportional(2, { minWidth: 180 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
@@ -491,44 +546,97 @@ export function RetailCustomersSection({
     {
       key: 'phone',
       header: 'Phone',
-      width: pixel(140),
+      width: pixel(135),
       renderCell: (row) => <Text type="body">{row.phone}</Text>,
     },
     {
       key: 'cityCode',
       header: 'City',
-      width: pixel(155),
+      width: pixel(145),
       renderCell: (row) => (
         <Token size="sm" color="gray" label={formatCityDisplay(row.cityCode)} />
       ),
     },
     {
+      key: 'portalUsername',
+      header: 'Login',
+      width: pixel(170),
+      renderCell: (row) =>
+        row.portalUsername ? (
+          <VStack gap={0.5}>
+            <Token size="sm" color="blue" label={`@${row.portalUsername}`} />
+            <Text type="supporting">
+              {row.portalPasswordChangedByUser ? 'Custom password' : 'Temp password'}
+            </Text>
+          </VStack>
+        ) : (
+          <Text type="supporting">No login</Text>
+        ),
+    },
+    {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
+      width: pixel(115),
       renderCell: (row) => <CustomerStatusPill status={row.status} />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(165),
+      width: pixel(140),
       align: 'end',
-      renderCell: (row) => (
-        <HStack gap={2} hAlign="end" wrap="nowrap">
-          <Button
-            size="sm"
-            variant="ghost"
-            label="View"
-            onClick={() => setSelectedCustomer(row)}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Edit"
-            onClick={() => openEditDialog(row)}
-          />
-        </HStack>
-      ),
+      renderCell: (row) => {
+        const isBusy = provisioningCustomerId !== null || resettingCustomerId !== null;
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'edit',
+            label: 'Edit',
+            onClick: () => openEditDialog(row),
+          },
+        ];
+
+        if (row.status === 'ACTIVE' && !row.portalUsername) {
+          menuItems.push({
+            id: 'create-login',
+            label: provisioningCustomerId === row.id ? 'Creating Login...' : 'Create Login',
+            isDisabled: isBusy,
+            onClick: () => void handleProvisionPortalLogin(row),
+          });
+        } else if (
+          row.status === 'ACTIVE' &&
+          row.portalUsername &&
+          !row.portalPasswordChangedByUser
+        ) {
+          menuItems.push({
+            id: 'reset-password',
+            label: resettingCustomerId === row.id ? 'Resetting Password...' : 'Reset Password',
+            isDisabled: isBusy,
+            onClick: () => openResetDialog(row),
+          });
+        }
+
+        return (
+          <HStack gap={1} hAlign="end" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              label="View"
+              onClick={() => {
+                setDetailError(null);
+                setSelectedCustomer(row);
+              }}
+            />
+            {menuItems.length > 0 ? (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More actions"
+                items={menuItems}
+              />
+            ) : null}
+          </HStack>
+        );
+      },
     },
   ];
 
@@ -589,9 +697,12 @@ export function RetailCustomersSection({
             />
             <Badge variant="neutral" label={`${customers.length} total`} />
           </HStack>
-
-          <Button variant="primary" label="Register Customer" onClick={openCreateDrawer} />
         </HStack>
+
+        <PortalCredentialsBanner
+          credentials={issuedCredentials}
+          onDismiss={() => setIssuedCredentials(null)}
+        />
 
         <ApiErrorBanner
           title="Customer lookup error"
@@ -625,7 +736,7 @@ export function RetailCustomersSection({
                   description={
                     debouncedQuery
                       ? `No subscriber records matched "${debouncedQuery}".`
-                      : 'No customers are currently registered. Register a customer to place connection requests.'
+                      : 'New customers are created automatically when placing a service order.'
                   }
                   icon={<Icon icon="info" />}
                   actions={
@@ -641,8 +752,8 @@ export function RetailCustomersSection({
                     ) : (
                       <Button
                         variant="primary"
-                        label="Register Customer"
-                        onClick={openCreateDrawer}
+                        label="Create Service Order"
+                        onClick={() => navigate(RoutePath.RETAIL_ORDERS)}
                       />
                     )
                   }
@@ -660,221 +771,6 @@ export function RetailCustomersSection({
           </>
         )}
       </VStack>
-
-      <Drawer
-        isOpen={isCreateOpen}
-        onOpenChange={(open) => {
-          if (!creating) setIsCreateOpen(open);
-        }}
-        side="end"
-        width={520}
-        purpose="form"
-        label="Register New Customer"
-      >
-        <Layout
-          header={
-            <DrawerHeader
-              title="Register New Customer"
-              subtitle="Create a subscriber profile with a verified city territory."
-              onOpenChange={(open) => {
-                if (!creating) setIsCreateOpen(open);
-              }}
-            />
-          }
-          content={
-            <LayoutContent>
-              <VStack gap={4}>
-                {citiesLoaded && cities.length === 0 ? (
-                  <Banner
-                    status="warning"
-                    container="card"
-                    collapsible={false}
-                    title="No territory cities available"
-                    description="An Admin must register at least one 3-digit city code before customers can be registered."
-                  />
-                ) : null}
-
-                <ApiErrorBanner
-                  title="Could not register customer"
-                  error={createError}
-                  onDismiss={() => setCreateError(null)}
-                />
-
-                <form id="create-customer-form" onSubmit={(e) => void handleCreateSubmit(e)}>
-                  <FormLayout>
-                    <TextInput
-                      label="Full Name or Company Name"
-                      placeholder="e.g. Horizon Logistics Ltd."
-                      isRequired
-                      value={createForm.name}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, name: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, name: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.name
-                          ? { type: 'error', message: createFieldErrors.name }
-                          : createForm.name.trim().length > 120
-                            ? {
-                                type: 'error',
-                                message: 'Customer name must be 120 characters or fewer.',
-                              }
-                            : undefined
-                      }
-                    />
-
-                    <TextInput
-                      label="Phone Number"
-                      placeholder="e.g. +84901234567"
-                      inputMode="tel"
-                      description="7–15 digits with an optional leading +, no spaces or hyphens."
-                      isRequired
-                      value={createForm.phone}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, phone: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, phone: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.phone
-                          ? { type: 'error', message: createFieldErrors.phone }
-                          : undefined
-                      }
-                    />
-
-                    <Selector
-                      label="City Territory"
-                      placeholder="Select a territory city..."
-                      hasSearch
-                      searchPlaceholder="Search city code or name..."
-                      emptyText="No cities registered"
-                      isRequired
-                      options={cityOptions}
-                      value={createForm.cityCode}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, cityCode: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, cityCode: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.cityCode
-                          ? { type: 'error', message: createFieldErrors.cityCode }
-                          : undefined
-                      }
-                    />
-
-                    <TextArea
-                      label="Installation Address"
-                      placeholder="Street address, building, district..."
-                      isRequired
-                      rows={2}
-                      maxLength={240}
-                      value={createForm.address}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, address: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, address: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.address
-                          ? { type: 'error', message: createFieldErrors.address }
-                          : createForm.address.trim().length > 240
-                            ? {
-                                type: 'error',
-                                message: 'Address must be 240 characters or fewer.',
-                              }
-                            : undefined
-                      }
-                    />
-
-                    <Selector
-                      label="Customer Type"
-                      isOptional
-                      options={CUSTOMER_TYPE_OPTIONS}
-                      value={createForm.customerType}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, customerType: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, customerType: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.customerType
-                          ? { type: 'error', message: createFieldErrors.customerType }
-                          : undefined
-                      }
-                    />
-
-                    <TextInput
-                      label="Contact Person"
-                      placeholder="Primary representative name"
-                      isOptional
-                      value={createForm.contactPerson}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, contactPerson: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, contactPerson: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.contactPerson
-                          ? { type: 'error', message: createFieldErrors.contactPerson }
-                          : undefined
-                      }
-                    />
-
-                    <TextInput
-                      type="email"
-                      label="Email Address"
-                      placeholder="billing@company.com"
-                      isOptional
-                      value={createForm.email}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, email: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, email: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.email
-                          ? { type: 'error', message: createFieldErrors.email }
-                          : undefined
-                      }
-                    />
-
-                    <TextInput
-                      label="Tax ID"
-                      placeholder="Optional business tax registration ID"
-                      isOptional
-                      value={createForm.taxId}
-                      onChange={(value) => {
-                        setCreateForm((prev) => ({ ...prev, taxId: value }));
-                        setCreateFieldErrors((prev) => ({ ...prev, taxId: undefined }));
-                      }}
-                      status={
-                        createFieldErrors.taxId
-                          ? { type: 'error', message: createFieldErrors.taxId }
-                          : undefined
-                      }
-                    />
-                  </FormLayout>
-                </form>
-              </VStack>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
-                <Button
-                  variant="ghost"
-                  label="Cancel"
-                  isDisabled={creating}
-                  onClick={() => setIsCreateOpen(false)}
-                />
-                <Button
-                  type="submit"
-                  form="create-customer-form"
-                  variant="primary"
-                  label="Register Customer"
-                  isLoading={creating}
-                  isDisabled={creating || (citiesLoaded && cities.length === 0)}
-                />
-              </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Drawer>
 
       <Dialog
         isOpen={editingCustomer !== null}
@@ -923,7 +819,11 @@ export function RetailCustomersSection({
                     <TextInput
                       label="Phone Number"
                       inputMode="tel"
-                      description="7–15 digits with an optional leading +, no spaces or hyphens."
+                      description={
+                        editForm.customerType === 'Individual'
+                          ? '7–15 digits with an optional leading +. Must be unique for Individual customers.'
+                          : '7–15 digits with an optional leading +, no spaces or hyphens.'
+                      }
                       isRequired
                       value={editForm.phone}
                       onChange={(value) => {
@@ -1083,10 +983,83 @@ export function RetailCustomersSection({
         />
       </Dialog>
 
+      <Dialog
+        isOpen={resetTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && resettingCustomerId === null) {
+            setResetTarget(null);
+            setResetError(null);
+          }
+        }}
+        purpose="form"
+        width={480}
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title="Reset Temporary Password"
+              subtitle={
+                resetTarget
+                  ? `${resetTarget.name} (${resetTarget.code}) — @${resetTarget.portalUsername}`
+                  : undefined
+              }
+              onOpenChange={(open) => {
+                if (!open && resettingCustomerId === null) {
+                  setResetTarget(null);
+                  setResetError(null);
+                }
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Could not reset password"
+                  error={resetError}
+                  onDismiss={() => setResetError(null)}
+                />
+                <Text type="body">
+                  This generates a new one-time temporary password for this subscriber and immediately invalidates the previous temporary password. Active live notification streams and push tokens will also be cleared.
+                </Text>
+                <Text type="supporting">
+                  Once the subscriber sets their own password in their Customer Account, Retail can no longer reset it (Admin override is required).
+                </Text>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={resettingCustomerId !== null}
+                  onClick={() => {
+                    setResetTarget(null);
+                    setResetError(null);
+                  }}
+                />
+                <Button
+                  variant="primary"
+                  label="Reset Password"
+                  isLoading={resettingCustomerId !== null}
+                  isDisabled={resettingCustomerId !== null}
+                  onClick={() => void handleConfirmResetPassword()}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
+
       <Drawer
         isOpen={selectedCustomer !== null}
         onOpenChange={(open) => {
-          if (!open) setSelectedCustomer(null);
+          if (!open) {
+            setSelectedCustomer(null);
+            setDetailError(null);
+          }
         }}
         side="end"
         width={520}
@@ -1102,47 +1075,80 @@ export function RetailCustomersSection({
                 selectedCustomer ? <CustomerStatusPill status={selectedCustomer.status} /> : undefined
               }
               onOpenChange={(open) => {
-                if (!open) setSelectedCustomer(null);
+                if (!open) {
+                  setSelectedCustomer(null);
+                  setDetailError(null);
+                }
               }}
             />
           }
           content={
             <LayoutContent>
               {selectedCustomer ? (
-                <MetadataList
-                  columns={2}
-                  title={<Heading level={4}>Subscriber Profile</Heading>}
-                >
-                  <MetadataListItem label="Customer Code">
-                    <CopyableId value={selectedCustomer.code} label="Customer Code" />
-                  </MetadataListItem>
-                  <MetadataListItem label="Account Status">
-                    <CustomerStatusPill status={selectedCustomer.status} />
-                  </MetadataListItem>
-                  <MetadataListItem label="Internal Record ID">
-                    #{selectedCustomer.id}
-                  </MetadataListItem>
-                  <MetadataListItem label="City Territory">
-                    {formatCityDisplay(selectedCustomer.cityCode)}
-                  </MetadataListItem>
-                  <MetadataListItem label="Full Name">{selectedCustomer.name}</MetadataListItem>
-                  <MetadataListItem label="Phone Number">{selectedCustomer.phone}</MetadataListItem>
-                  <MetadataListItem label="Customer Type">
-                    {selectedCustomer.customerType || 'Corporate'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Contact Person">
-                    {selectedCustomer.contactPerson || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Email Address">
-                    {selectedCustomer.email || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Tax ID">
-                    {selectedCustomer.taxId || '—'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Installation Address">
-                    {selectedCustomer.address}
-                  </MetadataListItem>
-                </MetadataList>
+                <VStack gap={4}>
+                  <ApiErrorBanner
+                    title="Customer action failed"
+                    error={detailError}
+                    onDismiss={() => setDetailError(null)}
+                  />
+                  {issuedCredentials && issuedCredentials.customerCode === selectedCustomer.code ? (
+                    <PortalCredentialsBanner
+                      credentials={issuedCredentials}
+                      onDismiss={() => setIssuedCredentials(null)}
+                    />
+                  ) : null}
+                  <MetadataList
+                    columns={2}
+                    title={<Heading level={4}>Subscriber Profile</Heading>}
+                  >
+                    <MetadataListItem label="Customer Code">
+                      <CopyableId value={selectedCustomer.code} label="Customer Code" />
+                    </MetadataListItem>
+                    <MetadataListItem label="Account Status">
+                      <CustomerStatusPill status={selectedCustomer.status} />
+                    </MetadataListItem>
+                    <MetadataListItem label="Login">
+                      {selectedCustomer.portalUsername ? (
+                        <VStack gap={1}>
+                          <CopyableId
+                            value={selectedCustomer.portalUsername}
+                            label="Username"
+                          />
+                          <Text type="supporting">
+                            {selectedCustomer.portalPasswordChangedByUser
+                              ? 'Customer has set a custom password'
+                              : 'Using temporary counter password'}
+                          </Text>
+                        </VStack>
+                      ) : (
+                        <Text type="supporting">No login</Text>
+                      )}
+                    </MetadataListItem>
+                    <MetadataListItem label="Internal Record ID">
+                      #{selectedCustomer.id}
+                    </MetadataListItem>
+                    <MetadataListItem label="City Territory">
+                      {formatCityDisplay(selectedCustomer.cityCode)}
+                    </MetadataListItem>
+                    <MetadataListItem label="Full Name">{selectedCustomer.name}</MetadataListItem>
+                    <MetadataListItem label="Phone Number">{selectedCustomer.phone}</MetadataListItem>
+                    <MetadataListItem label="Customer Type">
+                      {selectedCustomer.customerType || 'Corporate'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Contact Person">
+                      {selectedCustomer.contactPerson || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Email Address">
+                      {selectedCustomer.email || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Tax ID">
+                      {selectedCustomer.taxId || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Installation Address">
+                      {selectedCustomer.address}
+                    </MetadataListItem>
+                  </MetadataList>
+                </VStack>
               ) : (
                 <EmptyState
                   title="No customer selected"
@@ -1155,7 +1161,29 @@ export function RetailCustomersSection({
           }
           footer={
             <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
+              <HStack hAlign="end" gap={2} wrap="wrap">
+                {selectedCustomer &&
+                selectedCustomer.status === 'ACTIVE' &&
+                !selectedCustomer.portalUsername ? (
+                  <Button
+                    variant="secondary"
+                    label="Create Login"
+                    isLoading={provisioningCustomerId === selectedCustomer.id}
+                    isDisabled={provisioningCustomerId !== null || resettingCustomerId !== null}
+                    onClick={() => void handleProvisionPortalLogin(selectedCustomer, true)}
+                  />
+                ) : selectedCustomer &&
+                  selectedCustomer.status === 'ACTIVE' &&
+                  selectedCustomer.portalUsername &&
+                  !selectedCustomer.portalPasswordChangedByUser ? (
+                  <Button
+                    variant="secondary"
+                    label="Reset Password"
+                    isLoading={resettingCustomerId === selectedCustomer.id}
+                    isDisabled={provisioningCustomerId !== null || resettingCustomerId !== null}
+                    onClick={() => openResetDialog(selectedCustomer)}
+                  />
+                ) : null}
                 {selectedCustomer ? (
                   <Button
                     variant="secondary"
@@ -1163,6 +1191,7 @@ export function RetailCustomersSection({
                     onClick={() => {
                       const target = selectedCustomer;
                       setSelectedCustomer(null);
+                      setDetailError(null);
                       openEditDialog(target);
                     }}
                   />
@@ -1170,7 +1199,10 @@ export function RetailCustomersSection({
                 <Button
                   variant="ghost"
                   label="Close"
-                  onClick={() => setSelectedCustomer(null)}
+                  onClick={() => {
+                    setSelectedCustomer(null);
+                    setDetailError(null);
+                  }}
                 />
               </HStack>
             </LayoutFooter>

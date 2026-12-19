@@ -585,7 +585,7 @@ export function CustomerSupportSection({
     {
       key: 'action',
       header: 'Action',
-      width: pixel(140),
+      width: pixel(150),
       align: 'end',
       renderCell: (o) => (
         <Button

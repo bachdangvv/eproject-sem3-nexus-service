@@ -181,7 +181,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     if (!response.ok) {
       if (response.status === 401) {
         clearCsrfToken();
-        if (normalizedPath !== '/login' && normalizedPath !== '/register') {
+        if (normalizedPath !== '/login') {
           unauthorizedHandler?.();
         }
       }

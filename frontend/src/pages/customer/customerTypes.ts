@@ -12,7 +12,6 @@ import {
   type OrderView,
   type PaymentItemView,
   type PlanChangeRequestView,
-  type RequestView,
 } from '../../types/nexus';
 
 export type CustomerSection = 'profile' | 'orders' | 'billing' | 'support';
@@ -33,10 +32,10 @@ export const CUSTOMER_SECTION_META: Record<CustomerSection, CustomerSectionMeta>
     countLabel: 'account',
   },
   orders: {
-    title: 'Service Requests & Orders',
-    tokenLabel: 'Orders & Requests',
+    title: 'Service Orders',
+    tokenLabel: 'Orders',
     subtitle:
-      'Request new Dial-Up, Broadband, or Landline connections, track feasibility, and submit feedback.',
+      'Track your Dial-Up, Broadband, or Landline service orders from deposit and survey through activation, and submit feedback.',
     countLabel: 'orders',
   },
   billing: {
@@ -61,7 +60,6 @@ export interface CustomerSectionProps {
   onRefreshingChange: (refreshing: boolean) => void;
 }
 
-export type RequestRow = RequestView & Record<string, unknown>;
 export type OrderRow = OrderView & Record<string, unknown>;
 export type ConnectionRow = ConnectionLifecycleView & Record<string, unknown>;
 export type BillingRow = BillingView & Record<string, unknown>;
@@ -72,7 +70,6 @@ export type CustomerQueryRow = CustomerQueryView & Record<string, unknown>;
 
 export const CUSTOMER_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'Individual', label: 'Individual' },
-  { value: 'Residential', label: 'Residential' },
   { value: 'Corporate', label: 'Corporate' },
   { value: 'Enterprise', label: 'Enterprise' },
   { value: 'Government', label: 'Government' },
@@ -122,7 +119,7 @@ export function formatCityDisplay(cityCode: string, cities: CityView[]): string 
 }
 
 export function formatChannelLabel(channel: string): string {
-  if (channel === 'CustomerPortal') return 'Customer Portal';
+  if (channel === 'CustomerPortal') return 'Customer Online';
   if (channel === 'RetailOutlet') return 'Retail Outlet';
   if (channel === 'CityOffice') return 'City Office';
   if (channel === 'Advance') return 'Advance Credit';

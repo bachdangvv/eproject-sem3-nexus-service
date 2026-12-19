@@ -9,6 +9,7 @@ import type {
   CustomerDocumentInput,
   CustomerDocumentView,
   CustomerInput,
+  CustomerPortalLoginView,
   CustomerView,
   DocumentQueryParams,
   FeedbackInput,
@@ -28,7 +29,7 @@ import type {
 } from '../types/nexus';
 import { apiRequest, normalizeOptionalString } from './apiClient';
 
-function sanitizeCustomerInput(input: CustomerInput): CustomerInput {
+function sanitizeCustomerInput(input: CustomerInput, includePortalLogin = false): CustomerInput {
   return {
     name: input.name.trim(),
     phone: input.phone.trim(),
@@ -39,6 +40,9 @@ function sanitizeCustomerInput(input: CustomerInput): CustomerInput {
     contactPerson: normalizeOptionalString(input.contactPerson),
     customerType: normalizeOptionalString(input.customerType),
     status: (normalizeOptionalString(input.status) as CustomerInput['status']) ?? null,
+    ...(includePortalLogin && input.createPortalLogin !== undefined
+      ? { createPortalLogin: Boolean(input.createPortalLogin) }
+      : {}),
   };
 }
 
@@ -51,14 +55,26 @@ export function getCustomers(q?: string): Promise<CustomerView[]> {
 export function createCustomer(input: CustomerInput): Promise<CustomerView> {
   return apiRequest<CustomerView>('/customers', {
     method: 'POST',
-    body: JSON.stringify(sanitizeCustomerInput(input)),
+    body: JSON.stringify(sanitizeCustomerInput(input, true)),
   });
 }
 
 export function updateCustomer(id: number, input: CustomerInput): Promise<CustomerView> {
   return apiRequest<CustomerView>(`/customers/${id}`, {
     method: 'PUT',
-    body: JSON.stringify(sanitizeCustomerInput(input)),
+    body: JSON.stringify(sanitizeCustomerInput(input, false)),
+  });
+}
+
+export function provisionCustomerPortalLogin(customerId: number): Promise<CustomerPortalLoginView> {
+  return apiRequest<CustomerPortalLoginView>(`/customers/${customerId}/portal-login`, {
+    method: 'POST',
+  });
+}
+
+export function resetCustomerPortalPassword(customerId: number): Promise<CustomerPortalLoginView> {
+  return apiRequest<CustomerPortalLoginView>(`/customers/${customerId}/portal-login/reset-password`, {
+    method: 'POST',
   });
 }
 
@@ -76,6 +92,13 @@ export function createRequest(input: RequestInput): Promise<RequestView> {
 export function confirmRequest(id: number): Promise<OrderView> {
   return apiRequest<OrderView>(`/requests/${id}/confirm`, {
     method: 'POST',
+  });
+}
+
+export function createWalkInOrder(input: RequestInput): Promise<OrderView> {
+  return apiRequest<OrderView>('/orders', {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
 }
 

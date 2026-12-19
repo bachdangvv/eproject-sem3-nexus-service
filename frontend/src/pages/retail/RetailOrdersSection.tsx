@@ -2,6 +2,7 @@
  * Retail service order directory, 5-criteria advanced search, and customer feedback section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -24,6 +25,10 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
 import { ActionIconButton } from '../../components/ActionIconButton';
 import {
+  PortalCredentialsBanner,
+  type IssuedPortalCredentials,
+} from '../../components/PortalCredentialsBanner';
+import {
   ApiErrorBanner,
   CopyableId,
   formatUsd,
@@ -43,6 +48,7 @@ import {
 } from '../../services/operationsApi';
 import { submitFinalPayment, submitInitialPayment } from '../../services/orderWorkflowApi';
 import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import { CreateServiceOrderDrawer, TariffPlansDrawer } from './RetailOrderDrawers';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
   type OrderAdvancedSearchFilters,
@@ -105,6 +111,11 @@ export function RetailOrdersSection({
   const [stagePayNote, setStagePayNote] = useState('');
   const [stagePayError, setStagePayError] = useState<string | null>(null);
   const [stagePaySubmitting, setStagePaySubmitting] = useState(false);
+
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isTariffsOpen, setIsTariffsOpen] = useState(false);
+  const [lastCreatedOrder, setLastCreatedOrder] = useState<OrderView | null>(null);
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedPortalCredentials | null>(null);
 
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [isAdvancedSearchActive, setIsAdvancedSearchActive] = useState(false);
@@ -434,7 +445,7 @@ export function RetailOrdersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(135),
+      width: pixel(165),
       align: 'end',
       renderCell: (row) => {
         const depositRemaining = Math.max(0, row.deposit?.remainingToCollect ?? 0);
@@ -484,6 +495,11 @@ export function RetailOrdersSection({
               />
             )}
             <ActionIconButton
+              action="view"
+              label="View Details"
+              onClick={() => void handleOpenDetail(row.code)}
+            />
+            <ActionIconButton
               action="reports"
               label="Workflow & Reports"
               onClick={() => setWorkflowCode(row.code)}
@@ -502,8 +518,8 @@ export function RetailOrdersSection({
   ];
 
   return (
-    <Card padding={5}>
-      <VStack gap={4}>
+    <Card padding={6}>
+      <VStack gap={5}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <HStack gap={2} vAlign="center" wrap="wrap">
             <Selector
@@ -512,16 +528,7 @@ export function RetailOrdersSection({
               options={ORDER_STATUS_FILTER_ITEMS}
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as OrderStatusFilter)}
-              width={200}
-            />
-          </HStack>
-
-          <HStack gap={2} vAlign="center" wrap="wrap">
-            <Button
-              variant={isAdvancedSearchOpen ? 'secondary' : 'ghost'}
-              label={isAdvancedSearchOpen ? 'Simple' : 'Advanced'}
-              icon={<Icon icon="funnel" />}
-              onClick={() => setIsAdvancedSearchOpen((prev) => !prev)}
+              width={185}
             />
             <TextInput
               type="search"
@@ -530,7 +537,7 @@ export function RetailOrdersSection({
               placeholder="Search Order ID, customer, or Account ID..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={290}
+              width={260}
               value={searchInput}
               onChange={(value) => {
                 setSearchInput(value);
@@ -540,8 +547,75 @@ export function RetailOrdersSection({
               }}
               onEnter={() => setDebouncedSearch(trimmedSearch)}
             />
+            <Button
+              variant={isAdvancedSearchOpen ? 'secondary' : 'ghost'}
+              label={isAdvancedSearchOpen ? 'Simple' : 'Advanced'}
+              icon={<Icon icon="funnel" />}
+              onClick={() => setIsAdvancedSearchOpen((prev) => !prev)}
+            />
+          </HStack>
+
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Button
+              variant="secondary"
+              label="View Tariff Plans"
+              onClick={() => setIsTariffsOpen(true)}
+            />
+            <Button
+              variant="primary"
+              label="Create Order"
+              onClick={() => setIsCreateOpen(true)}
+            />
           </HStack>
         </HStack>
+
+        {lastCreatedOrder ? (
+          <Banner
+            status="success"
+            container="card"
+            collapsible={false}
+            isDismissable
+            onDismiss={() => setLastCreatedOrder(null)}
+            title={`Order ${lastCreatedOrder.code} Created`}
+            description={`Walk-in order for ${lastCreatedOrder.request.customerName} (${lastCreatedOrder.request.planName}) is ready for Stage 1 deposit.`}
+            endContent={
+              <HStack gap={2} vAlign="center">
+                <CopyableId value={lastCreatedOrder.code} label="Order ID" />
+                {lastCreatedOrder.status === 'Pending' && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label={
+                      Math.max(0, lastCreatedOrder.deposit?.remainingToCollect ?? 0) === 0
+                        ? 'Submit Bulk Waiver'
+                        : 'Submit Stage 1 Deposit'
+                    }
+                    onClick={() => {
+                      const remaining = Math.max(
+                        0,
+                        lastCreatedOrder.deposit?.remainingToCollect ?? 0,
+                      );
+                      setStagePayTarget({
+                        order: lastCreatedOrder,
+                        stage: 'initial',
+                        amountDue: remaining,
+                      });
+                      setStagePayMethod(remaining === 0 ? 'Waiver' : 'Cash');
+                      setStagePayReference(remaining === 0 ? `WAIVER-${lastCreatedOrder.code}` : '');
+                      setStagePayNote('');
+                      setStagePayError(null);
+                    }}
+                  />
+                )}
+              </HStack>
+            }
+          />
+        ) : null}
+
+        <PortalCredentialsBanner
+          credentials={issuedCredentials}
+          onDismiss={() => setIssuedCredentials(null)}
+        />
 
         {isAdvancedSearchOpen && (
           <OrderAdvancedSearchPanel
@@ -585,7 +659,7 @@ export function RetailOrdersSection({
                   description={
                     hasAnyFilter
                       ? 'Try clearing the search query or resetting filters.'
-                      : 'No confirmed orders have been placed yet. Confirm a service request to generate an Order ID.'
+                      : 'No service orders have been placed yet. Click Create Order above to create a walk-in order.'
                   }
                   icon={<Icon icon="info" />}
                   actions={
@@ -829,6 +903,10 @@ export function RetailOrdersSection({
                           reference: stagePayReference,
                           note: stagePayNote,
                         });
+                        if (!isMountedRef.current) return;
+                        setLastCreatedOrder((prev) =>
+                          prev && prev.code === stagePayTarget.order.code ? null : prev,
+                        );
                         toast({
                           body: `Submitted Stage 1 deposit for ${stagePayTarget.order.code} to Billing for confirmation.`,
                         });
@@ -839,11 +917,11 @@ export function RetailOrdersSection({
                           reference: stagePayReference,
                           note: stagePayNote,
                         });
+                        if (!isMountedRef.current) return;
                         toast({
                           body: `Submitted Stage 2 payment for ${stagePayTarget.order.code} to Billing for confirmation.`,
                         });
                       }
-                      if (!isMountedRef.current) return;
                       setStagePayTarget(null);
                       if (isAdvancedSearchActive) {
                         void runAdvancedSearchQuery(advancedFilters, statusFilter, true);
@@ -869,6 +947,25 @@ export function RetailOrdersSection({
       </Dialog>
 
       <OrderWorkflowDrawer orderCode={workflowCode} onClose={() => setWorkflowCode(null)} />
+
+      <CreateServiceOrderDrawer
+        isOpen={isCreateOpen}
+        onOpenChange={setIsCreateOpen}
+        onCredentialsIssued={setIssuedCredentials}
+        onOrderCreated={(order, creds) => {
+          setLastCreatedOrder(order);
+          if (creds) {
+            setIssuedCredentials(creds);
+          }
+          if (isAdvancedSearchActive) {
+            void runAdvancedSearchQuery(advancedFilters, statusFilter, true);
+          } else {
+            void fetchOrders(statusFilter, exactServerCode, true);
+          }
+        }}
+      />
+
+      <TariffPlansDrawer isOpen={isTariffsOpen} onOpenChange={setIsTariffsOpen} />
     </Card>
   );
 }

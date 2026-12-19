@@ -162,6 +162,16 @@ export interface CustomerView {
   contactPerson: string | null;
   customerType: string | null;
   status: CustomerStatus;
+  portalUsername?: string | null;
+  portalPasswordChangedByUser?: boolean;
+  temporaryPassword?: string | null;
+}
+
+export interface CustomerPortalLoginView {
+  customerId: number;
+  customerCode: string;
+  username: string;
+  temporaryPassword: string;
 }
 
 export interface RequestView {
@@ -308,16 +318,6 @@ export interface BillingView {
   payments?: PaymentItemView[];
   paymentHistoryGaps?: Array<{ invoiceId: number; invoiceNumber: string; recordedPaidAmount: number; recordedPaymentTotal: number }>;
   dueDate?: string | null;
-}
-
-export interface PublicTrackView {
-  type: 'order' | 'account';
-  id: string;
-  orderId: string;
-  serviceType: PublicServiceType;
-  status: OrderStatus | ConnectionStatus | 'ACTIVE';
-  cityCode: string;
-  accountId: string | null;
 }
 
 export interface LoginInput {
@@ -539,25 +539,9 @@ export interface EmployeeInput {
   password: string;
 }
 
-export interface RegisterCustomerInput {
-  name: string;
-  phone: string;
-  address: string;
-  cityCode: string;
-  username: string;
-  password: string;
-  email?: string | null;
-  contactPerson?: string | null;
-  taxId?: string | null;
-  customerType?: string | null;
-}
-
-export interface CustomerRegistrationView {
-  customerId: number;
-  customerCode: string;
-  username: string;
-  displayName: string;
-  role: UserRole;
+export interface ChangeCustomerPasswordInput {
+  currentPassword: string;
+  newPassword: string;
 }
 
 export interface CustomerProfileView extends CustomerView {
@@ -574,15 +558,6 @@ export interface CustomerProfileInput {
   contactPerson?: string | null;
   taxId?: string | null;
   customerType?: string | null;
-}
-
-export interface CustomerRequestInput {
-  planId: number;
-  hasNexusLandline: boolean;
-  connectionCount?: number;
-  address?: string | null;
-  cityCode?: string | null;
-  requestedProductId?: number | null;
 }
 
 export interface CustomerPaymentInput {
@@ -616,6 +591,7 @@ export interface CustomerInput {
   contactPerson?: string | null;
   customerType?: string | null;
   status?: CustomerStatus | null;
+  createPortalLogin?: boolean;
 }
 
 export interface RequestInput {
@@ -812,6 +788,7 @@ export interface PlanChangeRequestView {
   reviewedById: number | null;
   reviewedByName: string | null;
   reviewedAt: string | null;
+  requestedById?: number | null;
 }
 
 export interface PlanChangeRequestInput {
@@ -847,6 +824,9 @@ export interface CustomerQueryView {
   answeredById: number | null;
   answeredByName: string | null;
   isFaq: boolean;
+  createdById?: number | null;
+  closedAt?: string | null;
+  closedById?: number | null;
 }
 
 export interface FaqItemView {
@@ -933,6 +913,7 @@ export interface PublicEquipmentOption {
   name: string;
   description: string;
   replacementPrice: number;
+  inStock: boolean;
 }
 
 export interface EquipmentDemandView {

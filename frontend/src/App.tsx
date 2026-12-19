@@ -37,7 +37,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { useRoleNotifications } from './hooks/useRoleNotifications';
 import { HomePage } from './pages/HomePage';
 import { AdminPortal } from './pages/admin/AdminPortal';
-import { RegisterPage } from './pages/auth/RegisterPage';
 import { BillingPortal } from './pages/billing/BillingPortal';
 import { CustomerPortal } from './pages/customer/CustomerPortal';
 import { RetailPortal } from './pages/retail/RetailPortal';
@@ -64,7 +63,7 @@ function AccessDeniedView({ currentRole }: { currentRole: UserRole }) {
     <Card padding={6}>
       <EmptyState
         title="Access Denied"
-        description={`You are currently signed in as ${currentRole}. This route is restricted to a different portal role.`}
+        description={`You are currently signed in as ${currentRole}. This route is restricted to a different role.`}
         icon={<Icon icon="warning" />}
         actions={
           <HStack gap={2} wrap="wrap">
@@ -226,17 +225,16 @@ function SignInPage() {
                         label="Sign in"
                         isLoading={submitting}
                       />
-                      <HStack gap={3} vAlign="center" wrap="wrap">
-                        <Link href={RoutePath.REGISTER} type="supporting" color="primary" hasUnderline>
-                          Create Customer Account
-                        </Link>
-                        <Link href={RoutePath.HOME} type="supporting" color="secondary" hasUnderline>
-                          Back to Home
-                        </Link>
-                      </HStack>
+                      <Link href={RoutePath.HOME} type="supporting" color="secondary" hasUnderline>
+                        Back to Home
+                      </Link>
                     </HStack>
                   </FormLayout>
                 </form>
+
+                <Text type="supporting">
+                  Customer accounts are provisioned at Nexus Retail outlets when placing a service order.
+                </Text>
 
                 <Section variant="muted" padding={3}>
                   <VStack gap={2}>
@@ -325,7 +323,7 @@ function NexusAppContent() {
       toast({ body: `${item.title}: ${item.body}` });
     },
   });
-  const isAuthRoute = path === RoutePath.LOGIN || path === RoutePath.REGISTER;
+  const isAuthRoute = path === RoutePath.LOGIN;
   const isWorkspaceRoute =
     path.startsWith('/admin') ||
     path.startsWith('/retail') ||
@@ -354,20 +352,16 @@ function NexusAppContent() {
             : authenticatedRole === 'Billing'
               ? 'BILLING DEPARTMENT'
               : authenticatedRole === 'Customer'
-                ? 'CUSTOMER PORTAL'
+                ? 'CUSTOMER ACCOUNT'
                 : null;
-  const publicMaxWidth = path === RoutePath.TRACK ? 880 : 1280;
+  const publicMaxWidth = 1280;
 
   const renderRoute = () => {
     switch (path) {
       case RoutePath.HOME:
-        return <HomePage initialMode="home" />;
-      case RoutePath.TRACK:
-        return <HomePage initialMode="track" />;
+        return <HomePage />;
       case RoutePath.LOGIN:
         return <SignInPage />;
-      case RoutePath.REGISTER:
-        return <RegisterPage />;
 
       case RoutePath.CUSTOMER:
       case RoutePath.CUSTOMER_PROFILE:
@@ -525,15 +519,6 @@ function NexusAppContent() {
             accessDenied={(role) => <AccessDeniedView currentRole={role} />}
           >
             <RetailPortal section="customers" />
-          </RoleGuard>
-        );
-      case RoutePath.RETAIL_REQUESTS:
-        return (
-          <RoleGuard
-            allowedRole="Retail"
-            accessDenied={(role) => <AccessDeniedView currentRole={role} />}
-          >
-            <RetailPortal section="requests" />
           </RoleGuard>
         );
       case RoutePath.RETAIL_ORDERS:
@@ -776,18 +761,11 @@ function NexusAppContent() {
             />
           }
           startContent={
-            <>
-              <TopNavItem
-                label="Home"
-                href={RoutePath.HOME}
-                isSelected={path === RoutePath.HOME}
-              />
-              <TopNavItem
-                label="Track Order"
-                href={RoutePath.TRACK}
-                isSelected={path === RoutePath.TRACK}
-              />
-            </>
+            <TopNavItem
+              label="Home"
+              href={RoutePath.HOME}
+              isSelected={path === RoutePath.HOME}
+            />
           }
           endContent={
             <HStack gap={2} vAlign="center">
@@ -831,20 +809,12 @@ function NexusAppContent() {
                   />
                 </>
               ) : (
-                <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    label="Register"
-                    href={RoutePath.REGISTER}
-                  />
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    label="Sign In"
-                    href={RoutePath.LOGIN}
-                  />
-                </>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  label="Sign In"
+                  href={RoutePath.LOGIN}
+                />
               )}
             </HStack>
           }
@@ -966,12 +936,6 @@ function NexusAppContent() {
                   }
                 />
                 <SideNavItem
-                  label="Service Requests"
-                  icon={isSidebarCollapsed ? <Icon icon="nexus:requests" /> : undefined}
-                  href={RoutePath.RETAIL_REQUESTS}
-                  isSelected={path === RoutePath.RETAIL_REQUESTS}
-                />
-                <SideNavItem
                   label="Orders & Feedback"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
                   href={RoutePath.RETAIL_ORDERS}
@@ -1035,7 +999,7 @@ function NexusAppContent() {
             {authenticatedRole === 'TechLead' && (
               <SideNavSection title="Tech Lead" isHeaderHidden>
                 <SideNavItem
-                  label="Survey Reviews & Repricing"
+                  label="Survey Reviews"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:assessments" /> : undefined}
                   href={RoutePath.TECH_LEAD_SURVEYS}
                   isSelected={
@@ -1104,7 +1068,7 @@ function NexusAppContent() {
             )}
 
             {authenticatedRole === 'Customer' && (
-              <SideNavSection title="Customer Portal" isHeaderHidden>
+              <SideNavSection title="Customer Account" isHeaderHidden>
                 <SideNavItem
                   label="Profile"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:customers" /> : undefined}
@@ -1114,7 +1078,7 @@ function NexusAppContent() {
                   }
                 />
                 <SideNavItem
-                  label="Orders & Requests"
+                  label="Orders"
                   icon={isSidebarCollapsed ? <Icon icon="nexus:orders" /> : undefined}
                   href={RoutePath.CUSTOMER_ORDERS}
                   isSelected={path === RoutePath.CUSTOMER_ORDERS}

@@ -7,13 +7,11 @@ import {
   type CustomerView,
   type OrderStatus,
   type OrderView,
-  type RequestView,
   type ServiceTypeCode,
 } from '../../types/nexus';
 
 export type RetailSection =
   | 'customers'
-  | 'requests'
   | 'orders'
   | 'billing'
   | 'lifecycle'
@@ -22,7 +20,6 @@ export type RetailSection =
   | 'queries';
 
 export type CustomerRow = CustomerView & Record<string, unknown>;
-export type RequestRow = RequestView & Record<string, unknown>;
 export type OrderRow = OrderView & Record<string, unknown>;
 
 export interface RetailSectionMeta {
@@ -34,24 +31,17 @@ export interface RetailSectionMeta {
 
 export const RETAIL_SECTION_META: Record<RetailSection, RetailSectionMeta> = {
   customers: {
-    title: 'Customer Directory & Registration',
+    title: 'Customer Directory',
     tokenLabel: 'Customers',
     subtitle:
-      'Search subscriber profiles by CUS code, name, or phone, register new customers, and maintain territory details.',
+      'Search subscriber profiles by CUS code, name, or phone, manage login credentials, and maintain territory details.',
     countLabel: 'customers',
-  },
-  requests: {
-    title: 'Service Connection Requests',
-    tokenLabel: 'Requests',
-    subtitle:
-      'Review and confirm online customer requests, or create walk-in service orders directly into Stage 1.',
-    countLabel: 'pending',
   },
   orders: {
     title: 'Orders & Customer Feedback',
     tokenLabel: 'Orders',
     subtitle:
-      'Track retail service orders from placement through activation and record customer feedback for Connected orders.',
+      'Create walk-in service orders, track workflow progress through activation, and record customer feedback for Connected orders.',
     countLabel: 'orders',
   },
   billing: {

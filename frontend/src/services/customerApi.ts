@@ -4,20 +4,19 @@
  */
 import type {
   BillingView,
+  ChangeCustomerPasswordInput,
   ConnectionLifecycleView,
   CreatedFeedbackView,
   CustomerPaymentInput,
   CustomerProfileInput,
   CustomerProfileView,
   CustomerQueryView,
-  CustomerRequestInput,
   CustomerSelfQueryInput,
   FeedbackInput,
   OrderDetailView,
   OrderView,
   PlanChangeRequestInput,
   PlanChangeRequestView,
-  RequestView,
 } from '../types/nexus';
 import { apiRequest, normalizeOptionalString } from './apiClient';
 import { getSession } from './authApi';
@@ -43,20 +42,12 @@ export function updateProfile(input: CustomerProfileInput): Promise<CustomerProf
   });
 }
 
-export function getRequests(): Promise<RequestView[]> {
-  return apiRequest<RequestView[]>('/customer/requests');
-}
-
-export function createRequest(input: CustomerRequestInput): Promise<RequestView> {
-  return apiRequest<RequestView>('/customer/requests', {
+export function changeCustomerPassword(input: ChangeCustomerPasswordInput): Promise<void> {
+  return apiRequest<void>('/customer/password', {
     method: 'POST',
     body: JSON.stringify({
-      planId: input.planId,
-      hasNexusLandline: Boolean(input.hasNexusLandline),
-      connectionCount: input.connectionCount ?? 1,
-      address: normalizeOptionalString(input.address),
-      cityCode: normalizeOptionalString(input.cityCode),
-      requestedProductId: input.requestedProductId ?? null,
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
     }),
   });
 }

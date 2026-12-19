@@ -21,9 +21,7 @@ import type { UserRole } from '../types/nexus';
 
 export const RoutePath = {
   HOME: '/',
-  TRACK: '/track',
   LOGIN: '/login',
-  REGISTER: '/register',
 
   CUSTOMER: '/customer',
   CUSTOMER_PROFILE: '/customer/profile',
@@ -47,7 +45,6 @@ export const RoutePath = {
 
   RETAIL: '/retail',
   RETAIL_CUSTOMERS: '/retail/customers',
-  RETAIL_REQUESTS: '/retail/requests',
   RETAIL_ORDERS: '/retail/orders',
   RETAIL_BILLING: '/retail/billing',
   RETAIL_LIFECYCLE: '/retail/lifecycle',
@@ -194,6 +191,9 @@ function isModifiedEvent(e: MouseEvent<HTMLAnchorElement>): boolean {
 }
 
 function isInternalPath(href: string): boolean {
+  if (href.startsWith('/api/')) {
+    return false;
+  }
   return href.startsWith('/') && !href.startsWith('//');
 }
 

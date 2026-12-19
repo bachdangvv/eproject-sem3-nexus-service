@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { AspectRatio } from '@astryxdesign/core/AspectRatio';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Collapsible, CollapsibleGroup } from '@astryxdesign/core/Collapsible';
 import { Divider } from '@astryxdesign/core/Divider';
-import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -15,18 +13,15 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { CopyableId, formatUsd, OrderStatusPill } from '../components/StatusViews';
-import { LandingTrackPage } from '../components/landing/LandingTrackPage';
+import { formatUsd } from '../components/StatusViews';
 import { formatValidityLabel, SPECIFICATION_PLANS } from '../data/tariffs';
+import { RoutePath } from '../router/router';
 import { getFaqCatalog } from '../services/customerQueriesApi';
-import { getPublicPlans, trackAccount, trackOrder } from '../services/publicApi';
-import { ApiError } from '../types/nexus';
-import type { ConnectionType, FaqItemView, PlanView, PublicTrackView, ServicePlan } from '../types/nexus';
+import { getPublicPlans } from '../services/publicApi';
+import type { ConnectionType, FaqItemView, PlanView, ServicePlan } from '../types/nexus';
 
-type TrackingQueryType = 'order' | 'account';
 type TariffTabValue = ConnectionType | 'ALL';
 
 interface TariffRow extends Record<string, unknown> {
@@ -40,7 +35,7 @@ interface TariffRow extends Record<string, unknown> {
 const HERO_LINES: ReadonlyArray<string> = [
   'BROADBAND · LANDLINE · DIAL-UP',
   '11-CHAR ORDER TELEMETRY',
-  'ZERO-PII LIVE PROVISIONING',
+  'SUBSCRIBER ONLINE ACCOUNT',
 ];
 
 const STRIP_MARKS: ReadonlyArray<string> = [
@@ -75,23 +70,6 @@ const DEPOSIT_SUMMARY: ReadonlyArray<{ amount: string; label: string }> = [
 const ALL_PREVIEW_PLANS: ServicePlan[] = (['B', 'T', 'D'] as const).flatMap((type) =>
   SPECIFICATION_PLANS.filter((plan) => plan.type === type).slice(0, 2),
 );
-
-function formatTrackingError(
-  err: unknown,
-  trackType: TrackingQueryType,
-  normalized: string,
-): string {
-  if (err instanceof ApiError && err.status === 404) {
-    return `No record found for ${trackType === 'order' ? 'Order Code' : 'Account ID'} "${normalized}".`;
-  }
-  if (err instanceof ApiError) {
-    return err.detail || err.message || 'Unable to check status right now.';
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return 'Unable to reach the tracking service.';
-}
 
 function formatLivePlanSummary(plan: PlanView): string {
   const desc = plan.description?.trim() ?? '';
@@ -132,16 +110,7 @@ function getFaqCategoryColor(category: string): TokenColor {
   }
 }
 
-export function HomePage({
-  initialMode = 'home',
-}: {
-  initialMode?: 'home' | 'track';
-}): JSX.Element {
-  const [trackType, setTrackType] = useState<TrackingQueryType>('order');
-  const [trackQuery, setTrackQuery] = useState('');
-  const [isLoadingTrack, setIsLoadingTrack] = useState(false);
-  const [trackResult, setTrackResult] = useState<PublicTrackView | null>(null);
-  const [trackError, setTrackError] = useState<string | null>(null);
+export function HomePage(): JSX.Element {
   const [tariffTab, setTariffTab] = useState<TariffTabValue>('B');
   const [livePlans, setLivePlans] = useState<PlanView[] | null>(null);
   const [plansLoaded, setPlansLoaded] = useState(false);
@@ -153,11 +122,6 @@ export function HomePage({
 
   useEffect(() => {
     isMountedRef.current = true;
-    if (initialMode === 'track') {
-      return () => {
-        isMountedRef.current = false;
-      };
-    }
     getPublicPlans()
       .then((plans) => {
         if (!isMountedRef.current) return;
@@ -185,7 +149,7 @@ export function HomePage({
     return () => {
       isMountedRef.current = false;
     };
-  }, [initialMode]);
+  }, []);
 
   const filteredFaqItems = useMemo(
     () =>
@@ -200,41 +164,6 @@ export function HomePage({
       document.getElementById('tariffs-section')?.scrollIntoView({ behavior: 'smooth' });
     }
   }, []);
-
-  const handlePerformTrack = useCallback(async () => {
-    const normalized = trackQuery.trim().toUpperCase();
-    if (!normalized) {
-      setTrackError(
-        trackType === 'order'
-          ? 'Enter an 11-character Order Code (e.g. B0000000001).'
-          : 'Enter a 16-character Account ID (e.g. B101000000000001).',
-      );
-      setTrackResult(null);
-      return;
-    }
-
-    setIsLoadingTrack(true);
-    setTrackError(null);
-    setTrackResult(null);
-
-    try {
-      const result =
-        trackType === 'order' ? await trackOrder(normalized) : await trackAccount(normalized);
-      setTrackResult(result);
-    } catch (err) {
-      setTrackError(formatTrackingError(err, trackType, normalized));
-    } finally {
-      setIsLoadingTrack(false);
-    }
-  }, [trackQuery, trackType]);
-
-  const handleTrackSubmit = useCallback(
-    (e: FormEvent) => {
-      e.preventDefault();
-      void handlePerformTrack();
-    },
-    [handlePerformTrack],
-  );
 
   const tariffRows: TariffRow[] = useMemo(() => {
     if (livePlans !== null) {
@@ -301,10 +230,6 @@ export function HomePage({
     [],
   );
 
-  if (initialMode === 'track') {
-    return <LandingTrackPage />;
-  }
-
   return (
     <VStack gap={10}>
       {/* Band 1: Asymmetric Hero + Monochrome Mark Strip */}
@@ -354,95 +279,26 @@ export function HomePage({
         </VStack>
       </Section>
 
-      {/* Band 2: Order Telemetry Showcase (Left Window + Right Editorial) */}
+      {/* Band 2: Subscriber Account & Operational Lifecycle */}
       <Section variant="transparent" paddingBlock={10} paddingInline={0}>
         <VStack gap={8}>
           <Section variant="transparent" padding={0} maxWidth={560}>
             <Heading level={2} type="display-2">
-              Track installations on a network built for clarity
+              Manage orders &amp; billing from your subscriber account
             </Heading>
           </Section>
 
           <Grid columns={{ minWidth: 320, max: 2 }} gap={8} align="center">
             <Card padding={5}>
-              <VStack gap={4}>
-                <SegmentedControl
-                  size="sm"
-                  label="Lookup by"
-                  value={trackType}
-                  onChange={(val) => {
-                    setTrackType(val as TrackingQueryType);
-                    setTrackResult(null);
-                    setTrackError(null);
-                  }}
-                >
-                  <SegmentedControlItem value="order" label="Order Code" />
-                  <SegmentedControlItem value="account" label="Account ID" />
-                </SegmentedControl>
-
-                <Heading level={3}>Check installation status</Heading>
-
-                <form onSubmit={handleTrackSubmit}>
-                  <FormLayout>
-                    <TextInput
-                      label={trackType === 'order' ? 'Order Code' : 'Account ID'}
-                      placeholder={
-                        trackType === 'order' ? 'e.g. B0000000001' : 'e.g. B101000000000001'
-                      }
-                      value={trackQuery}
-                      onChange={setTrackQuery}
-                      hasClear
-                      autoCapitalize="characters"
-                      hasAutoCorrect={false}
-                      hasSpellCheck={false}
-                      isRequired
-                    />
-                    <HStack gap={2} wrap="wrap" vAlign="center">
-                      <Button
-                        type="submit"
-                        size="sm"
-                        variant="primary"
-                        label="Check Status"
-                        isLoading={isLoadingTrack}
-                        isDisabled={isLoadingTrack}
-                      />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        label="Sample: B0000000001"
-                        onClick={() => {
-                          setTrackType('order');
-                          setTrackQuery('B0000000001');
-                          setTrackError(null);
-                        }}
-                      />
-                    </HStack>
-                  </FormLayout>
-                </form>
-
-                {trackError && (
-                  <Banner
-                    status="warning"
-                    container="section"
-                    collapsible={false}
-                    title="Status Not Found"
-                    description={trackError}
-                  />
-                )}
-
-                {trackResult && (
-                  <VStack gap={2}>
-                    <Divider />
-                    <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-                      <CopyableId value={trackResult.orderId || trackResult.id} label="Order Code" />
-                      <OrderStatusPill status={trackResult.status} />
-                    </HStack>
-                    <Text type="supporting">
-                      City {trackResult.cityCode}
-                      {trackResult.accountId ? ` · Account ${trackResult.accountId}` : ''}
-                    </Text>
-                  </VStack>
-                )}
+              <VStack gap={4} hAlign="start">
+                <Text type="eyebrow">CUSTOMER ONLINE ACCOUNT</Text>
+                <Heading level={3}>Sign in to view your installation &amp; invoices</Heading>
+                <Text type="supporting">
+                  Every subscriber receives personal login credentials at the Retail counter upon
+                  ordering. Sign in to follow your 8-step installation progress, pay service bills
+                  online, request plan changes, and contact support.
+                </Text>
+                <Button variant="primary" size="sm" label="Sign In" href={RoutePath.LOGIN} />
               </VStack>
             </Card>
 

@@ -28,11 +28,14 @@ import {
   StatusLabel,
 } from '../../components/StatusViews';
 import { useAuth } from '../../context/AuthContext';
-import { getProfile, updateProfile } from '../../services/customerApi';
+import { changeCustomerPassword, getProfile, updateProfile } from '../../services/customerApi';
 import { getPublicCities } from '../../services/publicApi';
 import type { CityView, CustomerProfileView } from '../../types/nexus';
 import {
-  CUSTOMER_TYPE_OPTIONS,
+  validateCustomerPasswordChange,
+  type PasswordChangeFieldErrors,
+} from '../../utils/passwordValidation';
+import {
   extractErrorMessage,
   extractFieldErrors,
   type CustomerSectionProps,
@@ -69,7 +72,6 @@ export function CustomerProfileSection({
   const [email, setEmail] = useState('');
   const [cityCode, setCityCode] = useState('');
   const [address, setAddress] = useState('');
-  const [customerType, setCustomerType] = useState<string | null>(null);
   const [contactPerson, setContactPerson] = useState('');
   const [taxId, setTaxId] = useState('');
 
@@ -78,9 +80,17 @@ export function CustomerProfileSection({
   const [saving, setSaving] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
 
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordFieldErrors, setPasswordFieldErrors] = useState<PasswordChangeFieldErrors>({});
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
+
   const isMountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
   const seqRef = useRef(0);
+  const changingPasswordRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -95,7 +105,6 @@ export function CustomerProfileSection({
     setEmail(p.email ?? '');
     setCityCode(p.cityCode);
     setAddress(p.address);
-    setCustomerType(p.customerType ?? null);
     setContactPerson(p.contactPerson ?? '');
     setTaxId(p.taxId ?? '');
     setFieldErrors({});
@@ -200,7 +209,7 @@ export function CustomerProfileSection({
         email: email.trim() || null,
         contactPerson: contactPerson.trim() || null,
         taxId: taxId.trim() || null,
-        customerType: customerType ?? null,
+        customerType: profile.customerType ?? null,
       });
       if (!isMountedRef.current) return;
       setProfile(updated);
@@ -211,17 +220,21 @@ export function CustomerProfileSection({
     } catch (err) {
       if (!isMountedRef.current) return;
       const serverFields = extractFieldErrors(err);
+      const errorMessage = extractErrorMessage(err, 'Could not update profile.');
+      const duplicatePhoneHint = errorMessage.toLowerCase().includes('phone number')
+        ? errorMessage
+        : undefined;
       setFieldErrors((prev) => ({
         ...prev,
         name: serverFields.name ?? prev.name,
-        phone: serverFields.phone ?? prev.phone,
+        phone: serverFields.phone ?? duplicatePhoneHint ?? prev.phone,
         email: serverFields.email ?? prev.email,
         cityCode: serverFields.citycode ?? prev.cityCode,
         address: serverFields.address ?? prev.address,
         contactPerson: serverFields.contactperson ?? prev.contactPerson,
         taxId: serverFields.taxid ?? prev.taxId,
       }));
-      setSaveError(extractErrorMessage(err, 'Could not update profile.'));
+      setSaveError(errorMessage);
     } finally {
       if (isMountedRef.current) {
         setSaving(false);
@@ -234,6 +247,52 @@ export function CustomerProfileSection({
     populateForm(profile);
     setSaveError(null);
     setIsEditOpen(true);
+  };
+
+  const handleChangePasswordSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!profile || isSuspended || changingPasswordRef.current || changingPassword) return;
+    setPasswordError(null);
+
+    const validationErrors = validateCustomerPasswordChange(
+      currentPassword,
+      newPassword,
+      confirmNewPassword,
+    );
+    setPasswordFieldErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) {
+      return;
+    }
+
+    changingPasswordRef.current = true;
+    setChangingPassword(true);
+    try {
+      await changeCustomerPassword({
+        currentPassword,
+        newPassword,
+      });
+      if (!isMountedRef.current) return;
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPasswordFieldErrors({});
+      setPasswordError(null);
+      toast({ body: 'Password updated successfully.' });
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const serverFields = extractFieldErrors(err);
+      setPasswordFieldErrors((prev) => ({
+        ...prev,
+        currentPassword: serverFields.currentpassword ?? prev.currentPassword,
+        newPassword: serverFields.newpassword ?? prev.newPassword,
+      }));
+      setPasswordError(extractErrorMessage(err, 'Could not update password.'));
+    } finally {
+      changingPasswordRef.current = false;
+      if (isMountedRef.current) {
+        setChangingPassword(false);
+      }
+    }
   };
 
   const cityLabel = useMemo(() => {
@@ -269,7 +328,7 @@ export function CustomerProfileSection({
           container="card"
           collapsible={false}
           title="Account Suspended"
-          description="Your subscriber account is suspended. You can inspect your records in read-only mode, but profile edits, new requests, online payments, plan changes, queries, and feedback are blocked until an administrator reactivates your account."
+          description="Your subscriber account is suspended. You can inspect your records in read-only mode, but profile edits, online payments, plan changes, queries, and feedback are blocked until an administrator reactivates your account."
         />
       )}
 
@@ -284,13 +343,13 @@ export function CustomerProfileSection({
               <MetadataListItem label="Customer Status">
                 <CustomerStatusPill status={profile.status} />
               </MetadataListItem>
-              <MetadataListItem label="Portal Login">
+              <MetadataListItem label="Login Status">
                 <StatusLabel
                   variant={profile.active ? 'success' : 'error'}
                   label={profile.active ? 'Active' : 'Deactivated'}
                 />
               </MetadataListItem>
-              <MetadataListItem label="Login Username">
+              <MetadataListItem label="Username">
                 <Code>{profile.username}</Code>
               </MetadataListItem>
             </MetadataList>
@@ -326,6 +385,104 @@ export function CustomerProfileSection({
               <MetadataListItem label="Contact Person">{profile.contactPerson || '—'}</MetadataListItem>
               <MetadataListItem label="Tax ID">{profile.taxId || '—'}</MetadataListItem>
             </MetadataList>
+          </VStack>
+        </Card>
+      )}
+
+      {profile && (
+        <Card padding={5}>
+          <VStack gap={4}>
+            <VStack gap={0.5}>
+              <Heading level={2}>Change Password</Heading>
+              <Text type="supporting">
+                Update your account password. Choose a strong password between 12 and 128 characters.
+              </Text>
+            </VStack>
+
+            <ApiErrorBanner
+              title="Could not change password"
+              error={passwordError}
+              onDismiss={() => setPasswordError(null)}
+            />
+
+            <form onSubmit={(e) => void handleChangePasswordSubmit(e)}>
+              <FormLayout>
+                <Grid columns={{ minWidth: 220, max: 3 }} gap={4}>
+                  <TextInput
+                    label="Current Password"
+                    htmlName="currentPassword"
+                    type="password"
+                    autoComplete="current-password"
+                    isRequired
+                    isDisabled={isSuspended || changingPassword}
+                    value={currentPassword}
+                    onChange={(val) => {
+                      setCurrentPassword(val);
+                      setPasswordFieldErrors((prev) => ({ ...prev, currentPassword: undefined }));
+                    }}
+                    status={
+                      passwordFieldErrors.currentPassword
+                        ? { type: 'error', message: passwordFieldErrors.currentPassword }
+                        : undefined
+                    }
+                  />
+                  <TextInput
+                    label="New Password"
+                    htmlName="newPassword"
+                    type="password"
+                    autoComplete="new-password"
+                    description="12–128 characters, different from current password."
+                    isRequired
+                    isDisabled={isSuspended || changingPassword}
+                    value={newPassword}
+                    onChange={(val) => {
+                      setNewPassword(val);
+                      setPasswordFieldErrors((prev) => ({
+                        ...prev,
+                        newPassword: undefined,
+                        confirmNewPassword: undefined,
+                      }));
+                    }}
+                    status={
+                      passwordFieldErrors.newPassword
+                        ? { type: 'error', message: passwordFieldErrors.newPassword }
+                        : undefined
+                    }
+                  />
+                  <TextInput
+                    label="Confirm New Password"
+                    htmlName="confirmNewPassword"
+                    type="password"
+                    autoComplete="new-password"
+                    isRequired
+                    isDisabled={isSuspended || changingPassword}
+                    value={confirmNewPassword}
+                    onChange={(val) => {
+                      setConfirmNewPassword(val);
+                      setPasswordFieldErrors((prev) => ({
+                        ...prev,
+                        confirmNewPassword: undefined,
+                      }));
+                    }}
+                    status={
+                      passwordFieldErrors.confirmNewPassword
+                        ? { type: 'error', message: passwordFieldErrors.confirmNewPassword }
+                        : undefined
+                    }
+                  />
+                </Grid>
+
+                <HStack hAlign="end">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    label="Update Password"
+                    isLoading={changingPassword}
+                    isDisabled={isSuspended || changingPassword}
+                  />
+                </HStack>
+              </FormLayout>
+            </form>
           </VStack>
         </Card>
       )}
@@ -444,16 +601,13 @@ export function CustomerProfileSection({
                     />
 
                     <Grid columns={{ minWidth: 150, max: 3 }} gap={3}>
-                      <Selector
+                      <TextInput
                         label="Customer Type"
                         htmlName="customerType"
-                        placeholder="Optional"
-                        hasClear
-                        isOptional
-                        isDisabled={isSuspended || saving}
-                        options={CUSTOMER_TYPE_OPTIONS}
-                        value={customerType}
-                        onChange={setCustomerType}
+                        description="Managed by Nexus Retail or Admin."
+                        isDisabled
+                        value={profile?.customerType || '—'}
+                        onChange={() => {}}
                       />
                       <TextInput
                         label="Contact Person"

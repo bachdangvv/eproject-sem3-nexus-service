@@ -11,6 +11,7 @@ import { Code } from '@astryxdesign/core/Code';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -19,6 +20,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -279,13 +281,13 @@ export function CustomerBillingSection({
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(245),
+      width: pixel(215),
       renderCell: (b) => <CopyableId value={b.accountId} label="Account ID" />,
     },
     {
       key: 'plan',
       header: 'Plan & Service',
-      width: proportional(1.5, { minWidth: 200 }),
+      width: proportional(1.5, { minWidth: 195 }),
       renderCell: (b) => {
         const conn = connectionsByAccountId.get(b.accountId);
         return (
@@ -307,7 +309,7 @@ export function CustomerBillingSection({
     {
       key: 'connection',
       header: 'Connection',
-      width: pixel(165),
+      width: pixel(155),
       renderCell: (b) => {
         const conn = connectionsByAccountId.get(b.accountId);
         return conn ? <OrderStatusPill status={conn.status} /> : <Text type="supporting">—</Text>;
@@ -336,7 +338,7 @@ export function CustomerBillingSection({
     {
       key: 'paidAt',
       header: 'Last Payment',
-      width: pixel(130),
+      width: pixel(125),
       renderCell: (b) => {
         const at = lastPaymentAt(b);
         return at ? (
@@ -349,27 +351,47 @@ export function CustomerBillingSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(200),
+      width: pixel(160),
       align: 'end',
       renderCell: (b) => {
         const canPay = b.status === 'Unpaid' || b.status === 'PartiallyPaid';
-        return (
-          <HStack gap={2} hAlign="end" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              label="View"
-              onClick={() => setDrawerRecord(b)}
-            />
-            {canPay && (
+        if (!canPay) {
+          return (
+            <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
               <Button
                 size="sm"
-                variant="primary"
-                label="Pay Online"
-                isDisabled={isSuspended}
-                onClick={() => openPayDialog(b)}
+                variant="secondary"
+                label="View"
+                onClick={() => setDrawerRecord(b)}
               />
-            )}
+            </HStack>
+          );
+        }
+
+        const menuItems: DropdownMenuOption[] = [
+          {
+            id: 'details',
+            label: 'View Details',
+            onClick: () => setDrawerRecord(b),
+          },
+        ];
+
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button
+              size="sm"
+              variant="primary"
+              label="Pay Now"
+              isDisabled={isSuspended}
+              onClick={() => openPayDialog(b)}
+            />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={menuItems}
+            />
           </HStack>
         );
       },
@@ -770,7 +792,7 @@ export function CustomerBillingSection({
                     />
                     <TextArea
                       label="Payment Note (Optional)"
-                      placeholder="e.g. Online portal payment"
+                      placeholder="e.g. Online payment"
                       rows={2}
                       maxLength={250}
                       isOptional
