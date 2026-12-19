@@ -305,6 +305,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.HasIndex("Phone");
 
+                    b.HasIndex(new[] { "Phone" }, "IX_Customers_Phone_Individual")
+                        .IsUnique()
+                        .HasFilter("[CustomerType] = N'Individual'");
+
                     b.ToTable("Customers");
                 });
 
@@ -537,6 +541,9 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<bool>("PasswordChangedByUser")
+                        .HasColumnType("bit");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(512)
@@ -549,6 +556,12 @@ namespace Nexus.Infrastructure.Persistence.Migrations.SqlServer
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<string>("Username")
                         .IsRequired()

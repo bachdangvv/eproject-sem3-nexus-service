@@ -168,7 +168,7 @@ internal static class PushTokenChecks
 
             await ns.NotifyManyAsync(
             [
-                new NotificationDraft(Roles.Retail, null, "New Retail Request", "Customer submitted request.", "/retail/requests"),
+                new NotificationDraft(Roles.Retail, null, "New Retail Order", "Walk-in order created.", "/retail/orders"),
                 new NotificationDraft(Roles.Customer, customerAId, "Monthly Bill Ready", "Invoice INV-1 is available.", "/customer/billing", "B0000000042"),
                 new NotificationDraft(Roles.Customer, customerAId, "Support Reply", "Your query was answered.", "/customer/support"),
                 new NotificationDraft(Roles.Customer, customerAId, "Order Confirmed", "Order B0000000042 confirmed.", "/customer/orders", "B0000000042"),

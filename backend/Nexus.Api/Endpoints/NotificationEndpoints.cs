@@ -103,6 +103,7 @@ public static class NotificationEndpoints
                         if (current is null ||
                             !current.Active ||
                             !string.Equals(current.Role, role, StringComparison.Ordinal) ||
+                            !AuthSession.MatchesSecurityStamp(user, current) ||
                             (string.Equals(role, Roles.Customer, StringComparison.Ordinal) && current.CustomerId != customerId))
                         {
                             break;
@@ -154,6 +155,9 @@ public static class NotificationEndpoints
 
         if (!employee.Active)
             return (0, "", null, Results.Problem("Customer login is deactivated.", statusCode: StatusCodes.Status403Forbidden));
+
+        if (!AuthSession.MatchesSecurityStamp(user, employee))
+            return (0, "", null, Results.Unauthorized());
 
         return (actorId, Roles.Customer, employee.CustomerId.Value, null);
     }

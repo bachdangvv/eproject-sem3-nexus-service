@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Nexus.Application;
 using Nexus.Domain;
 
@@ -33,16 +31,27 @@ public static class StaffEndpoints
             IStaffStore staffStore,
             INotificationStream stream,
             IPushTokenStore pushTokenStore,
+            HttpContext httpContext,
             ClaimsPrincipal actor,
             CancellationToken cancellationToken) =>
         {
+            var actorId = EndpointHelpers.ActorId(actor);
             var previous = await staffStore.FindEmployeeByIdAsync(id);
-            var updated = await service.UpdateAsync(id, input, EndpointHelpers.ActorId(actor));
+            var session = await service.UpdateSessionAsync(id, input, actorId);
+            var updated = session.Employee;
             stream.DisconnectActor(id);
             if (!updated.Active ||
+                !string.IsNullOrWhiteSpace(input.Password) ||
                 (previous is not null && !string.Equals(previous.Role, updated.Role, StringComparison.Ordinal)))
             {
                 await pushTokenStore.RemoveAllTokensForEmployeeAsync(id, cancellationToken);
+            }
+            if (id == actorId &&
+                updated.Active &&
+                previous is not null &&
+                string.Equals(previous.Role, updated.Role, StringComparison.Ordinal))
+            {
+                await AuthSession.SignInUserAsync(httpContext, updated, session.SecurityStamp);
             }
             return updated;
         });
@@ -63,27 +72,8 @@ public static class StaffEndpoints
 
     private static async Task<IResult> Login(LoginInput input, StaffService service, HttpContext context)
     {
-        var employee = await service.AuthenticateAsync(input);
-        await SignInUserAsync(context, employee);
+        var session = await service.AuthenticateSessionAsync(input);
+        await AuthSession.SignInUserAsync(context, session.Employee, session.SecurityStamp);
         return Results.NoContent();
-    }
-
-    internal static async Task SignInUserAsync(HttpContext context, EmployeeView employee)
-    {
-        var claims = new List<Claim>
-        {
-            new(ClaimTypes.NameIdentifier, employee.Id.ToString(CultureInfo.InvariantCulture)),
-            new(ClaimTypes.Name, employee.Username),
-            new(ClaimTypes.Role, employee.Role),
-            new("displayName", employee.DisplayName)
-        };
-        if (employee.CustomerId is int cid)
-        {
-            claims.Add(new("customerId", cid.ToString(CultureInfo.InvariantCulture)));
-            claims.Add(new("customerCode", $"CUS-{cid:D6}"));
-        }
-
-        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-        await context.SignInAsync(new ClaimsPrincipal(identity));
     }
 }

@@ -2,17 +2,6 @@ using Nexus.Domain;
 
 namespace Nexus.Application;
 
-public sealed record CustomerRegistrationView(
-    int CustomerId,
-    string CustomerCode,
-    string Username,
-    string DisplayName,
-    string Role);
-
-public sealed record CustomerRegistrationOutcome(
-    EmployeeView Employee,
-    CustomerRegistrationView View);
-
 public sealed record CustomerProfileView(
     int Id,
     string Code,
@@ -28,82 +17,37 @@ public sealed record CustomerProfileView(
     string Username,
     bool Active);
 
-/// <summary>Application service implementing customer self-registration and owner-scoped self-service operations.</summary>
+/// <summary>Application service implementing owner-scoped Customer Portal self-service operations.</summary>
 public sealed class CustomerPortalService(
     ICustomerPortalStore portal,
-    IStaffStore staff,
     ICatalogStore catalog,
     IOperationsStore operations,
     BillingService billing,
     OperationsService operationsService,
-    IPasswordService passwords,
-    NotificationService? notifications = null)
+    IPasswordService passwords)
 {
-    /// <summary>Self-registers an active customer profile and linked active Customer portal login.</summary>
-    public async Task<CustomerRegistrationOutcome> RegisterAsync(RegisterCustomerInput input)
+    /// <summary>Changes the authenticated customer's portal password after verifying current credentials and rotating the security stamp.</summary>
+    public async Task<AuthenticatedEmployee> ChangePasswordAsync(int actorId, ChangeCustomerPasswordInput input)
     {
-        var name = input.Name.Trim();
-        if (string.IsNullOrWhiteSpace(name))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Name is required.");
+        var (employee, _) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false, tracking: true);
 
-        var address = input.Address.Trim();
-        if (string.IsNullOrWhiteSpace(address))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Address is required.");
+        if (string.IsNullOrWhiteSpace(input.NewPassword))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "New password cannot be blank.");
 
-        if (string.IsNullOrWhiteSpace(input.Password))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Password cannot be blank.");
+        if (input.NewPassword.Length is < 12 or > 128)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "New password must be 12 to 128 characters.");
 
-        var username = input.Username.Trim().ToLowerInvariant();
-        if (ReservedUsernames.IsReservedCustomerCode(username))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Usernames matching CUS-<number> are reserved.");
+        if (!passwords.Verify(employee, input.CurrentPassword))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Current password is incorrect.");
 
-        if (!await catalog.CityExistsAsync(input.CityCode))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an existing city.");
+        if (string.Equals(input.NewPassword, input.CurrentPassword, StringComparison.Ordinal))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "New password must be different from your current password.");
 
-        const string duplicate = "That username already exists.";
-        if (await staff.FindEmployeeAsync(username) is not null)
-            throw new UseCaseException(UseCaseFailure.Conflict, duplicate);
-
-        var customer = new Customer
-        {
-            Name = name,
-            SearchName = name.ToUpperInvariant(),
-            Phone = input.Phone.Trim(),
-            Address = address,
-            CityCode = input.CityCode,
-            TaxId = TrimOptional(input.TaxId),
-            Email = TrimOptional(input.Email),
-            ContactPerson = TrimOptional(input.ContactPerson),
-            CustomerType = TrimOptional(input.CustomerType) ?? "Individual",
-            Status = "ACTIVE"
-        };
-
-        var employee = new Employee
-        {
-            Username = username,
-            DisplayName = name.Length > 100 ? name[..100] : name,
-            Role = Roles.Customer,
-            PasswordHash = "",
-            Active = true,
-            Customer = customer
-        };
-        employee.PasswordHash = passwords.Hash(employee, input.Password);
-
-        portal.Add(customer);
-        portal.Add(employee);
-        try
-        {
-            await portal.SaveChangesAsync();
-        }
-        catch (StoreWriteException)
-        {
-            if (await staff.FindEmployeeAsync(username) is null) throw;
-            throw new UseCaseException(UseCaseFailure.Conflict, duplicate);
-        }
-
-        return new CustomerRegistrationOutcome(
-            StaffService.ToView(employee),
-            new CustomerRegistrationView(customer.Id, customer.Code, employee.Username, employee.DisplayName, employee.Role));
+        employee.PasswordHash = passwords.Hash(employee, input.NewPassword);
+        employee.PasswordChangedByUser = true;
+        employee.SecurityStamp = Guid.NewGuid().ToString("N");
+        await portal.SaveChangesAsync();
+        return new AuthenticatedEmployee(StaffService.ToView(employee), employee.SecurityStamp);
     }
 
     public async Task<CustomerProfileView> ProfileAsync(int actorId)
@@ -127,84 +71,39 @@ public sealed class CustomerPortalService(
         if (!await catalog.CityExistsAsync(input.CityCode))
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an existing city.");
 
+        var phone = input.Phone.Trim();
+        // CustomerType is read-only on self-service profile updates; preserve existing DB classification.
+        var existingCustomerType = string.IsNullOrWhiteSpace(customer.CustomerType)
+            ? null
+            : OperationsService.TryCanonicalizeCustomerType(customer.CustomerType) ?? customer.CustomerType.Trim();
+        await OperationsService.EnsureIndividualPhoneUniqueAsync(operations, phone, existingCustomerType, excludeCustomerId: customer.Id);
+
         customer.Name = name;
         customer.SearchName = name.ToUpperInvariant();
-        customer.Phone = input.Phone.Trim();
+        customer.Phone = phone;
         customer.Address = address;
         customer.CityCode = input.CityCode;
         customer.TaxId = TrimOptional(input.TaxId);
         customer.Email = TrimOptional(input.Email);
         customer.ContactPerson = TrimOptional(input.ContactPerson);
-        customer.CustomerType = TrimOptional(input.CustomerType) ?? customer.CustomerType ?? "Individual";
+        if (existingCustomerType != customer.CustomerType)
+            customer.CustomerType = existingCustomerType;
         employee.DisplayName = name.Length > 100 ? name[..100] : name;
 
-        await portal.SaveChangesAsync();
+        try
+        {
+            await portal.SaveChangesAsync();
+        }
+        catch (StoreWriteException error) when (!error.ConcurrentChange)
+        {
+            if (string.Equals(existingCustomerType, "Individual", StringComparison.OrdinalIgnoreCase) &&
+                await operations.IndividualPhoneExistsAsync(phone, excludeCustomerId: customer.Id))
+            {
+                throw OperationsService.DuplicateIndividualPhoneException(phone);
+            }
+            throw;
+        }
         return ToProfileView(customer, employee);
-    }
-
-    public async Task<IReadOnlyList<RequestView>> RequestsAsync(int actorId)
-    {
-        var (_, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: true);
-        return (await portal.ListCustomerRequestsAsync(customer.Id)).Select(OperationsService.ToView).ToArray();
-    }
-
-    public async Task<RequestView> CreateRequestAsync(int actorId, CustomerRequestInput input)
-    {
-        var (employee, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false, tracking: true);
-
-        var plan = await catalog.FindPlanAsync(input.PlanId);
-        if (plan is null || !plan.Active)
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active service plan.");
-
-        var cityCode = string.IsNullOrWhiteSpace(input.CityCode) ? customer.CityCode : input.CityCode.Trim();
-        if (!await catalog.CityExistsAsync(cityCode))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an existing city.");
-
-        Product? requestedProduct = null;
-        if (input.RequestedProductId.HasValue)
-        {
-            requestedProduct = await catalog.FindProductAsync(input.RequestedProductId.Value);
-            if (requestedProduct is null || !requestedProduct.Active)
-                throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active equipment product.");
-        }
-
-        var address = string.IsNullOrWhiteSpace(input.Address) ? customer.Address : input.Address.Trim();
-        var count = Math.Max(1, input.ConnectionCount ?? 1);
-
-        var request = new ServiceRequest
-        {
-            CustomerId = customer.Id,
-            Customer = customer,
-            PlanId = plan.Id,
-            Plan = plan,
-            PlanName = plan.Name,
-            Type = plan.Type,
-            CityCode = cityCode,
-            Address = address,
-            HasNexusLandline = plan.Type == "D" && input.HasNexusLandline,
-            CreatedById = employee.Id,
-            RetailShopId = null,
-            SnapshotPrice = plan.Price,
-            SnapshotValidityMonths = plan.ValidityMonths,
-            SnapshotLocalCallRate = plan.LocalCallRate,
-            SnapshotStdCallRate = plan.StdCallRate,
-            SnapshotMobileMsgRate = plan.MobileMsgRate,
-            ConnectionCount = count,
-            RequestedProductId = requestedProduct?.Id,
-            RequestedProduct = requestedProduct
-        };
-
-        portal.Add(request);
-        await portal.SaveChangesAsync();
-        if (notifications is not null)
-        {
-            await notifications.NotifyRoleAsync(
-                Roles.Retail,
-                "New Customer Service Request",
-                $"{customer.Name} requested {plan.Name} ({count} line(s)).",
-                "/retail/requests");
-        }
-        return OperationsService.ToView(request);
     }
 
     public async Task<IReadOnlyList<OrderView>> OrdersAsync(int actorId)

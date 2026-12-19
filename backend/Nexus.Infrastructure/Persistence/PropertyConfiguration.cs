@@ -15,6 +15,7 @@ public abstract partial class NexusDb
             entity.Property(user => user.Role).HasMaxLength(20);
             entity.Property(user => user.PasswordHash).HasMaxLength(512);
             entity.Property(user => user.Active).HasDefaultValue(true);
+            entity.Property(user => user.SecurityStamp).HasMaxLength(64).IsConcurrencyToken();
         });
 
         model.Entity<City>(entity =>

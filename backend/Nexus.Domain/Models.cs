@@ -13,6 +13,30 @@ public static class Roles
     public static readonly string[] All = [Admin, Retail, Technical, TechLead, Billing, Customer];
 }
 
+/// <summary>Canonical customer classification values.</summary>
+public static class CustomerTypes
+{
+    public const string Individual = "Individual";
+    public const string Corporate = "Corporate";
+    public const string Enterprise = "Enterprise";
+    public const string Government = "Government";
+
+    public static string? TryCanonicalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        return value.Trim().ToUpperInvariant() switch
+        {
+            "INDIVIDUAL" => Individual,
+            "CORPORATE" => Corporate,
+            "ENTERPRISE" => Enterprise,
+            "GOVERNMENT" => Government,
+            _ => null
+        };
+    }
+}
+
 /// <summary>User account with role assignment and optional retail shop or customer affiliation.</summary>
 public sealed class Employee
 {
@@ -22,6 +46,8 @@ public sealed class Employee
     public required string Role { get; set; }
     public required string PasswordHash { get; set; }
     public bool Active { get; set; } = true;
+    public bool PasswordChangedByUser { get; set; }
+    public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
     public int? RetailShopId { get; set; }
     public RetailShop? RetailShop { get; set; }
     public int? CustomerId { get; set; }

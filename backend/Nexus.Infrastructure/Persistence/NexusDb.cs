@@ -48,6 +48,11 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
         model.Entity<Employee>().HasOne(user => user.Customer).WithOne()
             .HasForeignKey<Employee>(user => user.CustomerId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<Customer>().HasIndex(customer => customer.Phone);
+        model.Entity<Customer>().HasIndex(customer => customer.Phone, "IX_Customers_Phone_Individual")
+            .IsUnique()
+            .HasFilter(Database.IsSqlServer()
+                ? "[CustomerType] = N'Individual'"
+                : "\"CustomerType\" = 'Individual'");
         model.Entity<Customer>().HasOne(customer => customer.City).WithMany()
             .HasForeignKey(customer => customer.CityCode).OnDelete(DeleteBehavior.Restrict);
         model.Entity<ServicePlan>(plan =>
@@ -263,7 +268,8 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
                 Username = role.ToLowerInvariant() + ".demo",
                 DisplayName = role + " Demo",
                 Role = role,
-                PasswordHash = ""
+                PasswordHash = "",
+                SecurityStamp = $"demo-stamp-{role.ToLowerInvariant()}"
             };
             user.PasswordHash = hasher.HashPassword(user, "Nexus-Demo-2026!");
             db.Employees.Add(user);
@@ -275,7 +281,7 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
         var customer = new Customer
         {
             Name = "Trần Minh B", SearchName = "TRẦN MINH B", Phone = "0900000002", Address = "10 Nexus Street", CityCode = "101",
-            Status = "ACTIVE"
+            CustomerType = "Individual", Status = "ACTIVE"
         };
         db.Customers.Add(customer);
 
@@ -286,6 +292,8 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
             Role = Roles.Customer,
             PasswordHash = "",
             Active = true,
+            PasswordChangedByUser = true,
+            SecurityStamp = "demo-stamp-customer",
             Customer = customer
         };
         customerUser.PasswordHash = hasher.HashPassword(customerUser, "Nexus-Demo-2026!");

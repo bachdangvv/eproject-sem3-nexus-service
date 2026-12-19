@@ -5,7 +5,10 @@ using Nexus.Domain;
 namespace Nexus.Application;
 
 public sealed record CustomerView(int Id, string Code, string Name, string Phone, string Address, string CityCode,
-    string? TaxId, string? Email, string? ContactPerson, string? CustomerType, string Status);
+    string? TaxId, string? Email, string? ContactPerson, string? CustomerType, string Status,
+    string? PortalUsername = null, string? TemporaryPassword = null, bool PortalPasswordChangedByUser = false);
+public sealed record CustomerPortalLoginView(int CustomerId, string CustomerCode, string Username, string TemporaryPassword);
+public sealed record ResetCustomerPortalPasswordResult(int EmployeeId, CustomerPortalLoginView Login);
 public sealed record RequestView(int Id, int CustomerId, string CustomerName, int PlanId, string PlanName,
     string Type, string CityCode, string Address, bool HasNexusLandline, decimal Price, DateTime CreatedAt, int ConnectionCount = 1, string? CustomerPhone = null,
     int? RequestedProductId = null, string? RequestedProductName = null);
@@ -134,9 +137,12 @@ public sealed class OperationsService(
     ICatalogStore catalog,
     IDocumentStorage documentStorage,
     IInventoryStore? inventory = null,
-    NotificationService? notifications = null)
+    NotificationService? notifications = null,
+    IStaffStore? staff = null,
+    IPasswordService? passwords = null)
 {
     private IInventoryStore? InventoryStore => inventory ?? operations as IInventoryStore;
+    private IStaffStore? StaffStore => staff ?? operations as IStaffStore;
 
     private Task NotifyAsync(params NotificationDraft[] drafts) =>
         notifications is null ? Task.CompletedTask : notifications.NotifyManyAsync(drafts);
@@ -153,47 +159,446 @@ public sealed class OperationsService(
         int? id = term.StartsWith("CUS-", StringComparison.OrdinalIgnoreCase) && int.TryParse(term.AsSpan(4), out var number)
             ? number : null;
         var paged = await operations.SearchCustomersPagedAsync(id, term, page, pageSize);
-        return new PagedResult<CustomerView>(paged.Items.Select(ToView).ToArray(), paged.TotalCount, paged.Page, paged.PageSize);
+        var customerIds = paged.Items.Select(c => c.Id).ToArray();
+        var portalLogins = StaffStore is null || customerIds.Length == 0
+            ? new Dictionary<int, CustomerPortalLoginStatus>()
+            : await StaffStore.ListCustomerPortalLoginsAsync(customerIds);
+        return new PagedResult<CustomerView>(
+            paged.Items.Select(c =>
+            {
+                var login = portalLogins.GetValueOrDefault(c.Id);
+                return ToView(c, login?.Username, temporaryPassword: null, login?.PasswordChangedByUser ?? false);
+            }).ToArray(),
+            paged.TotalCount,
+            paged.Page,
+            paged.PageSize);
     }
 
     public async Task<CustomerView> CreateCustomerAsync(CustomerInput input)
     {
         await EnsureCityExistsAsync(input.CityCode);
         var name = input.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Name is required.");
+
+        var address = input.Address.Trim();
+        if (string.IsNullOrWhiteSpace(address))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Address is required.");
+
+        var status = input.Status?.Trim() ?? "ACTIVE";
+        if (input.CreatePortalLogin && string.Equals(status, "SUSPENDED", StringComparison.OrdinalIgnoreCase))
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot create an active portal login for a suspended customer.");
+
+        var phone = input.Phone.Trim();
+        var customerType = NormalizeCustomerType(input.CustomerType) ?? "Corporate";
+        await EnsureIndividualPhoneUniqueAsync(operations, phone, customerType);
+
         var customer = new Customer
         {
-            Name = name, SearchName = name.ToUpperInvariant(), Phone = input.Phone,
-            Address = input.Address.Trim(), CityCode = input.CityCode,
+            Name = name, SearchName = name.ToUpperInvariant(), Phone = phone,
+            Address = address, CityCode = input.CityCode,
             TaxId = input.TaxId?.Trim(), Email = input.Email?.Trim(), ContactPerson = input.ContactPerson?.Trim(),
-            CustomerType = input.CustomerType?.Trim() ?? "Corporate", Status = input.Status?.Trim() ?? "ACTIVE"
+            CustomerType = customerType, Status = status
         };
-        operations.Add(customer);
-        await operations.SaveChangesAsync();
-        return ToView(customer);
+
+        string? portalUsername = null;
+        string? temporaryPassword = null;
+
+        if (input.CreatePortalLogin)
+        {
+            var staffStore = StaffStore ?? throw new InvalidOperationException("Staff store is required to provision a customer portal login.");
+            var passwordService = passwords ?? throw new InvalidOperationException("Password service is required to provision a customer portal login.");
+
+            var baseSlug = CustomerCredentialGenerator.BuildBaseUsername(name, customer.Phone);
+            temporaryPassword = CustomerCredentialGenerator.GenerateTemporaryPassword();
+            var attempt = 0;
+            var candidate = await FindAvailableUsernameAsync(staffStore, baseSlug, attempt);
+            attempt = candidate.NextAttempt;
+
+            var employee = new Employee
+            {
+                Username = candidate.Username,
+                DisplayName = name.Length > 100 ? name[..100] : name,
+                Role = Roles.Customer,
+                PasswordHash = "",
+                Active = true,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
+                Customer = customer
+            };
+            employee.PasswordHash = passwordService.Hash(employee, temporaryPassword);
+
+            operations.Add(customer);
+            staffStore.Add(employee);
+
+            var saved = false;
+            for (var retry = 0; retry < 10; retry++)
+            {
+                try
+                {
+                    await operations.SaveChangesAsync();
+                    saved = true;
+                    break;
+                }
+                catch (StoreWriteException error) when (!error.ConcurrentChange)
+                {
+                    if (string.Equals(customerType, "Individual", StringComparison.OrdinalIgnoreCase) &&
+                        await operations.IndividualPhoneExistsAsync(phone))
+                    {
+                        throw DuplicateIndividualPhoneException(phone);
+                    }
+                    if (await staffStore.FindEmployeeAsync(employee.Username) is null)
+                        throw;
+
+                    candidate = await FindAvailableUsernameAsync(staffStore, baseSlug, attempt);
+                    attempt = candidate.NextAttempt;
+                    employee.Username = candidate.Username;
+                    employee.PasswordHash = passwordService.Hash(employee, temporaryPassword);
+                }
+            }
+
+            if (!saved)
+                throw new UseCaseException(UseCaseFailure.Conflict, "Could not allocate a unique portal username. Please try again.");
+
+            portalUsername = employee.Username;
+        }
+        else
+        {
+            operations.Add(customer);
+            try
+            {
+                await operations.SaveChangesAsync();
+            }
+            catch (StoreWriteException error) when (!error.ConcurrentChange)
+            {
+                if (string.Equals(customerType, "Individual", StringComparison.OrdinalIgnoreCase) &&
+                    await operations.IndividualPhoneExistsAsync(phone))
+                {
+                    throw DuplicateIndividualPhoneException(phone);
+                }
+                throw;
+            }
+        }
+
+        var notificationBody = portalUsername is not null
+            ? $"{customer.Name} ({customer.Code}, @{portalUsername}) was created in City {customer.CityCode}."
+            : $"{customer.Name} ({customer.Code}) was created in City {customer.CityCode}.";
+        await NotifyAsync(new NotificationDraft(
+            Roles.Admin,
+            null,
+            "New Customer Profile",
+            notificationBody,
+            "/admin/customers"));
+
+        return ToView(customer, portalUsername, temporaryPassword);
+    }
+
+    /// <summary>Provisions a one-time auto-generated Customer Portal login for an existing ACTIVE customer without one.</summary>
+    public async Task<CustomerPortalLoginView> ProvisionCustomerPortalLoginAsync(int customerId)
+    {
+        var staffStore = StaffStore ?? throw new InvalidOperationException("Staff store is required to provision a customer portal login.");
+        var passwordService = passwords ?? throw new InvalidOperationException("Password service is required to provision a customer portal login.");
+
+        var customer = await operations.FindCustomerAsync(customerId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Customer not found.");
+        if (customer.IsSuspended)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot create a portal login for a suspended customer.");
+        if (await staffStore.FindCustomerLoginAsync(customer.Id) is not null)
+            throw new UseCaseException(UseCaseFailure.Conflict, "This customer already has a portal login.");
+
+        var baseSlug = CustomerCredentialGenerator.BuildBaseUsername(customer.Name, customer.Phone);
+        var temporaryPassword = CustomerCredentialGenerator.GenerateTemporaryPassword();
+        var candidate = await FindAvailableUsernameAsync(staffStore, baseSlug, 0);
+        var attempt = candidate.NextAttempt;
+
+        var employee = new Employee
+        {
+            Username = candidate.Username,
+            DisplayName = customer.Name.Length > 100 ? customer.Name[..100] : customer.Name,
+            Role = Roles.Customer,
+            PasswordHash = "",
+            Active = true,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
+            CustomerId = customer.Id
+        };
+        employee.PasswordHash = passwordService.Hash(employee, temporaryPassword);
+        staffStore.Add(employee);
+
+        var saved = false;
+        for (var retry = 0; retry < 10; retry++)
+        {
+            try
+            {
+                await staffStore.SaveChangesAsync();
+                saved = true;
+                break;
+            }
+            catch (StoreWriteException)
+            {
+                if (await staffStore.FindCustomerLoginAsync(customer.Id) is not null)
+                    throw new UseCaseException(UseCaseFailure.Conflict, "This customer already has a portal login.");
+                if (await staffStore.FindEmployeeAsync(employee.Username) is null)
+                    throw;
+
+                candidate = await FindAvailableUsernameAsync(staffStore, baseSlug, attempt);
+                attempt = candidate.NextAttempt;
+                employee.Username = candidate.Username;
+                employee.PasswordHash = passwordService.Hash(employee, temporaryPassword);
+            }
+        }
+
+        if (!saved)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Could not allocate a unique portal username. Please try again.");
+
+        return new CustomerPortalLoginView(customer.Id, customer.Code, employee.Username, temporaryPassword);
+    }
+
+    /// <summary>
+    /// Re-issues a one-time temporary password for an existing customer portal login.
+    /// Retail is only permitted while the customer has not yet changed their initial temporary password; Admin can always reset.
+    /// </summary>
+    public async Task<ResetCustomerPortalPasswordResult> ResetCustomerPortalPasswordAsync(int customerId, string actorRole)
+    {
+        var staffStore = StaffStore ?? throw new InvalidOperationException("Staff store is required to reset a customer portal password.");
+        var passwordService = passwords ?? throw new InvalidOperationException("Password service is required to reset a customer portal password.");
+
+        var customer = await operations.FindCustomerAsync(customerId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Customer not found.");
+        if (customer.IsSuspended)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot reset portal password for a suspended customer.");
+
+        var employee = await staffStore.FindTrackedCustomerLoginAsync(customer.Id)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "This customer does not have a portal login yet.");
+        if (!employee.Active)
+            throw new UseCaseException(UseCaseFailure.Conflict, "This customer portal login is deactivated. Reactivate it before resetting the password.");
+
+        var isAdmin = string.Equals(actorRole, Roles.Admin, StringComparison.Ordinal);
+        if (employee.PasswordChangedByUser && !isAdmin)
+        {
+            throw new UseCaseException(
+                UseCaseFailure.Forbidden,
+                "This customer has already set their own password. Only an Admin can reset it.");
+        }
+
+        var temporaryPassword = CustomerCredentialGenerator.GenerateTemporaryPassword();
+        employee.PasswordHash = passwordService.Hash(employee, temporaryPassword);
+        employee.PasswordChangedByUser = false;
+        employee.SecurityStamp = Guid.NewGuid().ToString("N");
+        await staffStore.SaveChangesAsync();
+
+        return new ResetCustomerPortalPasswordResult(
+            employee.Id,
+            new CustomerPortalLoginView(customer.Id, customer.Code, employee.Username, temporaryPassword));
     }
 
     public async Task<CustomerView> UpdateCustomerAsync(int id, CustomerInput input)
     {
         var customer = await operations.FindCustomerAsync(id) ?? throw new UseCaseException(UseCaseFailure.NotFound);
         await EnsureCityExistsAsync(input.CityCode);
-        customer.Name = input.Name.Trim();
-        customer.SearchName = customer.Name.ToUpperInvariant();
-        customer.Phone = input.Phone;
-        customer.Address = input.Address.Trim();
+        var name = input.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Name is required.");
+
+        var address = input.Address.Trim();
+        if (string.IsNullOrWhiteSpace(address))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Address is required.");
+
+        var phone = input.Phone.Trim();
+        var requestedType = NormalizeCustomerType(input.CustomerType);
+        var existingType = TryCanonicalizeCustomerType(customer.CustomerType);
+        var customerType = requestedType ?? existingType ?? "Corporate";
+        await EnsureIndividualPhoneUniqueAsync(operations, phone, customerType, excludeCustomerId: customer.Id);
+
+        customer.Name = name;
+        customer.SearchName = name.ToUpperInvariant();
+        customer.Phone = phone;
+        customer.Address = address;
         customer.CityCode = input.CityCode;
         customer.TaxId = input.TaxId?.Trim();
         customer.Email = input.Email?.Trim();
         customer.ContactPerson = input.ContactPerson?.Trim();
-        customer.CustomerType = input.CustomerType?.Trim() ?? customer.CustomerType ?? "Corporate";
+        customer.CustomerType = customerType;
         customer.Status = input.Status?.Trim() ?? customer.Status ?? "ACTIVE";
-        await operations.SaveChangesAsync();
-        return ToView(customer);
+        var linkedLogin = StaffStore is null ? null : await StaffStore.FindTrackedCustomerLoginAsync(customer.Id);
+        if (linkedLogin is not null)
+        {
+            linkedLogin.DisplayName = name.Length > 100 ? name[..100] : name;
+        }
+        try
+        {
+            await operations.SaveChangesAsync();
+        }
+        catch (StoreWriteException error) when (!error.ConcurrentChange)
+        {
+            if (string.Equals(customerType, "Individual", StringComparison.OrdinalIgnoreCase) &&
+                await operations.IndividualPhoneExistsAsync(phone, excludeCustomerId: customer.Id))
+            {
+                throw DuplicateIndividualPhoneException(phone);
+            }
+            throw;
+        }
+        return ToView(customer, linkedLogin?.Username, temporaryPassword: null, linkedLogin?.PasswordChangedByUser ?? false);
+    }
+
+    internal static string? TryCanonicalizeCustomerType(string? value) =>
+        CustomerTypes.TryCanonicalize(value);
+
+    internal static string? NormalizeCustomerType(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        return CustomerTypes.TryCanonicalize(value)
+            ?? throw new UseCaseException(
+                UseCaseFailure.InvalidInput,
+                "Customer type must be Individual, Corporate, Enterprise, or Government.");
+    }
+
+    internal static UseCaseException DuplicateIndividualPhoneException(string phone) =>
+        new(UseCaseFailure.Conflict, $"This phone number ('{phone}') is already registered to another Individual customer.");
+
+    internal static async Task EnsureIndividualPhoneUniqueAsync(
+        IOperationsStore operations,
+        string phone,
+        string? customerType,
+        int? excludeCustomerId = null)
+    {
+        if (!string.Equals(customerType?.Trim(), "Individual", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (await operations.IndividualPhoneExistsAsync(phone, excludeCustomerId))
+            throw DuplicateIndividualPhoneException(phone);
+    }
+
+    private static async Task<(string Username, int NextAttempt)> FindAvailableUsernameAsync(
+        IStaffStore staffStore,
+        string baseSlug,
+        int startAttempt)
+    {
+        for (var attempt = startAttempt; attempt < startAttempt + 25; attempt++)
+        {
+            var candidate = CustomerCredentialGenerator.BuildCandidateUsername(baseSlug, attempt);
+            if (await staffStore.FindEmployeeAsync(candidate) is null)
+                return (candidate, attempt + 1);
+        }
+
+        var fallback = CustomerCredentialGenerator.BuildCandidateUsername(baseSlug, startAttempt + 25);
+        return (fallback, startAttempt + 26);
     }
 
     public async Task<IReadOnlyList<RequestView>> PendingRequestsAsync() =>
         (await operations.ListPendingRequestsAsync()).Select(ToView).ToArray();
 
-    public async Task<RequestView> CreateRequestAsync(RequestInput input, int actorId)
+    public async Task<RequestView> CreateRequestAsync(RequestInput input, int actorId) =>
+        await operations.ExecuteInStockTransactionAsync(input.RequestedProductId, async () =>
+        {
+            var request = await BuildValidatedRequestAsync(input, actorId);
+            operations.Add(request);
+            await operations.SaveChangesAsync();
+            return ToView(request);
+        });
+
+    /// <summary>Atomically reserves equipment stock, creates the ServiceRequest, and confirms the initial ServiceOrder in one transaction.</summary>
+    public async Task<OrderView> CreateAndConfirmOrderAsync(RequestInput input, int actorId)
+    {
+        var (orderView, customerId, planName, orderCode) = await operations.ExecuteInStockTransactionAsync(input.RequestedProductId, async () =>
+        {
+            var request = await BuildValidatedRequestAsync(input, actorId);
+            var order = request.Confirm(actorId);
+            operations.Add(request);
+            operations.Add(order);
+            await operations.SaveChangesAsync();
+            return (ToView(order), request.CustomerId, request.PlanName, order.Code);
+        });
+
+        await NotifyAsync(new NotificationDraft(
+            Roles.Customer,
+            customerId,
+            "Service Order Confirmed",
+            $"Order {orderCode} for {planName} has been confirmed.",
+            "/customer/orders",
+            orderCode));
+
+        return orderView;
+    }
+
+    /// <summary>Deletes an unconfirmed ServiceRequest, releasing any uncommitted equipment reservation.</summary>
+    public async Task DeletePendingRequestAsync(int id)
+    {
+        var requestedProductId = await operations.FindRequestProductIdAsync(id);
+        try
+        {
+            await operations.ExecuteInStockTransactionAsync(requestedProductId, async () =>
+            {
+                var request = await operations.FindRequestForConfirmationAsync(id)
+                    ?? throw new UseCaseException(UseCaseFailure.NotFound, "Service request not found.");
+                if (request.Confirmed || request.Order is not null)
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Confirmed service requests cannot be deleted. Cancel the order instead.");
+
+                operations.Remove(request);
+                await operations.SaveChangesAsync();
+                return true;
+            });
+        }
+        catch (StoreWriteException)
+        {
+            throw new UseCaseException(UseCaseFailure.Conflict, "The service request was modified or confirmed concurrently. Refresh and try again.");
+        }
+    }
+
+    public async Task<Creation<OrderView>> ConfirmAsync(int id, int actorId)
+    {
+        var requestedProductId = await operations.FindRequestProductIdAsync(id);
+        (Creation<OrderView> Result, int CustomerId, string PlanName, string OrderCode) outcome;
+        try
+        {
+            outcome = await operations.ExecuteInStockTransactionAsync(requestedProductId, async () =>
+            {
+                var request = await operations.FindRequestForConfirmationAsync(id)
+                    ?? throw new UseCaseException(UseCaseFailure.NotFound);
+                if (request.Order is not null)
+                    return (new Creation<OrderView>(ToView(request.Order), false), request.CustomerId, request.PlanName, request.Order.Code);
+
+                if (request.RequestedProductId.HasValue)
+                {
+                    var product = request.RequestedProduct ?? await catalog.FindProductAsync(request.RequestedProductId.Value);
+                    if (product is null || !product.Active)
+                        throw new UseCaseException(UseCaseFailure.Conflict, "Selected equipment product is no longer active.");
+                    await InventoryService.EnsureEquipmentAvailableAsync(
+                        InventoryStore,
+                        product,
+                        Math.Max(1, request.ConnectionCount),
+                        excludeRequestId: request.Id);
+                }
+
+                var order = request.Confirm(actorId);
+                operations.Add(order);
+                // The request flag, order and initial audit entry commit together.
+                await operations.SaveChangesAsync();
+                return (new Creation<OrderView>(ToView(order), true), order.Request.CustomerId, order.Request.PlanName, order.Code);
+            });
+        }
+        catch (StoreWriteException)
+        {
+            var existing = await operations.ReadOrderByRequestAsync(id);
+            if (existing is null) throw;
+            return new Creation<OrderView>(ToView(existing), false);
+        }
+
+        if (outcome.Result.Created)
+        {
+            await NotifyAsync(new NotificationDraft(
+                Roles.Customer,
+                outcome.CustomerId,
+                "Service Order Confirmed",
+                $"Order {outcome.OrderCode} for {outcome.PlanName} has been confirmed.",
+                "/customer/orders",
+                outcome.OrderCode));
+        }
+
+        return outcome.Result;
+    }
+
+    private async Task<ServiceRequest> BuildValidatedRequestAsync(RequestInput input, int actorId)
     {
         var customer = await operations.FindCustomerAsync(input.CustomerId);
         var plan = await catalog.FindPlanAsync(input.PlanId);
@@ -202,17 +607,18 @@ public sealed class OperationsService(
         if (plan is null || !plan.Active)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active service plan.");
 
+        var count = Math.Max(1, input.ConnectionCount ?? 1);
         Product? requestedProduct = null;
         if (input.RequestedProductId.HasValue)
         {
             requestedProduct = await catalog.FindProductAsync(input.RequestedProductId.Value);
             if (requestedProduct is null || !requestedProduct.Active)
                 throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an active equipment product.");
+            await InventoryService.EnsureEquipmentAvailableAsync(InventoryStore, requestedProduct, count);
         }
 
         var actor = await operations.FindEmployeeByIdAsync(actorId);
-        var count = Math.Max(1, input.ConnectionCount ?? 1);
-        var request = new ServiceRequest
+        return new ServiceRequest
         {
             Customer = customer, Plan = plan, PlanName = plan.Name, Type = plan.Type,
             CityCode = customer.CityCode, Address = customer.Address,
@@ -227,35 +633,6 @@ public sealed class OperationsService(
             RequestedProductId = requestedProduct?.Id,
             RequestedProduct = requestedProduct
         };
-        operations.Add(request);
-        await operations.SaveChangesAsync();
-        return ToView(request);
-    }
-
-    public async Task<Creation<OrderView>> ConfirmAsync(int id, int actorId)
-    {
-        var request = await operations.FindRequestForConfirmationAsync(id)
-            ?? throw new UseCaseException(UseCaseFailure.NotFound);
-        if (request.Order is not null) return new Creation<OrderView>(ToView(request.Order), false);
-
-        var order = request.Confirm(actorId);
-        operations.Add(order);
-        // The request flag, order and initial audit entry commit together.
-        try { await operations.SaveChangesAsync(); }
-        catch (StoreWriteException)
-        {
-            var existing = await operations.ReadOrderByRequestAsync(id);
-            if (existing is null) throw;
-            return new Creation<OrderView>(ToView(existing), false);
-        }
-        await NotifyAsync(new NotificationDraft(
-            Roles.Customer,
-            order.Request.CustomerId,
-            "Service Order Confirmed",
-            $"Order {order.Code} for {order.Request.PlanName} has been confirmed.",
-            "/customer/orders",
-            order.Code));
-        return new Creation<OrderView>(ToView(order), true);
     }
 
     public async Task<IReadOnlyList<OrderView>> OrdersAsync(string? code, string? status) =>
@@ -1338,9 +1715,14 @@ public sealed class OperationsService(
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Select an existing city.");
     }
 
-    internal static CustomerView ToView(Customer customer) =>
+    internal static CustomerView ToView(
+        Customer customer,
+        string? portalUsername = null,
+        string? temporaryPassword = null,
+        bool portalPasswordChangedByUser = false) =>
         new(customer.Id, customer.Code, customer.Name, customer.Phone, customer.Address, customer.CityCode,
-            customer.TaxId, customer.Email, customer.ContactPerson, customer.CustomerType, customer.Status ?? "ACTIVE");
+            customer.TaxId, customer.Email, customer.ContactPerson, customer.CustomerType, customer.Status ?? "ACTIVE",
+            portalUsername, temporaryPassword, portalPasswordChangedByUser);
 
     internal static RequestView ToView(ServiceRequest request) =>
         new(request.Id, request.CustomerId, request.Customer.Name, request.PlanId, request.PlanName,

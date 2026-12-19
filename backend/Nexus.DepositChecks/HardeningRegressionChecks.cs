@@ -1,8 +1,11 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using FirebaseAdmin.Messaging;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -231,47 +234,107 @@ internal static class HardeningRegressionChecks
             Assert.Equal(UseCaseFailure.Conflict, termStage2RefundEx.Failure);
         }
 
-        // R04: Explicit RecommendedProductId = null clears requested equipment on SurveyReport (and stays cleared through Installation & Demand), while rejecting inactive/nonexistent IDs
-        var clearEquipCode = await PlaceOrder(broadbandId);
-        int inactiveProductId;
+        // R04: Router locked from Retail order creation cannot be swapped or cleared in Survey or Installation; legacy orders without RequestedProductId still validate inactive/nonexistent IDs
+        var lockedEquipCode = await PlaceOrder(broadbandId);
+        int inactiveProductId, alternateProductId;
         using (var db = createContext())
         {
             var inactive = new Product { Name = "Archived ONT", Description = "Inactive", Active = false, QuantityInStock = 5, ReplacementPrice = 50m };
-            db.Products.Add(inactive);
+            var alternate = new Product { Name = "Alternate Router", Description = "Second active router", Active = true, QuantityInStock = 5, ReplacementPrice = 95m };
+            db.Products.AddRange(inactive, alternate);
             await db.SaveChangesAsync();
             inactiveProductId = inactive.Id;
+            alternateProductId = alternate.Id;
         }
         using (var db = createContext())
         {
             var s = new EfNexusStore(db);
             var wf = new OrderWorkflowService(s, s, s, s, new TrackingDocuments());
-            await wf.SubmitInitialPaymentAsync(clearEquipCode, new(500m, $"clr-s1-{Guid.NewGuid():N}", "Cash", "CLR-DEP", "Deposit"), actorId);
-            await wf.ConfirmInitialPaymentAsync(clearEquipCode, null, actorId);
+            await wf.SubmitInitialPaymentAsync(lockedEquipCode, new(500m, $"lck-s1-{Guid.NewGuid():N}", "Cash", "LCK-DEP", "Deposit"), actorId);
+            await wf.ConfirmInitialPaymentAsync(lockedEquipCode, null, actorId);
 
-            // Nonexistent and inactive product IDs still rejected
+            // Swapping to nonexistent, inactive, or another active router is rejected while RequestedProductId is locked
             var missingEx = await Assert.ThrowsAsync<UseCaseException>(() =>
-                wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, 999999, 0m, 0m, "Bad ID"), actorId));
+                wf.SubmitSurveyReportAsync(lockedEquipCode, new(80m, true, true, null, 999999, 0m, 0m, "Bad ID"), actorId));
             Assert.Equal(UseCaseFailure.InvalidInput, missingEx.Failure);
             var inactiveEx = await Assert.ThrowsAsync<UseCaseException>(() =>
-                wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, inactiveProductId, 0m, 0m, "Inactive ID"), actorId));
+                wf.SubmitSurveyReportAsync(lockedEquipCode, new(80m, true, true, null, inactiveProductId, 0m, 0m, "Inactive ID"), actorId));
             Assert.Equal(UseCaseFailure.InvalidInput, inactiveEx.Failure);
+            var swapEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                wf.SubmitSurveyReportAsync(lockedEquipCode, new(80m, true, true, null, alternateProductId, 0m, 0m, "Swap router"), actorId));
+            Assert.Equal(UseCaseFailure.InvalidInput, swapEx.Failure);
 
-            // Explicit null clears RequestedProductId instead of reverting to order.Request.RequestedProductId
-            var clearedSurvey = await wf.SubmitSurveyReportAsync(clearEquipCode, new(80m, true, true, null, null, 0m, 0m, "Customer already owns ONT"), actorId);
-            Assert.Equal(productId, clearedSurvey.RequestedProductId);
-            Assert.Null(clearedSurvey.SurveyReports[0].RecommendedProductId);
-            Assert.Null(clearedSurvey.SurveyReports[0].RecommendedProductName);
+            // Omitting RecommendedProductId preserves the Retail-locked router instead of clearing it
+            var lockedSurvey = await wf.SubmitSurveyReportAsync(lockedEquipCode, new(80m, true, true, null, null, 0m, 0m, "Locked router preserved"), actorId);
+            Assert.Equal(productId, lockedSurvey.RequestedProductId);
+            Assert.Equal(productId, lockedSurvey.SurveyReports[0].RecommendedProductId);
 
-            await wf.ReviewSurveyReportAsync(clearEquipCode, new("Approved", 0m, 0m, "Approved without Nexus hardware"), actorId);
+            await wf.ReviewSurveyReportAsync(lockedEquipCode, new("Approved", 0m, 0m, "Approved with locked router"), actorId);
 
-            // EquipmentDemandAsync must no longer count this cleared order against productId
+            // EquipmentDemandAsync continues tracking the locked router
             var demand = (await new InventoryService(s, s, s).EquipmentDemandAsync()).Single(d => d.ProductId == productId);
-            Assert.Equal(0, demand.CommittedQuantity);
+            Assert.Equal(1, demand.CommittedQuantity);
 
-            // Installation report with null AssignedProductId must preserve cleared equipment (not resurrect RequestedProductId)
-            await wf.ConfirmFinalPaymentAsync(clearEquipCode, null, actorId);
-            var clearedInstall = await wf.SubmitInstallationReportAsync(clearEquipCode, new(null, null, 1, "P2", true, 100, "", "Rep", true, "No Nexus hardware issued"), actorId);
-            Assert.Null(clearedInstall.InstallationReports[0].AssignedProductId);
+            // Installation rejects swapping to another router or changing locked quantity, and preserves locked router & quantity when omitted
+            await wf.ConfirmFinalPaymentAsync(lockedEquipCode, null, actorId);
+            var installSwapEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                wf.SubmitInstallationReportAsync(lockedEquipCode, new(alternateProductId, null, 1, "P2", true, 100, "", "Rep", true, "Swap on install"), actorId));
+            Assert.Equal(UseCaseFailure.InvalidInput, installSwapEx.Failure);
+
+            var installQtyEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                wf.SubmitInstallationReportAsync(lockedEquipCode, new(productId, null, 2, "P2", true, 100, "", "Rep", true, "Mismatch qty"), actorId));
+            Assert.Equal(UseCaseFailure.InvalidInput, installQtyEx.Failure);
+
+            var lockedInstall = await wf.SubmitInstallationReportAsync(lockedEquipCode, new(null, null, null, "P2", true, 100, "", "Rep", true, "Installed locked router"), actorId);
+            Assert.Equal(productId, lockedInstall.InstallationReports[0].AssignedProductId);
+            Assert.Equal(1, lockedInstall.InstallationReports[0].EquipmentQuantity);
+        }
+
+        // R04b: Available = Stock - Committed blocks overselling at Retail (both unconfirmed requests and in-flight orders), and cancellation releases stock immediately
+        int scarceProductId;
+        using (var db = createContext())
+        {
+            var scarce = new Product { Name = "Single Unit Router", Description = "Limited SKU", Active = true, QuantityInStock = 1, ReplacementPrice = 110m };
+            db.Products.Add(scarce);
+            await db.SaveChangesAsync();
+            scarceProductId = scarce.Id;
+        }
+        using (var db = createContext())
+        {
+            var s = new EfNexusStore(db);
+            var inv = new InventoryService(s, s, s);
+            var ops = new OperationsService(s, s, new TrackingDocuments(), s);
+
+            Assert.True((await inv.PublicEquipmentAsync()).Single(e => e.Id == scarceProductId).InStock);
+
+            // Exceeding available stock on a bulk request is rejected with Conflict
+            var bulkOversellEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.CreateRequestAsync(new(customerId, broadbandId, false, 2, scarceProductId), actorId));
+            Assert.Equal(UseCaseFailure.Conflict, bulkOversellEx.Failure);
+
+            // First request reserves the sole unit immediately (even before confirmation)
+            var firstReq = await ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, scarceProductId), actorId);
+            Assert.False((await inv.PublicEquipmentAsync()).Single(e => e.Id == scarceProductId).InStock);
+
+            var secondBeforeConfirmEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, scarceProductId), actorId));
+            Assert.Equal(UseCaseFailure.Conflict, secondBeforeConfirmEx.Failure);
+
+            // Confirming into an active in-flight order keeps the unit reserved (no double-count, still out of stock)
+            var scarceOrder = (await ops.ConfirmAsync(firstReq.Id, actorId)).Value;
+            Assert.False((await inv.PublicEquipmentAsync()).Single(e => e.Id == scarceProductId).InStock);
+
+            var secondWhileActiveEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, scarceProductId), actorId));
+            Assert.Equal(UseCaseFailure.Conflict, secondWhileActiveEx.Failure);
+
+            // Cancelling the in-flight order immediately frees availability back to InStock = true
+            await ops.CancelOrderAsync(scarceOrder.Code, new("Customer withdrew"), actorId);
+            Assert.True((await inv.PublicEquipmentAsync()).Single(e => e.Id == scarceProductId).InStock);
+
+            var replacementReq = await ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, scarceProductId), actorId);
+            var replacementOrder = (await ops.ConfirmAsync(replacementReq.Id, actorId)).Value;
+            await ops.CancelOrderAsync(replacementOrder.Code, new("Cleanup scarce test"), actorId);
         }
 
         // R05: Connections partial Account ID / Order Code / numeric OrderId search, overdueOnly paging, SQL Server translation, and pagination int-overflow protection
@@ -487,6 +550,595 @@ internal static class HardeningRegressionChecks
             Assert.True(msg.Notification.Body.Length <= 200);
             Assert.Equal("/technical/survey", msg.Data["route"]);
             Assert.False(msg.Data.ContainsKey("from"));
+        }
+
+        // R07: Auto-generated Customer Portal logins, username normalization/dedup, dedicated provisioning, and self-service password change
+        {
+            // R07a: Credential generator invariants
+            Assert.Equal("dang.thi.dao", CustomerCredentialGenerator.BuildBaseUsername("Đặng Thị Đào", "0900001234"));
+            Assert.Equal("le.1234", CustomerCredentialGenerator.BuildBaseUsername("Lê", "0900001234"));
+            Assert.Equal("member.5678", CustomerCredentialGenerator.BuildBaseUsername("!!!", "+84-900-005-678"));
+            var reservedAvoided = CustomerCredentialGenerator.BuildBaseUsername("CUS-123456", "0900009999");
+            Assert.DoesNotMatch("^cus-[0-9]+$", reservedAvoided);
+            Assert.Matches("^[a-z0-9._-]{3,40}$", reservedAvoided);
+
+            var veryLongBase = CustomerCredentialGenerator.BuildBaseUsername(new string('A', 60) + " " + new string('B', 60), "0900001111");
+            Assert.True(veryLongBase.Length is >= 3 and <= 32);
+            for (var attempt = 0; attempt <= 12; attempt++)
+            {
+                var cand = CustomerCredentialGenerator.BuildCandidateUsername(veryLongBase, attempt);
+                Assert.Matches("^[a-z0-9._-]{3,40}$", cand);
+                Assert.DoesNotMatch("^cus-[0-9]+$", cand);
+            }
+
+            for (var i = 0; i < 20; i++)
+            {
+                var pwd = CustomerCredentialGenerator.GenerateTemporaryPassword();
+                Assert.Equal(14, pwd.Length);
+                Assert.Contains(pwd, char.IsUpper);
+                Assert.Contains(pwd, char.IsLower);
+                Assert.Contains(pwd, char.IsDigit);
+                Assert.Contains(pwd, c => "!@#$%&*".Contains(c));
+            }
+        }
+
+        using (var db = createContext())
+        {
+            var s = new EfNexusStore(db);
+            var passwords = new IdentityPasswordService(new PasswordHasher<Employee>());
+            var ops = new OperationsService(s, s, new TrackingDocuments(), s, null, s, passwords);
+            var staffSvc = new StaffService(s, passwords);
+            var billingSvc = new BillingService(s, s);
+            var portalSvc = new CustomerPortalService(s, s, s, billingSvc, ops, passwords);
+
+            // R07b: CreateCustomerAsync with CreatePortalLogin=true (Vietnamese diacritics + collision dedup + suspended guard)
+            var created1 = await ops.CreateCustomerAsync(new(
+                "Nguyễn Văn Đạt", "0900007701", "701 Counter Ave", "101",
+                CustomerType: "Individual", CreatePortalLogin: true));
+            Assert.Equal("nguyen.van.dat", created1.PortalUsername);
+            Assert.NotNull(created1.TemporaryPassword);
+            Assert.Equal(14, created1.TemporaryPassword!.Length);
+
+            var auth1 = await staffSvc.AuthenticateAsync(new(created1.PortalUsername!, created1.TemporaryPassword!));
+            Assert.Equal(Roles.Customer, auth1.Role);
+            Assert.Equal(created1.Id, auth1.CustomerId);
+
+            // Second customer with identical name gets deduplicated username
+            var created2 = await ops.CreateCustomerAsync(new(
+                "Nguyễn Văn Đạt", "0900007702", "702 Counter Ave", "101",
+                CustomerType: "Individual", CreatePortalLogin: true));
+            Assert.Equal("nguyen.van.dat.2", created2.PortalUsername);
+            Assert.NotNull(created2.TemporaryPassword);
+
+            // Duplicate phone for Individual customers is rejected across create, staff edit, type conversion, and self-service profile edit (Corporate can still share hotlines)
+            var dupIndivCreateEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.CreateCustomerAsync(new(
+                    "Trùng SĐT Cá Nhân", "0900007701", "701 Dup Ave", "101",
+                    CustomerType: "Individual", CreatePortalLogin: false)));
+            Assert.Equal(UseCaseFailure.Conflict, dupIndivCreateEx.Failure);
+
+            var dupIndivEditEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.UpdateCustomerAsync(created2.Id, new(
+                    "Nguyễn Văn Đạt", "0900007701", "702 Counter Ave", "101",
+                    CustomerType: "Individual", Status: "ACTIVE")));
+            Assert.Equal(UseCaseFailure.Conflict, dupIndivEditEx.Failure);
+
+            var corpBranch1 = await ops.CreateCustomerAsync(new(
+                "Corp Hotline Branch 1", "0900007701", "710 Corp Ave", "101",
+                CustomerType: "Corporate", CreatePortalLogin: false));
+            var corpBranch2 = await ops.CreateCustomerAsync(new(
+                "Corp Hotline Branch 2", "0900007701", "711 Corp Ave", "101",
+                CustomerType: "Corporate", CreatePortalLogin: false));
+            Assert.NotEqual(corpBranch1.Id, corpBranch2.Id);
+
+            // Switching a Corporate customer to Individual with an already-taken Individual phone is rejected
+            var corpToIndivEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.UpdateCustomerAsync(corpBranch1.Id, new(
+                    "Corp To Indiv", "0900007701", "710 Corp Ave", "101",
+                    CustomerType: "Individual", Status: "ACTIVE")));
+            Assert.Equal(UseCaseFailure.Conflict, corpToIndivEx.Failure);
+
+            // Customer self-service profile edit cannot steal another Individual customer's phone
+            var selfDupPhoneEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                portalSvc.UpdateProfileAsync(auth1.Id, new(
+                    "Nguyễn Văn Đạt", "0900007702", "701 Counter Ave", "101", CustomerType: "Individual")));
+            Assert.Equal(UseCaseFailure.Conflict, selfDupPhoneEx.Failure);
+
+            // Suspended customer cannot auto-create active portal login
+            var suspCreateEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.CreateCustomerAsync(new(
+                    "Suspended Walkin", "0900007703", "703 Counter Ave", "101",
+                    Status: "SUSPENDED", CreatePortalLogin: true)));
+            Assert.Equal(UseCaseFailure.Conflict, suspCreateEx.Failure);
+
+            // GET /customers and PUT /customers populate PortalUsername and NEVER return TemporaryPassword
+            var listed = await ops.CustomersPagedAsync(created1.Code, 1, 20);
+            var listedItem = Assert.Single(listed.Items);
+            Assert.Equal("nguyen.van.dat", listedItem.PortalUsername);
+            Assert.Null(listedItem.TemporaryPassword);
+
+            var updated = await ops.UpdateCustomerAsync(created1.Id, new(
+                "Nguyễn Văn Đạt", "0900007701", "701B Counter Ave", "101",
+                CustomerType: "Individual", Status: "ACTIVE"));
+            Assert.Equal("nguyen.van.dat", updated.PortalUsername);
+            Assert.Null(updated.TemporaryPassword);
+
+            // R07c: Dedicated ProvisionCustomerPortalLoginAsync (404, suspended 409, 201, duplicate 409)
+            var missingEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.ProvisionCustomerPortalLoginAsync(999999));
+            Assert.Equal(UseCaseFailure.NotFound, missingEx.Failure);
+
+            var suspendedPlain = await ops.CreateCustomerAsync(new(
+                "Suspended Plain", "0900007704", "704 Counter Ave", "101",
+                Status: "SUSPENDED", CreatePortalLogin: false));
+            Assert.Null(suspendedPlain.PortalUsername);
+            var suspProvEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.ProvisionCustomerPortalLoginAsync(suspendedPlain.Id));
+            Assert.Equal(UseCaseFailure.Conflict, suspProvEx.Failure);
+
+            var plainActive = await ops.CreateCustomerAsync(new(
+                "Trần Thị Hoa", "0900007705", "705 Counter Ave", "101",
+                CustomerType: "Individual", CreatePortalLogin: false));
+            Assert.Null(plainActive.PortalUsername);
+            Assert.Null(plainActive.TemporaryPassword);
+
+            var provisioned = await ops.ProvisionCustomerPortalLoginAsync(plainActive.Id);
+            Assert.Equal(plainActive.Id, provisioned.CustomerId);
+            Assert.Equal(plainActive.Code, provisioned.CustomerCode);
+            Assert.Equal("tran.thi.hoa", provisioned.Username);
+            Assert.Equal(14, provisioned.TemporaryPassword.Length);
+
+            var authProvisioned = await staffSvc.AuthenticateAsync(new(provisioned.Username, provisioned.TemporaryPassword));
+            Assert.Equal(plainActive.Id, authProvisioned.CustomerId);
+
+            var dupProvEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.ProvisionCustomerPortalLoginAsync(plainActive.Id));
+            Assert.Equal(UseCaseFailure.Conflict, dupProvEx.Failure);
+
+            // R07d: Customer self-service ChangePasswordAsync (wrong current -> 400, same -> 400, success + re-login, suspended -> 403)
+            var wrongCurEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                portalSvc.ChangePasswordAsync(auth1.Id, new("WrongCurrent123!", "BrandNewPass!2026")));
+            Assert.Equal(UseCaseFailure.InvalidInput, wrongCurEx.Failure);
+
+            var samePwdEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                portalSvc.ChangePasswordAsync(auth1.Id, new(created1.TemporaryPassword!, created1.TemporaryPassword!)));
+            Assert.Equal(UseCaseFailure.InvalidInput, samePwdEx.Failure);
+
+            const string newPassword = "CustomerNewPass!2026";
+            await portalSvc.ChangePasswordAsync(auth1.Id, new(created1.TemporaryPassword!, newPassword));
+
+            var oldPwdEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                staffSvc.AuthenticateAsync(new(created1.PortalUsername!, created1.TemporaryPassword!)));
+            Assert.Equal(UseCaseFailure.Unauthorized, oldPwdEx.Failure);
+
+            var authAfterChange = await staffSvc.AuthenticateAsync(new(created1.PortalUsername!, newPassword));
+            Assert.Equal(auth1.Id, authAfterChange.Id);
+
+            // Suspended customer cannot change password -> 403 Forbidden
+            await ops.UpdateCustomerAsync(created1.Id, new(
+                "Nguyễn Văn Đạt", "0900007701", "701B Counter Ave", "101",
+                CustomerType: "Individual", Status: "SUSPENDED"));
+            var suspPwdEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                portalSvc.ChangePasswordAsync(auth1.Id, new(newPassword, "BlockedWhileSusp!2026")));
+            Assert.Equal(UseCaseFailure.Forbidden, suspPwdEx.Failure);
+
+            // R07e: Guarded ResetCustomerPortalPasswordAsync (Retail allowed only before customer changes password; Admin always allowed)
+            var missingResetEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.ResetCustomerPortalPasswordAsync(999999, Roles.Admin));
+            Assert.Equal(UseCaseFailure.NotFound, missingResetEx.Failure);
+
+            var suspResetEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.ResetCustomerPortalPasswordAsync(created1.Id, Roles.Admin));
+            Assert.Equal(UseCaseFailure.Conflict, suspResetEx.Failure);
+
+            var noLoginActive = await ops.CreateCustomerAsync(new(
+                "Lê Văn Không Login", "0900007706", "706 Counter Ave", "101",
+                CustomerType: "Individual", CreatePortalLogin: false));
+            var noLoginResetEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.ResetCustomerPortalPasswordAsync(noLoginActive.Id, Roles.Retail));
+            Assert.Equal(UseCaseFailure.NotFound, noLoginResetEx.Failure);
+
+            // Newly provisioned customer still uses a temporary password -> Retail reset succeeds
+            var beforeChangeListed = Assert.Single((await ops.CustomersPagedAsync(plainActive.Code, 1, 20)).Items);
+            Assert.False(beforeChangeListed.PortalPasswordChangedByUser);
+
+            var retailReset = await ops.ResetCustomerPortalPasswordAsync(plainActive.Id, Roles.Retail);
+            Assert.Equal(authProvisioned.Id, retailReset.EmployeeId);
+            Assert.Equal(provisioned.Username, retailReset.Login.Username);
+            Assert.Equal(14, retailReset.Login.TemporaryPassword.Length);
+            Assert.NotEqual(provisioned.TemporaryPassword, retailReset.Login.TemporaryPassword);
+
+            var staleTempEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                staffSvc.AuthenticateAsync(new(provisioned.Username, provisioned.TemporaryPassword)));
+            Assert.Equal(UseCaseFailure.Unauthorized, staleTempEx.Failure);
+
+            var authAfterRetailReset = await staffSvc.AuthenticateAsync(new(provisioned.Username, retailReset.Login.TemporaryPassword));
+            Assert.Equal(authProvisioned.Id, authAfterRetailReset.Id);
+
+            // Customer sets their own custom password -> Retail reset is now blocked (403 Forbidden), Admin reset still succeeds
+            const string customerCustomPass = "CustomCustomerPass!2026";
+            await portalSvc.ChangePasswordAsync(authProvisioned.Id, new(retailReset.Login.TemporaryPassword, customerCustomPass));
+
+            var afterChangeListed = Assert.Single((await ops.CustomersPagedAsync(plainActive.Code, 1, 20)).Items);
+            Assert.True(afterChangeListed.PortalPasswordChangedByUser);
+
+            var retailBlockedEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.ResetCustomerPortalPasswordAsync(plainActive.Id, Roles.Retail));
+            Assert.Equal(UseCaseFailure.Forbidden, retailBlockedEx.Failure);
+
+            var adminReset = await ops.ResetCustomerPortalPasswordAsync(plainActive.Id, Roles.Admin);
+            Assert.Equal(authProvisioned.Id, adminReset.EmployeeId);
+            Assert.Equal(14, adminReset.Login.TemporaryPassword.Length);
+            Assert.NotEqual(customerCustomPass, adminReset.Login.TemporaryPassword);
+
+            var customInvalidatedEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                staffSvc.AuthenticateAsync(new(provisioned.Username, customerCustomPass)));
+            Assert.Equal(UseCaseFailure.Unauthorized, customInvalidatedEx.Failure);
+
+            var authAfterAdminReset = await staffSvc.AuthenticateAsync(new(provisioned.Username, adminReset.Login.TemporaryPassword));
+            Assert.Equal(authProvisioned.Id, authAfterAdminReset.Id);
+
+            var afterAdminResetListed = Assert.Single((await ops.CustomersPagedAsync(plainActive.Code, 1, 20)).Items);
+            Assert.False(afterAdminResetListed.PortalPasswordChangedByUser);
+
+            // Deactivated customer portal login cannot be reset until reactivated -> 409 Conflict
+            await staffSvc.DeactivateAsync(authProvisioned.Id, actorId: 1);
+            var deactResetEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                ops.ResetCustomerPortalPasswordAsync(plainActive.Id, Roles.Admin));
+            Assert.Equal(UseCaseFailure.Conflict, deactResetEx.Failure);
+
+            // R07f: UpdateCustomerAsync syncs linked Employee.DisplayName (truncated to 100 chars),
+            // FindCustomerLoginAsync filters Roles.Customer, and Employee.SecurityStamp enforces optimistic concurrency (409)
+            var longUpdatedName = "CÔNG TY CỔ PHẦN VIỄN THÔNG " + new string('X', 90);
+            var syncedCustomer = await ops.UpdateCustomerAsync(plainActive.Id, new(
+                longUpdatedName, "0900007705", "705B Counter Ave", "101",
+                CustomerType: "Corporate", Status: "ACTIVE"));
+            var syncedEmp = await s.FindCustomerLoginAsync(syncedCustomer.Id);
+            Assert.NotNull(syncedEmp);
+            Assert.Equal(100, syncedEmp!.DisplayName.Length);
+            Assert.Equal(longUpdatedName[..100], syncedEmp.DisplayName);
+
+            // Reactivate customer login and verify concurrent SecurityStamp conflict throws StoreWriteException(ConcurrentChange=true)
+            await staffSvc.UpdateAsync(authProvisioned.Id, new(syncedEmp.DisplayName, Roles.Customer, Active: true), actorId: 1);
+            var stampBeforeRace = (await s.FindCustomerLoginAsync(plainActive.Id))!.SecurityStamp;
+
+            using var raceDbA = createContext();
+            using var raceDbB = createContext();
+            var raceStoreA = new EfNexusStore(raceDbA);
+            var raceStoreB = new EfNexusStore(raceDbB);
+
+            var empA = await raceStoreA.FindTrackedCustomerLoginAsync(plainActive.Id);
+            var empB = await raceStoreB.FindTrackedCustomerLoginAsync(plainActive.Id);
+            Assert.NotNull(empA);
+            Assert.NotNull(empB);
+            Assert.Equal(stampBeforeRace, empA!.SecurityStamp);
+
+            // Simulate concurrent password change committed via context A (rotates SecurityStamp)
+            var racePortalA = new CustomerPortalService(raceStoreA, raceStoreA, raceStoreA, new BillingService(raceStoreA, raceStoreA),
+                new OperationsService(raceStoreA, raceStoreA, new TrackingDocuments(), raceStoreA, null, raceStoreA, passwords), passwords);
+            await racePortalA.ChangePasswordAsync(empA.Id, new(adminReset.Login.TemporaryPassword, "RaceWinnerPass!2026"));
+
+            // Context B still holds stale SecurityStamp and tries to mutate credentials -> DbUpdateConcurrencyException -> StoreWriteException(ConcurrentChange=true)
+            empB!.PasswordHash = passwords.Hash(empB, "StaleOverwrite!2026");
+            empB.PasswordChangedByUser = false;
+            empB.SecurityStamp = Guid.NewGuid().ToString("N");
+            var concEx = await Assert.ThrowsAsync<StoreWriteException>(() => raceStoreB.SaveChangesAsync());
+            Assert.True(concEx.ConcurrentChange);
+        }
+
+        // R08: Atomic POST /api/orders (CreateAndConfirmOrderAsync), DELETE /api/requests/{id}, ConfirmAsync stock re-check,
+        //      concurrent reservation serialization, product archive guard, ReplaceEquipment uncommitted stock check,
+        //      unified CustomerType allowlist + read-only profile + DB filtered unique index + startup backfill + TechLead push route.
+        {
+            // R08a: Atomic CreateAndConfirmOrderAsync, DeletePendingRequestAsync, ConfirmAsync re-check, and single-query SQL translation
+            int atomicSkuId;
+            using (var setup = createContext())
+            {
+                var p = new Product { Name = "Atomic Router 1U", Description = "1-unit stock", Active = true, QuantityInStock = 1, ReplacementPrice = 120m };
+                setup.Products.Add(p);
+                await setup.SaveChangesAsync();
+                atomicSkuId = p.Id;
+            }
+
+            using (var db = createContext())
+            {
+                var s = new EfNexusStore(db);
+                var inv = new InventoryService(s, s, s);
+                var cat = new CatalogService(s, s);
+                var ops = new OperationsService(s, s, new TrackingDocuments(), s);
+
+                var order1 = await ops.CreateAndConfirmOrderAsync(new(customerId, broadbandId, false, 1, atomicSkuId), actorId);
+                Assert.Equal("Pending", order1.Status);
+                Assert.Equal(atomicSkuId, order1.Request.RequestedProductId);
+                Assert.False((await inv.PublicEquipmentAsync()).Single(e => e.Id == atomicSkuId).InStock);
+
+                // Second atomic order fails with 409 Conflict and leaves zero orphaned unconfirmed requests
+                var reqCountBefore = await db.Requests.CountAsync(r => r.RequestedProductId == atomicSkuId);
+                var oversellAtomicEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    ops.CreateAndConfirmOrderAsync(new(customerId, broadbandId, false, 1, atomicSkuId), actorId));
+                Assert.Equal(UseCaseFailure.Conflict, oversellAtomicEx.Failure);
+                Assert.Equal(reqCountBefore, await db.Requests.CountAsync(r => r.RequestedProductId == atomicSkuId));
+
+                // Deleting an already-confirmed request is rejected with 409; missing request returns 404
+                var delConfirmedEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.DeletePendingRequestAsync(order1.RequestId));
+                Assert.Equal(UseCaseFailure.Conflict, delConfirmedEx.Failure);
+                var delMissingEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.DeletePendingRequestAsync(999999));
+                Assert.Equal(UseCaseFailure.NotFound, delMissingEx.Failure);
+
+                // Cancelling releases stock; pending request reserves stock and DeletePendingRequestAsync releases it again
+                await ops.CancelOrderAsync(order1.Code, new("Release atomic test"), actorId);
+                Assert.True((await inv.PublicEquipmentAsync()).Single(e => e.Id == atomicSkuId).InStock);
+
+                var pendingReq = await ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, atomicSkuId), actorId);
+                Assert.False((await inv.PublicEquipmentAsync()).Single(e => e.Id == atomicSkuId).InStock);
+                await ops.DeletePendingRequestAsync(pendingReq.Id);
+                Assert.True((await inv.PublicEquipmentAsync()).Single(e => e.Id == atomicSkuId).InStock);
+                Assert.Null(await db.Requests.AsNoTracking().SingleOrDefaultAsync(r => r.Id == pendingReq.Id));
+
+                // ConfirmAsync re-checks available stock without double-counting the request itself
+                var recheckReq = await ops.CreateRequestAsync(new(customerId, broadbandId, false, 1, atomicSkuId), actorId);
+                await cat.UpdateProductAsync(atomicSkuId, new ProductInput("Atomic Router 1U", "1-unit stock", true, 0, 120m), actorId);
+                var confirmNoStockEx = await Assert.ThrowsAsync<UseCaseException>(() => ops.ConfirmAsync(recheckReq.Id, actorId));
+                Assert.Equal(UseCaseFailure.Conflict, confirmNoStockEx.Failure);
+
+                await cat.UpdateProductAsync(atomicSkuId, new ProductInput("Atomic Router 1U", "1-unit stock", true, 1, 120m), actorId);
+                var confirmedRecheck = await ops.ConfirmAsync(recheckReq.Id, actorId);
+                Assert.True(confirmedRecheck.Created);
+                await ops.CancelOrderAsync(confirmedRecheck.Value.Code, new("Cleanup recheck"), actorId);
+            }
+
+            // Verify single-statement committed-equipment snapshot LINQ translates cleanly on SQL Server
+            using (var sqlDb = new SqlServerDb(new DbContextOptionsBuilder<SqlServerDb>().UseSqlServer("Server=.;Database=NexusCheck;").Options))
+            {
+                var sql = sqlDb.Requests.AsNoTracking()
+                    .Where(r =>
+                        (!r.Confirmed && r.Order == null && r.RequestedProductId != null) ||
+                        (r.Order != null &&
+                         r.Order.Connection == null &&
+                         r.Order.Status != OrderStatus.Connected &&
+                         r.Order.Status != OrderStatus.NotFeasible &&
+                         r.Order.Status != OrderStatus.Cancelled))
+                    .Select(r => new CommittedEquipmentRow(
+                        r.Id,
+                        r.ConnectionCount,
+                        r.RequestedProductId,
+                        r.Order != null
+                            ? r.Order.SurveyReports
+                                .Where(s => s.Decision == "Approved")
+                                .OrderByDescending(s => s.Version)
+                                .Select(s => s.RecommendedProductId)
+                                .FirstOrDefault()
+                            : null,
+                        r.Order != null && r.Order.SurveyReports.Any(s => s.Decision == "Approved")))
+                    .ToQueryString();
+                Assert.Contains("FROM [Requests]", sql);
+                Assert.Contains("SurveyReports", sql);
+            }
+
+            // R08b: Concurrent reservation race across 6 parallel DbContexts against a 1-unit product allows EXACTLY 1 winner
+            int raceSkuId;
+            using (var setup = createContext())
+            {
+                var p = new Product { Name = "Race Guard Router", Description = "1-unit race test", Active = true, QuantityInStock = 1, ReplacementPrice = 130m };
+                setup.Products.Add(p);
+                await setup.SaveChangesAsync();
+                raceSkuId = p.Id;
+            }
+
+            var raceTasks = Enumerable.Range(0, 6).Select(_ => Task.Run(async () =>
+            {
+                using var raceDb = createContext();
+                var raceStore = new EfNexusStore(raceDb);
+                var raceOps = new OperationsService(raceStore, raceStore, new TrackingDocuments(), raceStore);
+                try
+                {
+                    var createdOrder = await raceOps.CreateAndConfirmOrderAsync(new(customerId, broadbandId, false, 1, raceSkuId), actorId);
+                    return (Succeeded: true, OrderCode: (string?)createdOrder.Code, Failure: (UseCaseFailure?)null);
+                }
+                catch (UseCaseException ex)
+                {
+                    return (Succeeded: false, OrderCode: (string?)null, Failure: ex.Failure);
+                }
+            })).ToArray();
+
+            var raceResults = await Task.WhenAll(raceTasks);
+            var winner = Assert.Single(raceResults, r => r.Succeeded);
+            Assert.Equal(5, raceResults.Count(r => !r.Succeeded && r.Failure == UseCaseFailure.Conflict));
+            using (var verifyDb = createContext())
+            {
+                Assert.Equal(1, await verifyDb.Requests.CountAsync(r => r.RequestedProductId == raceSkuId));
+                Assert.Equal(1, await verifyDb.Orders.CountAsync(o => o.Request.RequestedProductId == raceSkuId));
+            }
+
+            // R08c: Product archive/deactivate blocked with 409 while committed; inactive committed product stays visible in EquipmentDemandAsync
+            using (var db = createContext())
+            {
+                var s = new EfNexusStore(db);
+                var cat = new CatalogService(s, s);
+                var inv = new InventoryService(s, s, s);
+                var ops = new OperationsService(s, s, new TrackingDocuments(), s);
+
+                var archEx = await Assert.ThrowsAsync<UseCaseException>(() => cat.ArchiveProductAsync(raceSkuId));
+                Assert.Equal(UseCaseFailure.Conflict, archEx.Failure);
+
+                var deactEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    cat.UpdateProductAsync(raceSkuId, new ProductInput("Race Guard Router", "1-unit race test", false, 1, 130m), actorId));
+                Assert.Equal(UseCaseFailure.Conflict, deactEx.Failure);
+
+                // Even if a legacy inactive product still has committed orders, EquipmentDemandAsync must still surface it
+                var trackedRaceProd = await db.Products.SingleAsync(p => p.Id == raceSkuId);
+                trackedRaceProd.Active = false;
+                await db.SaveChangesAsync();
+                var inactiveDemand = await inv.EquipmentDemandAsync();
+                Assert.Contains(inactiveDemand, d => d.ProductId == raceSkuId && d.CommittedQuantity == 1);
+                trackedRaceProd.Active = true;
+                await db.SaveChangesAsync();
+
+                // Cancelling the committed order unblocks archiving
+                await ops.CancelOrderAsync(winner.OrderCode!, new("Release race winner"), actorId);
+                await cat.ArchiveProductAsync(raceSkuId);
+                Assert.False((await db.Products.AsNoTracking().SingleAsync(p => p.Id == raceSkuId)).Active);
+            }
+
+            // R08d: ReplaceEquipmentAsync validates uncommitted stock (QuantityInStock - Committed >= Quantity)
+            int replSourceSkuId, replTargetSkuId;
+            using (var setup = createContext())
+            {
+                var src = new Product { Name = "Repl Source Router", Description = "Original", Active = true, QuantityInStock = 2, ReplacementPrice = 80m };
+                var dst = new Product { Name = "Repl Target Router", Description = "Replacement", Active = true, QuantityInStock = 1, ReplacementPrice = 90m };
+                setup.Products.AddRange(src, dst);
+                await setup.SaveChangesAsync();
+                replSourceSkuId = src.Id;
+                replTargetSkuId = dst.Id;
+            }
+            using (var db = createContext())
+            {
+                var s = new EfNexusStore(db);
+                var recordingPush = new RecordingPushPublisher();
+                var ops = new OperationsService(s, s, new TrackingDocuments(), s);
+                var wf = new OrderWorkflowService(s, s, s, s, new TrackingDocuments(), recordingPush);
+                var inv = new InventoryService(s, s, s);
+
+                var activeOrder = await ops.CreateAndConfirmOrderAsync(new(customerId, broadbandId, false, 1, replSourceSkuId), actorId);
+                await wf.SubmitInitialPaymentAsync(activeOrder.Code, new(500m, $"r08d-s1-{Guid.NewGuid():N}", "Cash", "R08D-DEP", "Deposit"), actorId);
+                await wf.ConfirmInitialPaymentAsync(activeOrder.Code, null, actorId);
+                await wf.SubmitSurveyReportAsync(activeOrder.Code, new(80m, true, true, null, replSourceSkuId, 0m, 0m, "Survey ok"), actorId);
+
+                // R08f: Tech Lead survey PushAsync route aligns to /techlead/review
+                var surveyPush = recordingPush.Messages.Last(m => m.Topic == PushTopics.TechLead);
+                Assert.Equal("/techlead/review", surveyPush.Data?["route"]);
+
+                await wf.ReviewSurveyReportAsync(activeOrder.Code, new("Approved", 0m, 0m, "Approved"), actorId);
+                await wf.ConfirmFinalPaymentAsync(activeOrder.Code, null, actorId);
+                await wf.SubmitInstallationReportAsync(activeOrder.Code, new(replSourceSkuId, "SN-R08D-SRC", 1, "P8", true, 100, "", "Rep", true, "Installed"), actorId);
+                var connOrder = await wf.ReviewInstallationReportAsync(activeOrder.Code, new("Approved", "Live"), actorId);
+                var connId = db.Connections.Single(c => c.OrderId == OrderNumber.Parse(connOrder.Order.Code)!.Value.Serial).Id;
+                var assignment = db.EquipmentAssignments.Single(a => a.ConnectionId == connId && a.Status == "Assigned");
+
+                // Commit the sole unit of replTargetSkuId to a pre-connection order -> ReplaceEquipmentAsync must reject with 409 Conflict
+                var holdingOrder = await ops.CreateAndConfirmOrderAsync(new(customerId, broadbandId, false, 1, replTargetSkuId), actorId);
+                var replBlockedEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    inv.ReplaceEquipmentAsync(assignment.Id, new(replTargetSkuId, "SN-R08D-DST", 0m, false, "Swap attempt"), actorId));
+                Assert.Equal(UseCaseFailure.Conflict, replBlockedEx.Failure);
+
+                // Cancel holding order -> uncommitted stock is now 1 -> replacement succeeds
+                await ops.CancelOrderAsync(holdingOrder.Code, new("Free target SKU"), actorId);
+                var replaced = await inv.ReplaceEquipmentAsync(assignment.Id, new(replTargetSkuId, "SN-R08D-DST", 0m, false, "Swap succeeded"), actorId);
+                Assert.Equal(replTargetSkuId, replaced.ProductId);
+                Assert.Equal(0, (await db.Products.AsNoTracking().SingleAsync(p => p.Id == replTargetSkuId)).QuantityInStock);
+            }
+
+            // R08e: Unified CustomerType allowlist, whitespace handling, read-only profile CustomerType, DB filtered unique index, and startup backfill
+            using (var db = createContext())
+            {
+                var s = new EfNexusStore(db);
+                var passwords = new IdentityPasswordService(new PasswordHasher<Employee>());
+                var ops = new OperationsService(s, s, new TrackingDocuments(), s, null, s, passwords);
+                var portalSvc = new CustomerPortalService(s, s, s, new BillingService(s, s), ops, passwords);
+
+                // Whitespace defaults to Corporate; case-insensitive canonicalizes all 4 allowed types; invalid returns 400
+                var wsCust = await ops.CreateCustomerAsync(new("Whitespace Type Co", "0900881001", "10 WS Rd", "101", CustomerType: "   "));
+                Assert.Equal("Corporate", wsCust.CustomerType);
+
+                var entCust = await ops.CreateCustomerAsync(new("Enterprise Co", "0900881001", "11 Ent Rd", "101", CustomerType: " enterprise "));
+                Assert.Equal("Enterprise", entCust.CustomerType);
+
+                var govCust = await ops.CreateCustomerAsync(new("Government Dept", "0900881001", "12 Gov Rd", "101", CustomerType: "GOVERNMENT"));
+                Assert.Equal("Government", govCust.CustomerType);
+
+                var badCreateEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    ops.CreateCustomerAsync(new("Invalid Type", "0900881002", "13 Bad Rd", "101", CustomerType: "Residential")));
+                Assert.Equal(UseCaseFailure.InvalidInput, badCreateEx.Failure);
+
+                var badUpdateEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    ops.UpdateCustomerAsync(wsCust.Id, new("Whitespace Type Co", "0900881001", "10 WS Rd", "101", CustomerType: "Residential")));
+                Assert.Equal(UseCaseFailure.InvalidInput, badUpdateEx.Failure);
+
+                var indA = await ops.CreateCustomerAsync(new("Indiv Alpha", "0900882001", "20 Ind Rd", "101", CustomerType: " individual ", CreatePortalLogin: true));
+                var indB = await ops.CreateCustomerAsync(new("Indiv Beta", "0900882002", "21 Ind Rd", "101", CustomerType: "Individual", CreatePortalLogin: true));
+                Assert.Equal("Individual", indA.CustomerType);
+
+                // Staff update with whitespace CustomerType preserves existing "Individual"
+                var indAPreserved = await ops.UpdateCustomerAsync(indA.Id, new("Indiv Alpha", "0900882001", "20B Ind Rd", "101", CustomerType: "   "));
+                Assert.Equal("Individual", indAPreserved.CustomerType);
+
+                // Customer self-service profile edit ignores attempts to switch away from Individual AND still blocks duplicate Individual phone
+                var indALogin = await s.FindCustomerLoginAsync(indA.Id);
+                Assert.NotNull(indALogin);
+                var selfSwitchDupEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                    portalSvc.UpdateProfileAsync(indALogin!.Id, new("Indiv Alpha", "0900882002", "20B Ind Rd", "101", CustomerType: "Corporate")));
+                Assert.Equal(UseCaseFailure.Conflict, selfSwitchDupEx.Failure);
+                Assert.Contains("phone number", selfSwitchDupEx.Message, StringComparison.OrdinalIgnoreCase);
+
+                var selfSwitchSamePhone = await portalSvc.UpdateProfileAsync(indALogin!.Id, new("Indiv Alpha", "0900882001", "20C Ind Rd", "101", CustomerType: "Corporate"));
+                Assert.Equal("Individual", selfSwitchSamePhone.CustomerType);
+
+                // Direct DB insert violating IX_Customers_Phone_Individual throws DbUpdateException
+                using (var rawDb = createContext())
+                {
+                    rawDb.Customers.Add(new Customer
+                    {
+                        Name = "Raw Dup Indiv",
+                        SearchName = "RAW DUP INDIV",
+                        Phone = "0900882001",
+                        Address = "Raw Addr",
+                        CityCode = "101",
+                        CustomerType = "Individual",
+                        Status = "ACTIVE"
+                    });
+                    await Assert.ThrowsAsync<DbUpdateException>(() => rawDb.SaveChangesAsync());
+                }
+
+                // Direct DB insert of duplicate Corporate / Enterprise / Government / null CustomerType phones succeeds
+                using (var rawDb = createContext())
+                {
+                    rawDb.Customers.AddRange(
+                        new Customer { Name = "Raw Corp 1", SearchName = "RAW CORP 1", Phone = "0900882001", Address = "Raw", CityCode = "101", CustomerType = "Corporate", Status = "ACTIVE" },
+                        new Customer { Name = "Raw Null 1", SearchName = "RAW NULL 1", Phone = "0900882001", Address = "Raw", CityCode = "101", CustomerType = null, Status = "ACTIVE" },
+                        new Customer { Name = "Raw Null 2", SearchName = "RAW NULL 2", Phone = "0900882001", Address = "Raw", CityCode = "101", CustomerType = null, Status = "ACTIVE" });
+                    await rawDb.SaveChangesAsync();
+                }
+            }
+
+            // Verify InitializeNexusDatabase backfills legacy CUS-000001 (CustomerType=null) -> "Individual" and clears whitespace-only CustomerType -> null
+            var backfillDir = Path.Combine(Path.GetTempPath(), $"nexus-backfill-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(backfillDir);
+            try
+            {
+                var backfillPath = Path.Combine(backfillDir, "backfill.db");
+                var connStr = $"Data Source={backfillPath};Foreign Keys=True";
+                var backfillOpts = new DbContextOptionsBuilder<DemoDb>().UseSqlite(connStr).Options;
+                using (var preDb = new DemoDb(backfillOpts))
+                {
+                    await preDb.Database.MigrateAsync();
+                    var city = new City { Code = "101", Name = "Backfill City" };
+                    preDb.Cities.Add(city);
+                    preDb.Customers.AddRange(
+                        new Customer { Name = "Legacy First", SearchName = "LEGACY FIRST", Phone = "0900999001", Address = "1 Legacy", CityCode = "101", City = city, CustomerType = null, Status = "ACTIVE" },
+                        new Customer { Name = "Legacy Blank", SearchName = "LEGACY BLANK", Phone = "0900999002", Address = "2 Legacy", CityCode = "101", City = city, CustomerType = "   ", Status = "ACTIVE" },
+                        new Customer { Name = "Legacy Lower", SearchName = "LEGACY LOWER", Phone = "0900999003", Address = "3 Legacy", CityCode = "101", City = city, CustomerType = "individual", Status = "ACTIVE" });
+                    await preDb.SaveChangesAsync();
+                }
+
+                var services = new ServiceCollection();
+                services.AddNexusInfrastructure(demo: true, connStr);
+                using var provider = services.BuildServiceProvider();
+                provider.InitializeNexusDatabase(initialPassword: null, seedDemoData: false);
+
+                using var postDb = new DemoDb(backfillOpts);
+                var c1 = await postDb.Customers.AsNoTracking().SingleAsync(c => c.Phone == "0900999001");
+                var c2 = await postDb.Customers.AsNoTracking().SingleAsync(c => c.Phone == "0900999002");
+                var c3 = await postDb.Customers.AsNoTracking().SingleAsync(c => c.Phone == "0900999003");
+                Assert.Equal("Individual", c1.CustomerType);
+                Assert.Null(c2.CustomerType);
+                Assert.Equal("Individual", c3.CustomerType);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (Directory.Exists(backfillDir))
+                {
+                    try { Directory.Delete(backfillDir, recursive: true); }
+                    catch { /* best-effort temp cleanup */ }
+                }
+            }
         }
     }
 

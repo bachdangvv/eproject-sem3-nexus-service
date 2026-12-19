@@ -531,7 +531,17 @@ public sealed class OrderWorkflowService(
         if (needsLandline && input.LandlineFeasible is null)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Check landline feasibility for this Dial-Up order.");
 
-        int? productId = input.RecommendedProductId;
+        int? productId;
+        if (order.Request.RequestedProductId.HasValue)
+        {
+            if (input.RecommendedProductId.HasValue && input.RecommendedProductId != order.Request.RequestedProductId)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Equipment is locked to the router selected when the service order was created.");
+            productId = order.Request.RequestedProductId;
+        }
+        else
+        {
+            productId = input.RecommendedProductId;
+        }
         if (productId.HasValue)
         {
             var prod = await catalog.FindProductAsync(productId.Value);
@@ -604,7 +614,7 @@ public sealed class OrderWorkflowService(
         await PushAsync(
             PushTopics.TechLead,
             "Survey Ready for Review",
-            $"Order {order.Code} survey v{nextVersion} awaiting pricing review.",
+            $"Order {order.Code} survey v{nextVersion} awaiting technical approval.",
             "/techlead/review",
             order.Code);
 
@@ -613,7 +623,7 @@ public sealed class OrderWorkflowService(
                 Roles.TechLead,
                 null,
                 "Survey Ready for Review",
-                $"Order {order.Code} survey v{nextVersion} awaiting feasibility and pricing review.",
+                $"Order {order.Code} survey v{nextVersion} awaiting technical approval.",
                 "/tech-lead/surveys",
                 order.Code));
 
@@ -1134,8 +1144,30 @@ public sealed class OrderWorkflowService(
             .OrderByDescending(r => r.Version)
             .FirstOrDefault();
 
-        int? productId = input.AssignedProductId ?? (approvedSurvey is not null ? approvedSurvey.RecommendedProductId : order.Request.RequestedProductId);
-        var qty = input.EquipmentQuantity ?? Math.Max(1, order.Request.ConnectionCount);
+        int? productId;
+        if (order.Request.RequestedProductId.HasValue)
+        {
+            if (input.AssignedProductId.HasValue && input.AssignedProductId != order.Request.RequestedProductId)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Installed equipment must match the router locked on the service order.");
+            productId = order.Request.RequestedProductId;
+        }
+        else
+        {
+            productId = input.AssignedProductId ?? (approvedSurvey is not null ? approvedSurvey.RecommendedProductId : null);
+        }
+        var orderQty = Math.Max(1, order.Request.ConnectionCount);
+        int qty;
+        if (order.Request.RequestedProductId.HasValue)
+        {
+            if (input.EquipmentQuantity.HasValue && input.EquipmentQuantity.Value != orderQty)
+                throw new UseCaseException(UseCaseFailure.InvalidInput,
+                    $"Installed equipment quantity must match the order's {orderQty} connection line(s).");
+            qty = orderQty;
+        }
+        else
+        {
+            qty = input.EquipmentQuantity ?? orderQty;
+        }
         var normalizedSerial = string.IsNullOrWhiteSpace(input.SerialNumber)
             ? null
             : ValidateRequiredText(input.SerialNumber, 80, "Serial number cannot exceed 80 characters.").ToUpperInvariant();

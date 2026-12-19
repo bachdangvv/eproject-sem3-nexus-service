@@ -144,40 +144,76 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
         ValidatePrice(input.ReplacementPrice);
         if (input.QuantityInStock < 0)
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Quantity in stock cannot be negative.");
-        var product = await FindProductAsync(id);
-        var previousStock = product.QuantityInStock;
-        product.Name = input.Name.Trim();
-        product.Description = input.Description?.Trim() ?? "";
-        product.Active = input.Active;
-        product.QuantityInStock = input.QuantityInStock;
-        product.ReplacementPrice = input.ReplacementPrice;
 
-        var delta = input.QuantityInStock - previousStock;
-        if (delta != 0 && InventoryStore is not null)
+        async Task<ProductView> ExecuteAsync()
         {
-            InventoryStore.Add(new StockMovement
+            var product = await FindProductAsync(id);
+            if (product.Active && !input.Active && InventoryStore is not null)
+                await EnsureProductNotCommittedAsync(InventoryStore, product);
+
+            var previousStock = product.QuantityInStock;
+            product.Name = input.Name.Trim();
+            product.Description = input.Description?.Trim() ?? "";
+            product.Active = input.Active;
+            product.QuantityInStock = input.QuantityInStock;
+            product.ReplacementPrice = input.ReplacementPrice;
+
+            var delta = input.QuantityInStock - previousStock;
+            if (delta != 0 && InventoryStore is not null)
             {
-                ProductId = product.Id,
-                MovementType = "Adjustment",
-                QuantityDelta = delta,
-                QuantityAfter = product.QuantityInStock,
-                ReferenceType = "Manual",
-                ReferenceId = $"PROD-{product.Id}",
-                Note = $"Manual stock adjustment via product update ({previousStock} -> {product.QuantityInStock}).",
-                ActorId = actorId,
-                CreatedAt = DateTime.UtcNow
-            });
+                InventoryStore.Add(new StockMovement
+                {
+                    ProductId = product.Id,
+                    MovementType = "Adjustment",
+                    QuantityDelta = delta,
+                    QuantityAfter = product.QuantityInStock,
+                    ReferenceType = "Manual",
+                    ReferenceId = $"PROD-{product.Id}",
+                    Note = $"Manual stock adjustment via product update ({previousStock} -> {product.QuantityInStock}).",
+                    ActorId = actorId,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+
+            await store.SaveChangesAsync();
+            return ToView(product);
         }
 
-        await store.SaveChangesAsync();
-        return ToView(product);
+        return InventoryStore is not null
+            ? await InventoryStore.ExecuteInStockTransactionAsync(id, ExecuteAsync)
+            : await ExecuteAsync();
     }
 
     public async Task ArchiveProductAsync(int id)
     {
-        var product = await FindProductAsync(id);
-        product.Active = false;
-        await store.SaveChangesAsync();
+        async Task<bool> ExecuteAsync()
+        {
+            var product = await FindProductAsync(id);
+            if (InventoryStore is not null)
+                await EnsureProductNotCommittedAsync(InventoryStore, product);
+
+            product.Active = false;
+            await store.SaveChangesAsync();
+            return true;
+        }
+
+        if (InventoryStore is not null)
+            await InventoryStore.ExecuteInStockTransactionAsync(id, ExecuteAsync);
+        else
+            await ExecuteAsync();
+    }
+
+    private static async Task EnsureProductNotCommittedAsync(IInventoryStore inventoryStore, Product product)
+    {
+        var (committedQtyByProduct, committedOrdersByProduct) = await InventoryService.ComputeCommittedEquipmentAsync(inventoryStore);
+        var committed = committedQtyByProduct.GetValueOrDefault(product.Id, 0);
+        if (committed > 0)
+        {
+            var orderCount = committedOrdersByProduct.GetValueOrDefault(product.Id, 0);
+            throw new UseCaseException(
+                UseCaseFailure.Conflict,
+                $"Cannot archive or deactivate '{product.Name}' while {orderCount} active order(s) or pending request(s) commit {committed} unit(s). Complete or cancel those orders first.");
+        }
     }
 
     private async Task<ServicePlan> FindPlanAsync(int id) =>

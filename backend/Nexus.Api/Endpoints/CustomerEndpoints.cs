@@ -7,7 +7,7 @@ namespace Nexus.Api.Endpoints;
 /// <summary>Minimal API endpoints for Customer Portal self-service operations.</summary>
 public static class CustomerEndpoints
 {
-    /// <summary>Maps owner-scoped customer profile, request, order, billing, plan-change, and query endpoints.</summary>
+    /// <summary>Maps owner-scoped customer profile, order, billing, plan-change, and query endpoints.</summary>
     public static void MapCustomer(this RouteGroupBuilder api)
     {
         var customer = api.MapGroup("/customer")
@@ -25,17 +25,23 @@ public static class CustomerEndpoints
             return service.UpdateProfileAsync(EndpointHelpers.ActorId(user), input);
         });
 
-        customer.MapGet("/requests", (CustomerPortalService service, ClaimsPrincipal user) =>
+        customer.MapPost("/password", async (
+            ChangeCustomerPasswordInput input,
+            CustomerPortalService service,
+            HttpContext httpContext,
+            INotificationStream stream,
+            IPushTokenStore pushTokenStore,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken) =>
         {
             _ = EndpointHelpers.CustomerId(user);
-            return service.RequestsAsync(EndpointHelpers.ActorId(user));
-        });
-
-        customer.MapPost("/requests", async (CustomerRequestInput input, CustomerPortalService service, ClaimsPrincipal user) =>
-        {
-            _ = EndpointHelpers.CustomerId(user);
-            return Results.Json(await service.CreateRequestAsync(EndpointHelpers.ActorId(user), input), statusCode: 201);
-        });
+            var actorId = EndpointHelpers.ActorId(user);
+            var session = await service.ChangePasswordAsync(actorId, input);
+            stream.DisconnectActor(actorId);
+            await pushTokenStore.RemoveAllTokensForEmployeeAsync(actorId, cancellationToken);
+            await AuthSession.SignInUserAsync(httpContext, session.Employee, session.SecurityStamp);
+            return Results.NoContent();
+        }).RequireRateLimiting("password-change");
 
         customer.MapGet("/orders", (CustomerPortalService service, ClaimsPrincipal user) =>
         {

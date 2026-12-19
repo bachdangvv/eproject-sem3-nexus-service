@@ -80,16 +80,16 @@ internal static class NotificationChecks
 
         NotificationService MakeNotifService(EfNexusStore store) => new(store, hub);
 
-        // 2. Customer portal request -> notifies Retail only (with /retail/requests)
+        // 2. Customer portal query -> notifies Retail (with /retail/queries) and Admin, isolated from Billing/Technical/Customers
         using (var db = createContext())
         {
             var s = new EfNexusStore(db);
             var ns = MakeNotifService(s);
             var ops = new OperationsService(s, s, new NoopDocuments(), s, ns);
             var billing = new BillingService(s, s, ns);
-            var portal = new CustomerPortalService(s, s, s, s, billing, ops, new StubPasswordService(), ns);
+            var portal = new CustomerPortalService(s, s, s, billing, ops, new StubPasswordService());
 
-            await portal.CreateRequestAsync(customerAEmployeeId, new(plan1Id, false, 1, null, null, productId));
+            await portal.CreateQueryAsync(customerAEmployeeId, new("Initial inquiry", "General", "Checking coverage."));
         }
 
         Assert.True(billingSub.Reader.TryRead(out _) == false);
@@ -106,11 +106,11 @@ internal static class NotificationChecks
             var ns = MakeNotifService(s);
             var ops = new OperationsService(s, s, new NoopDocuments(), s, ns);
 
-            // Retail #1 reads the request notification; Retail #2 must still have unreadCount == 1
+            // Retail #1 reads the query notification; Retail #2 must still have unreadCount == 1
             var retail1Feed = await ns.ListAsync(retail1Id, Roles.Retail, null);
             var retail2FeedBefore = await ns.ListAsync(retail2Id, Roles.Retail, null);
             Assert.Single(retail1Feed.Items);
-            Assert.Equal("/retail/requests", retail1Feed.Items[0].Route);
+            Assert.Equal("/retail/queries", retail1Feed.Items[0].Route);
             Assert.Equal(1, retail1Feed.UnreadCount);
             Assert.Equal(1, retail2FeedBefore.UnreadCount);
 
@@ -193,7 +193,7 @@ internal static class NotificationChecks
             var ns = MakeNotifService(s);
             var billing = new BillingService(s, s, ns);
             var ops = new OperationsService(s, s, new NoopDocuments(), s, ns);
-            var portal = new CustomerPortalService(s, s, s, s, billing, ops, new StubPasswordService(), ns);
+            var portal = new CustomerPortalService(s, s, s, billing, ops, new StubPasswordService());
 
             await billing.CreateAsync(accountId, null, billingActorId);
             Assert.True(custASub.Reader.TryRead(out _));
@@ -266,6 +266,41 @@ internal static class NotificationChecks
             // Retail #2 still has unread items unaffected by Retail #1 or Customer A
             var retail2FeedFinal = await ns.ListAsync(retail2Id, Roles.Retail, null);
             Assert.True(retail2FeedFinal.UnreadCount >= 4);
+        }
+
+        // 5b. Retail/Admin customer creation (with and without auto-generated portal login) notifies Admin (/admin/customers)
+        await using (var adminSub = hub.Subscribe(Roles.Admin, null, actorId: adminId))
+        {
+            using (var db = createContext())
+            {
+                var s = new EfNexusStore(db);
+                var ns = MakeNotifService(s);
+                var ops = new OperationsService(s, s, new NoopDocuments(), s, ns, s, new StubPasswordService());
+
+                var withLogin = await ops.CreateCustomerAsync(new(
+                    "Notif Auto Login",
+                    "0909888777",
+                    "88 Counter Lane",
+                    "101",
+                    CreatePortalLogin: true));
+
+                Assert.Equal("notif.auto.login", withLogin.PortalUsername);
+                Assert.False(string.IsNullOrWhiteSpace(withLogin.TemporaryPassword));
+                Assert.True(adminSub.Reader.TryRead(out var withLoginAdminEvt));
+                Assert.Equal("/admin/customers", withLoginAdminEvt.Route);
+                Assert.Contains("Notif Auto Login", withLoginAdminEvt.Body);
+                Assert.Contains("@notif.auto.login", withLoginAdminEvt.Body);
+
+                await ops.CreateCustomerAsync(new(
+                    "Notif Retail Created",
+                    "0909777666",
+                    "99 Counter St",
+                    "101"));
+
+                Assert.True(adminSub.Reader.TryRead(out var createdAdminEvt));
+                Assert.Equal("/admin/customers", createdAdminEvt.Route);
+                Assert.Contains("Notif Retail Created", createdAdminEvt.Body);
+            }
         }
 
         // 6. Verify per-actor SSE subscription cap (evicts oldest) and DisconnectActor immediate revocation

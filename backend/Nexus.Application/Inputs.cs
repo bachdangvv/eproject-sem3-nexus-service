@@ -38,7 +38,8 @@ public sealed record CustomerInput(
     [property: EmailAddress, StringLength(160)] string? Email = null,
     [property: StringLength(120)] string? ContactPerson = null,
     [property: StringLength(40)] string? CustomerType = null,
-    [property: RegularExpression("^(ACTIVE|SUSPENDED)$")] string? Status = null);
+    [property: RegularExpression("^(ACTIVE|SUSPENDED)$")] string? Status = null,
+    bool CreatePortalLogin = false);
 
 public sealed record PlanInput(
     [property: Required, StringLength(100)] string Name,
@@ -210,17 +211,9 @@ public sealed record AnswerQueryInput(
     [property: Required, StringLength(2000)] string Answer,
     bool IsFaq = false);
 
-public sealed record RegisterCustomerInput(
-    [property: Required, StringLength(120)] string Name,
-    [property: Required, RegularExpression(@"^\+?[0-9]{7,15}$")] string Phone,
-    [property: Required, StringLength(240)] string Address,
-    [property: Required, RegularExpression("^[0-9]{3}$")] string CityCode,
-    [property: Required, RegularExpression("^[a-zA-Z0-9._-]{3,40}$")] string Username,
-    [property: Required, StringLength(128, MinimumLength = 12)] string Password,
-    [property: EmailAddress, StringLength(160)] string? Email = null,
-    [property: StringLength(120)] string? ContactPerson = null,
-    [property: StringLength(32)] string? TaxId = null,
-    [property: StringLength(40)] string? CustomerType = null);
+public sealed record ChangeCustomerPasswordInput(
+    [property: Required, StringLength(128)] string CurrentPassword,
+    [property: Required, StringLength(128, MinimumLength = 12)] string NewPassword);
 
 public sealed record CustomerProfileInput(
     [property: Required, StringLength(120)] string Name,
@@ -231,14 +224,6 @@ public sealed record CustomerProfileInput(
     [property: StringLength(120)] string? ContactPerson = null,
     [property: StringLength(32)] string? TaxId = null,
     [property: StringLength(40)] string? CustomerType = null);
-
-public sealed record CustomerRequestInput(
-    [property: Range(1, int.MaxValue)] int PlanId,
-    bool HasNexusLandline,
-    [property: Range(1, 10000)] int? ConnectionCount = 1,
-    [property: StringLength(240)] string? Address = null,
-    [property: RegularExpression("^[0-9]{3}$")] string? CityCode = null,
-    [property: Range(1, int.MaxValue)] int? RequestedProductId = null);
 
 public sealed record CustomerPaymentInput(
     [property: Range(1, long.MaxValue)] long? InvoiceId = null,

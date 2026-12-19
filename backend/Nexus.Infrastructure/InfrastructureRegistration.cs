@@ -65,6 +65,71 @@ public static class InfrastructureRegistration
         }
         db.InitializeLegacyDeposits();
         db.InitializeLegacyAdvances();
+        var legacyEmployees = db.Employees.Where(e => e.SecurityStamp == "").ToList();
+        if (legacyEmployees.Count > 0)
+        {
+            foreach (var employee in legacyEmployees)
+                employee.SecurityStamp = Guid.NewGuid().ToString("N");
+            db.SaveChanges();
+        }
+        // Normalize whitespace/casing on legacy CustomerType values and backfill legacy CUS-000001 to Individual.
+        var customersToClean = db.Customers
+            .Where(c =>
+                (c.Id == 1 && c.CustomerType == null) ||
+                (c.CustomerType != null &&
+                 c.CustomerType != CustomerTypes.Individual &&
+                 c.CustomerType != CustomerTypes.Corporate &&
+                 c.CustomerType != CustomerTypes.Enterprise &&
+                 c.CustomerType != CustomerTypes.Government))
+            .ToList();
+        if (customersToClean.Count > 0)
+        {
+            var customerChanged = false;
+            var pendingIndividualPhones = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var customer in customersToClean)
+            {
+                if (customer.CustomerType is null) continue;
+                var trimmed = customer.CustomerType.Trim();
+                var canonical = trimmed.Length == 0
+                    ? null
+                    : CustomerTypes.TryCanonicalize(trimmed) ?? trimmed;
+                if (canonical == customer.CustomerType) continue;
+
+                if (canonical == CustomerTypes.Individual)
+                {
+                    var phoneTaken = pendingIndividualPhones.Contains(customer.Phone) ||
+                        db.Customers.Any(other =>
+                            other.Id != customer.Id &&
+                            other.Phone == customer.Phone &&
+                            other.CustomerType != null &&
+                            other.CustomerType.ToUpper() == "INDIVIDUAL");
+                    if (phoneTaken) continue;
+                    pendingIndividualPhones.Add(customer.Phone);
+                }
+
+                customer.CustomerType = canonical;
+                customerChanged = true;
+            }
+
+            var firstCustomer = customersToClean.FirstOrDefault(c => c.Id == 1);
+            if (firstCustomer is not null && firstCustomer.CustomerType is null)
+            {
+                var phoneTaken = pendingIndividualPhones.Contains(firstCustomer.Phone) ||
+                    db.Customers.Any(other =>
+                        other.Id != firstCustomer.Id &&
+                        other.Phone == firstCustomer.Phone &&
+                        other.CustomerType != null &&
+                        other.CustomerType.ToUpper() == "INDIVIDUAL");
+                if (!phoneTaken)
+                {
+                    firstCustomer.CustomerType = CustomerTypes.Individual;
+                    customerChanged = true;
+                }
+            }
+
+            if (customerChanged)
+                db.SaveChanges();
+        }
         var hasNonDemoAdmin = db.Employees.Any(e => e.Role == Roles.Admin && (!seedDemoData || e.Username != "admin.demo"));
         if (string.IsNullOrEmpty(initialPassword) || hasNonDemoAdmin || db.Employees.Any(e => e.Username == "admin")) return;
 

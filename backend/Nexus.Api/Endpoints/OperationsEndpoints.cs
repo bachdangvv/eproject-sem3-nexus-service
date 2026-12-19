@@ -34,11 +34,34 @@ public static class OperationsEndpoints
             Results.Json(await service.CreateCustomerAsync(input), statusCode: 201));
         customers.MapPut("/{id:int}", (int id, CustomerInput input, OperationsService service) =>
             service.UpdateCustomerAsync(id, input));
+        customers.MapPost("/{id:int}/portal-login", async (int id, OperationsService service) =>
+            Results.Json(await service.ProvisionCustomerPortalLoginAsync(id), statusCode: 201));
+        customers.MapPost("/{id:int}/portal-login/reset-password", async (
+            int id,
+            OperationsService service,
+            INotificationStream stream,
+            IPushTokenStore pushTokenStore,
+            ClaimsPrincipal actor,
+            CancellationToken cancellationToken) =>
+        {
+            var role = actor.FindFirstValue(ClaimTypes.Role) ?? "";
+            var result = await service.ResetCustomerPortalPasswordAsync(id, role);
+            stream.DisconnectActor(result.EmployeeId);
+            await pushTokenStore.RemoveAllTokensForEmployeeAsync(result.EmployeeId, cancellationToken);
+            return Results.Ok(result.Login);
+        });
         retail.MapGet("/requests", (OperationsService service) => service.PendingRequestsAsync());
         retail.MapPost("/requests", async (RequestInput input, OperationsService service, ClaimsPrincipal actor) =>
             Results.Json(await service.CreateRequestAsync(input, ActorId(actor)), statusCode: 201));
+        retail.MapDelete("/requests/{id:int}", async (int id, OperationsService service) =>
+        {
+            await service.DeletePendingRequestAsync(id);
+            return Results.NoContent();
+        });
         retail.MapPost("/requests/{id:int}/confirm", async (int id, OperationsService service, ClaimsPrincipal actor) =>
             CreatedOrExisting(await service.ConfirmAsync(id, ActorId(actor))));
+        retail.MapPost("/orders", async (RequestInput input, OperationsService service, ClaimsPrincipal actor) =>
+            Results.Json(await service.CreateAndConfirmOrderAsync(input, ActorId(actor)), statusCode: 201));
         retail.MapPost("/orders/{code}/cancel", (string code, CancelOrderInput input, OperationsService service, ClaimsPrincipal actor) =>
             service.CancelOrderAsync(code, input, ActorId(actor)));
         retail.MapPost("/orders/{code}/feedback", async (string code, FeedbackInput input, OperationsService service, ClaimsPrincipal actor) =>

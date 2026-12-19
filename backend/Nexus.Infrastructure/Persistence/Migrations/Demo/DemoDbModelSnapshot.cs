@@ -293,6 +293,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
 
                     b.HasIndex("Phone");
 
+                    b.HasIndex(new[] { "Phone" }, "IX_Customers_Phone_Individual")
+                        .IsUnique()
+                        .HasFilter("\"CustomerType\" = 'Individual'");
+
                     b.ToTable("Customers");
                 });
 
@@ -517,6 +521,9 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("PasswordChangedByUser")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(512)
@@ -528,6 +535,12 @@ namespace Nexus.Infrastructure.Persistence.Migrations.Demo
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Username")

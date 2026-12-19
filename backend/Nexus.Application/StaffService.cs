@@ -5,11 +5,18 @@ namespace Nexus.Application;
 /// <summary>Projected user account DTO omitting credential hashes.</summary>
 public sealed record EmployeeView(int Id, string Username, string DisplayName, string Role, bool Active, int? RetailShopId, int? CustomerId = null);
 
+/// <summary>Internal authentication/session-refresh outcome carrying the current security stamp without exposing it in JSON DTOs.</summary>
+public sealed record AuthenticatedEmployee(EmployeeView Employee, string SecurityStamp);
+
 /// <summary>Application service managing login authentication, staff creation, updates, and soft deactivation.</summary>
 public sealed class StaffService(IStaffStore store, IPasswordService passwords)
 {
     /// <summary>Authenticates active staff or customer portal credentials.</summary>
-    public async Task<EmployeeView> AuthenticateAsync(LoginInput input)
+    public async Task<EmployeeView> AuthenticateAsync(LoginInput input) =>
+        (await AuthenticateSessionAsync(input)).Employee;
+
+    /// <summary>Authenticates active staff or customer portal credentials and returns the session security stamp.</summary>
+    public async Task<AuthenticatedEmployee> AuthenticateSessionAsync(LoginInput input)
     {
         var user = await store.FindEmployeeAsync(input.Username.Trim().ToLowerInvariant());
         if (user is null || !passwords.Verify(user, input.Password))
@@ -26,7 +33,7 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
         if (isCustomer && (!user.CustomerId.HasValue || user.Customer is null || user.Customer.IsSuspended))
             throw new UseCaseException(UseCaseFailure.Forbidden, "Customer account is suspended.");
 
-        return ToView(user);
+        return new AuthenticatedEmployee(ToView(user), user.SecurityStamp);
     }
 
     public async Task<IReadOnlyList<EmployeeView>> EmployeesAsync() =>
@@ -57,6 +64,7 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
             Role = input.Role,
             PasswordHash = "",
             Active = true,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
             RetailShopId = input.RetailShopId
         };
         const string duplicate = "That username already exists.";
@@ -74,7 +82,11 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
         return ToView(user);
     }
 
-    public async Task<EmployeeView> UpdateAsync(int id, EmployeeUpdateInput input, int? actorId = null)
+    public async Task<EmployeeView> UpdateAsync(int id, EmployeeUpdateInput input, int? actorId = null) =>
+        (await UpdateSessionAsync(id, input, actorId)).Employee;
+
+    /// <summary>Updates an employee account, rotating SecurityStamp on password, active-status, or role changes.</summary>
+    public async Task<AuthenticatedEmployee> UpdateSessionAsync(int id, EmployeeUpdateInput input, int? actorId = null)
     {
         var user = await store.FindTrackedEmployeeByIdAsync(id)
             ?? throw new UseCaseException(UseCaseFailure.NotFound, "Employee not found.");
@@ -97,6 +109,7 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
         if (user.Active && user.Role == Roles.Admin && input.Role != Roles.Admin && await store.CountActiveAdminsAsync() <= 1)
             throw new UseCaseException(UseCaseFailure.Conflict, "Cannot change the role of the last active administrator.");
 
+        var activeChanged = input.Active is { } targetActive && targetActive != user.Active;
         if (input.Active is { } active)
         {
             if (!active)
@@ -115,19 +128,31 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
         if (input.Password is not null && string.IsNullOrWhiteSpace(input.Password))
             throw new UseCaseException(UseCaseFailure.InvalidInput, "Password cannot be blank.");
 
+        var roleChanged = !string.Equals(user.Role, input.Role, StringComparison.Ordinal);
+        var passwordChanged = !string.IsNullOrWhiteSpace(input.Password);
+
         user.DisplayName = input.DisplayName.Trim();
         user.Role = input.Role;
         user.RetailShopId = input.RetailShopId;
-        if (!string.IsNullOrWhiteSpace(input.Password))
+        if (passwordChanged)
         {
-            user.PasswordHash = passwords.Hash(user, input.Password);
+            user.PasswordHash = passwords.Hash(user, input.Password!);
+            if (user.Role == Roles.Customer)
+            {
+                user.PasswordChangedByUser = false;
+            }
+        }
+
+        if (activeChanged || roleChanged || passwordChanged)
+        {
+            user.SecurityStamp = Guid.NewGuid().ToString("N");
         }
 
         await store.SaveChangesAsync();
-        return ToView(user);
+        return new AuthenticatedEmployee(ToView(user), user.SecurityStamp);
     }
 
-    /// <summary>Soft-deactivates a staff account while preventing self-deactivation or removing the last active Admin.</summary>
+    /// <summary>Soft-deactivates a staff or customer account while preventing self-deactivation or removing the last active Admin.</summary>
     public async Task<EmployeeView> DeactivateAsync(int id, int actorId)
     {
         var user = await store.FindTrackedEmployeeByIdAsync(id)
@@ -140,6 +165,7 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
             throw new UseCaseException(UseCaseFailure.Conflict, "Cannot deactivate the last active administrator.");
 
         user.Active = false;
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
         await store.SaveChangesAsync();
         return ToView(user);
     }

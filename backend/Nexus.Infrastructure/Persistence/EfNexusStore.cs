@@ -1,4 +1,6 @@
+using System.Data;
 using System.Globalization;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Nexus.Application;
 using Nexus.Domain;
@@ -14,6 +16,29 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
 
     public Task<Employee?> FindTrackedEmployeeByIdAsync(int id) =>
         db.Employees.FindAsync(id).AsTask();
+
+    public Task<Employee?> FindCustomerLoginAsync(int customerId) =>
+        db.Employees.AsNoTracking()
+            .SingleOrDefaultAsync(employee => employee.CustomerId == customerId && employee.Role == Roles.Customer);
+
+    public Task<Employee?> FindTrackedCustomerLoginAsync(int customerId) =>
+        db.Employees
+            .SingleOrDefaultAsync(employee => employee.CustomerId == customerId && employee.Role == Roles.Customer);
+
+    public async Task<IReadOnlyDictionary<int, CustomerPortalLoginStatus>> ListCustomerPortalLoginsAsync(IReadOnlyCollection<int> customerIds)
+    {
+        if (customerIds.Count == 0)
+            return new Dictionary<int, CustomerPortalLoginStatus>();
+
+        return await db.Employees.AsNoTracking()
+            .Where(employee =>
+                employee.CustomerId != null &&
+                employee.Role == Roles.Customer &&
+                customerIds.Contains(employee.CustomerId.Value))
+            .ToDictionaryAsync(
+                employee => employee.CustomerId!.Value,
+                employee => new CustomerPortalLoginStatus(employee.Username, employee.PasswordChangedByUser));
+    }
 
     public async Task<IReadOnlyList<Employee>> ListEmployeesAsync() =>
         await db.Employees.AsNoTracking().OrderBy(employee => employee.Username).ToListAsync();
@@ -57,6 +82,13 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
 
     public Task<Customer?> FindCustomerAsync(int id) => db.Customers.FindAsync(id).AsTask();
 
+    public Task<bool> IndividualPhoneExistsAsync(string phone, int? excludeCustomerId = null) =>
+        db.Customers.AsNoTracking().AnyAsync(customer =>
+            customer.Phone == phone &&
+            customer.CustomerType != null &&
+            customer.CustomerType.ToUpper() == "INDIVIDUAL" &&
+            (!excludeCustomerId.HasValue || customer.Id != excludeCustomerId.Value));
+
     public Task<Employee?> FindEmployeeByIdAsync(int id) =>
         db.Employees.AsNoTracking().SingleOrDefaultAsync(employee => employee.Id == id);
 
@@ -65,6 +97,12 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             .Include(request => request.Customer).Include(request => request.Plan)
             .Include(request => request.RequestedProduct)
             .OrderByDescending(request => request.Id).Take(100).ToListAsync();
+
+    public Task<int?> FindRequestProductIdAsync(int id) =>
+        db.Requests.AsNoTracking()
+            .Where(request => request.Id == id)
+            .Select(request => request.RequestedProductId)
+            .SingleOrDefaultAsync();
 
     public Task<ServiceRequest?> FindRequestForConfirmationAsync(int id) =>
         db.Requests.AsSplitQuery()
@@ -102,56 +140,6 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             order.Connection.Id == connectionId &&
             order.Connection.Type == type &&
             order.Connection.CityCode == city);
-    }
-
-    public async Task<PublicTrackProjection?> FindPublicOrderTrackAsync(OrderNumber number)
-    {
-        var row = await db.Orders.AsNoTracking()
-            .Where(o => o.Id == number.Serial && o.Request.Type == number.Type)
-            .Select(o => new
-            {
-                o.Id,
-                o.Request.Type,
-                o.Status,
-                o.Request.CityCode,
-                ConnId = o.Connection != null ? (long?)o.Connection.Id : null,
-                ConnType = o.Connection != null ? o.Connection.Type : null,
-                ConnCity = o.Connection != null ? o.Connection.CityCode : null,
-                ConnStatus = o.Connection != null ? o.Connection.Status : null
-            })
-            .SingleOrDefaultAsync();
-        if (row is null) return null;
-        var accountId = row.ConnId is { } cid ? $"{row.ConnType}{row.ConnCity}{cid:D12}" : null;
-        return new PublicTrackProjection(new OrderNumber(row.Type, row.Id).ToString(), row.Type, row.Status, row.CityCode, accountId, row.ConnStatus);
-    }
-
-    public async Task<PublicTrackProjection?> FindPublicAccountTrackAsync(string accountId)
-    {
-        if (!TryParseAccountId(accountId, out var type, out var city, out var connectionId))
-            return null;
-
-        var row = await db.Orders.AsNoTracking()
-            .Where(o =>
-                o.Request.Type == type &&
-                o.Connection != null &&
-                o.Connection.Id == connectionId &&
-                o.Connection.Type == type &&
-                o.Connection.CityCode == city)
-            .Select(o => new
-            {
-                o.Id,
-                o.Request.Type,
-                o.Status,
-                o.Request.CityCode,
-                ConnId = o.Connection!.Id,
-                ConnType = o.Connection.Type,
-                ConnCity = o.Connection.CityCode,
-                ConnStatus = o.Connection.Status
-            })
-            .SingleOrDefaultAsync();
-        if (row is null) return null;
-        var formattedAccount = $"{row.ConnType}{row.ConnCity}{row.ConnId:D12}";
-        return new PublicTrackProjection(new OrderNumber(row.Type, row.Id).ToString(), row.Type, row.Status, row.CityCode, formattedAccount, row.ConnStatus);
     }
 
     public Task<ServiceOrder?> ReadOrderByRequestAsync(int requestId) =>
@@ -688,6 +676,7 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     public void Add(Product product) => db.Products.Add(product);
     public void Add(Customer customer) => db.Customers.Add(customer);
     public void Add(ServiceRequest request) => db.Requests.Add(request);
+    public void Remove(ServiceRequest request) => db.Requests.Remove(request);
     public void Add(ServiceOrder order) => db.Orders.Add(order);
     public void Add(ServiceFeedback feedback) => db.Feedback.Add(feedback);
     public void Add(Invoice invoice) => db.Invoices.Add(invoice);
@@ -908,6 +897,128 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
                 o.Status != OrderStatus.Cancelled)
             .ToListAsync();
 
+    public async Task<IReadOnlyList<ServiceRequest>> ListPendingRequestsWithEquipmentAsync() =>
+        await db.Requests.AsNoTracking()
+            .Where(r => !r.Confirmed && r.Order == null && r.RequestedProductId != null)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<CommittedEquipmentRow>> ListCommittedEquipmentRowsAsync() =>
+        await db.Requests.AsNoTracking()
+            .Where(r =>
+                (!r.Confirmed && r.Order == null && r.RequestedProductId != null) ||
+                (r.Order != null &&
+                 r.Order.Connection == null &&
+                 r.Order.Status != OrderStatus.Connected &&
+                 r.Order.Status != OrderStatus.NotFeasible &&
+                 r.Order.Status != OrderStatus.Cancelled))
+            .Select(r => new CommittedEquipmentRow(
+                r.Id,
+                r.ConnectionCount,
+                r.RequestedProductId,
+                r.Order != null
+                    ? r.Order.SurveyReports
+                        .Where(s => s.Decision == "Approved")
+                        .OrderByDescending(s => s.Version)
+                        .Select(s => s.RecommendedProductId)
+                        .FirstOrDefault()
+                    : null,
+                r.Order != null && r.Order.SurveyReports.Any(s => s.Decision == "Approved")))
+            .ToListAsync();
+
+    public Task<T> ExecuteInStockTransactionAsync<T>(int? productId, Func<Task<T>> action)
+    {
+        if (db.Database.CurrentTransaction is not null)
+            return ExecuteLockedInsideCurrentTransactionAsync(productId, action);
+
+        var attempt = 0;
+        return db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            if (attempt++ > 0)
+                db.ChangeTracker.Clear();
+
+            if (db.Database.IsSqlite())
+            {
+                var connection = (SqliteConnection)db.Database.GetDbConnection();
+                var openedHere = connection.State != ConnectionState.Open;
+                if (openedHere)
+                    await db.Database.OpenConnectionAsync();
+
+                try
+                {
+                    await using var sqliteTx = connection.BeginTransaction(IsolationLevel.Serializable, deferred: false);
+                    await db.Database.UseTransactionAsync(sqliteTx);
+                    try
+                    {
+                        await ReloadTrackedProductIfUnchangedAsync(productId);
+                        var result = await action();
+                        await sqliteTx.CommitAsync();
+                        return result;
+                    }
+                    catch
+                    {
+                        if (sqliteTx.Connection is not null)
+                        {
+                            try { await sqliteTx.RollbackAsync(); }
+                            catch { /* preserve original failure */ }
+                        }
+                        throw;
+                    }
+                    finally
+                    {
+                        await db.Database.UseTransactionAsync(null);
+                    }
+                }
+                finally
+                {
+                    if (openedHere)
+                        await db.Database.CloseConnectionAsync();
+                }
+            }
+
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            try
+            {
+                await AcquireSqlServerProductLockAsync(productId);
+                await ReloadTrackedProductIfUnchangedAsync(productId);
+                var result = await action();
+                await transaction.CommitAsync();
+                return result;
+            }
+            catch
+            {
+                try { await transaction.RollbackAsync(); }
+                catch { /* preserve original failure */ }
+                throw;
+            }
+        });
+    }
+
+    private async Task<T> ExecuteLockedInsideCurrentTransactionAsync<T>(int? productId, Func<Task<T>> action)
+    {
+        await AcquireSqlServerProductLockAsync(productId);
+        await ReloadTrackedProductIfUnchangedAsync(productId);
+        return await action();
+    }
+
+    private async Task AcquireSqlServerProductLockAsync(int? productId)
+    {
+        if (productId.HasValue && db.Database.IsSqlServer())
+        {
+            _ = await db.Database
+                .SqlQuery<int>($"SELECT Id AS Value FROM Products WITH (UPDLOCK, ROWLOCK) WHERE Id = {productId.Value}")
+                .ToListAsync();
+        }
+    }
+
+    private async Task ReloadTrackedProductIfUnchangedAsync(int? productId)
+    {
+        if (!productId.HasValue) return;
+        var tracked = db.ChangeTracker.Entries<Product>()
+            .FirstOrDefault(e => e.Entity.Id == productId.Value && e.State == EntityState.Unchanged);
+        if (tracked is not null)
+            await tracked.ReloadAsync();
+    }
+
     public async Task<Dictionary<int, int>> GetProductAllocatedCountsAsync()
     {
         var assignedCounts = await db.EquipmentAssignments
@@ -1039,16 +1150,6 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
         return query.Include(employee => employee.Customer)
             .SingleOrDefaultAsync(employee => employee.Id == employeeId);
     }
-
-    public async Task<IReadOnlyList<ServiceRequest>> ListCustomerRequestsAsync(int customerId) =>
-        await db.Requests.AsNoTracking()
-            .Where(request => request.CustomerId == customerId)
-            .Include(request => request.Customer)
-            .Include(request => request.Plan)
-            .Include(request => request.RequestedProduct)
-            .OrderByDescending(request => request.Id)
-            .Take(100)
-            .ToListAsync();
 
     public async Task<IReadOnlyList<ServiceOrder>> ListCustomerOrdersAsync(int customerId) =>
         await Orders().AsNoTracking()

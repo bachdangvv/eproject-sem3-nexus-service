@@ -2,12 +2,24 @@ using Nexus.Domain;
 
 namespace Nexus.Application;
 
+public sealed record CustomerPortalLoginStatus(string Username, bool PasswordChangedByUser);
+
+public sealed record CommittedEquipmentRow(
+    int RequestId,
+    int ConnectionCount,
+    int? RequestedProductId,
+    int? ApprovedRecommendedProductId,
+    bool HasApprovedSurvey);
+
 /// <summary>Persistence port for staff authentication and employee administration.</summary>
 public interface IStaffStore
 {
     Task<Employee?> FindEmployeeAsync(string username);
     Task<Employee?> FindEmployeeByIdAsync(int id);
     Task<Employee?> FindTrackedEmployeeByIdAsync(int id);
+    Task<Employee?> FindCustomerLoginAsync(int customerId);
+    Task<Employee?> FindTrackedCustomerLoginAsync(int customerId);
+    Task<IReadOnlyDictionary<int, CustomerPortalLoginStatus>> ListCustomerPortalLoginsAsync(IReadOnlyCollection<int> customerIds);
     Task<IReadOnlyList<Employee>> ListEmployeesAsync();
     Task<int> CountActiveAdminsAsync();
     Task<RetailShop?> FindRetailShopAsync(int id);
@@ -43,15 +55,15 @@ public interface IOperationsStore
     Task<IReadOnlyList<Customer>> SearchCustomersAsync(int? id, string term);
     Task<PagedResult<Customer>> SearchCustomersPagedAsync(int? id, string term, int page, int pageSize);
     Task<Customer?> FindCustomerAsync(int id);
+    Task<bool> IndividualPhoneExistsAsync(string phone, int? excludeCustomerId = null);
     Task<Employee?> FindEmployeeByIdAsync(int id);
     Task<IReadOnlyList<ServiceRequest>> ListPendingRequestsAsync();
+    Task<int?> FindRequestProductIdAsync(int id);
     Task<ServiceRequest?> FindRequestForConfirmationAsync(int id);
     Task<IReadOnlyList<ServiceOrder>> ListOrdersAsync(OrderNumber? number, OrderStatus? status);
     Task<PagedResult<ServiceOrder>> ListOrdersPagedAsync(OrderNumber? number, OrderStatus? status, int page, int pageSize);
     Task<ServiceOrder?> FindOrderAsync(OrderNumber number);
     Task<ServiceOrder?> FindOrderByAccountIdAsync(string accountId);
-    Task<PublicTrackProjection?> FindPublicOrderTrackAsync(OrderNumber number);
-    Task<PublicTrackProjection?> FindPublicAccountTrackAsync(string accountId);
     Task<ServiceOrder?> ReadOrderByRequestAsync(int requestId);
     Task<ServiceOrder?> ReadOrderByIdAsync(long orderId);
     Task<IReadOnlyList<OrderEvent>> ReadHistoryAsync(long orderId);
@@ -106,19 +118,12 @@ public interface IOperationsStore
 
     void Add(Customer customer);
     void Add(ServiceRequest request);
+    void Remove(ServiceRequest request);
     void Add(ServiceOrder order);
     void Add(ServiceFeedback feedback);
+    Task<T> ExecuteInStockTransactionAsync<T>(int? productId, Func<Task<T>> action);
     Task SaveChangesAsync();
 }
-
-/// <summary>Zero-PII tracking projection for anonymous public order/account lookup.</summary>
-public sealed record PublicTrackProjection(
-    string OrderCode,
-    string ServiceTypeCode,
-    OrderStatus OrderStatus,
-    string CityCode,
-    string? AccountId,
-    string? ConnectionStatus);
 
 /// <summary>Persistence port for retail shops, vendors, purchase orders, vendor payments, and equipment incidents.</summary>
 public interface IInventoryStore
@@ -146,6 +151,9 @@ public interface IInventoryStore
     Task<int> CountPendingFeasibleOrdersNeedingConnectionAsync();
     Task<Dictionary<int, int>> GetProductAllocatedCountsAsync();
     Task<IReadOnlyList<ServiceOrder>> ListActivePreConnectionOrdersWithEquipmentAsync();
+    Task<IReadOnlyList<ServiceRequest>> ListPendingRequestsWithEquipmentAsync();
+    Task<IReadOnlyList<CommittedEquipmentRow>> ListCommittedEquipmentRowsAsync();
+    Task<T> ExecuteInStockTransactionAsync<T>(int? productId, Func<Task<T>> action);
     Task<IReadOnlyList<EquipmentIncident>> ListIncidentsAsync(bool? settled);
     Task<EquipmentIncident?> FindIncidentAsync(int id);
     Task<Connection?> FindConnectionAsync(long connectionId);
@@ -164,20 +172,16 @@ public interface IInventoryStore
     Task SaveChangesAsync();
 }
 
-/// <summary>Persistence port for customer self-registration and owner-scoped portal operations.</summary>
+/// <summary>Persistence port for owner-scoped Customer Portal operations.</summary>
 public interface ICustomerPortalStore
 {
     Task<Employee?> FindEmployeeWithCustomerAsync(int employeeId, bool tracking = false);
-    Task<IReadOnlyList<ServiceRequest>> ListCustomerRequestsAsync(int customerId);
     Task<IReadOnlyList<ServiceOrder>> ListCustomerOrdersAsync(int customerId);
     Task<ServiceOrder?> FindCustomerOrderAsync(int customerId, OrderNumber number);
     Task<IReadOnlyList<ServiceOrder>> ListCustomerConnectionsAsync(int customerId);
     Task<IReadOnlyList<ServiceOrder>> ListCustomerBillingOrdersAsync(int customerId);
     Task<IReadOnlyList<PlanChangeRequest>> ListCustomerPlanChangesAsync(int customerId);
     Task<Invoice?> FindInvoiceForConnectionAsync(long connectionId, long invoiceId);
-    void Add(Customer customer);
-    void Add(Employee employee);
-    void Add(ServiceRequest request);
     void Add(ServiceFeedback feedback);
     Task SaveChangesAsync();
 }

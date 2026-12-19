@@ -64,6 +64,14 @@ public sealed record EquipmentStockView(
 
 public sealed record EquipmentInventorySummaryView(int PendingFeasibleOrders);
 
+/// <summary>Public/Retail equipment catalog option exposing boolean stock availability without revealing raw warehouse counts.</summary>
+public sealed record PublicEquipmentView(
+    int Id,
+    string Name,
+    string Description,
+    decimal ReplacementPrice,
+    bool InStock);
+
 /// <summary>Stock vs. active order demand projection for Admin procurement planning (spec: order equipment based on orders received).</summary>
 public sealed record EquipmentDemandView(
     int ProductId,
@@ -444,38 +452,86 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
     public async Task<EquipmentInventorySummaryView> EquipmentSummaryAsync() =>
         new(await store.CountPendingFeasibleOrdersNeedingConnectionAsync());
 
-    /// <summary>Computes per-SKU equipment demand from active pre-activation orders against current stock and open Purchase Orders.</summary>
-    public async Task<IReadOnlyList<EquipmentDemandView>> EquipmentDemandAsync()
+    /// <summary>Computes per-SKU committed equipment quantities and counts across unconfirmed requests and active pre-connection orders in a single snapshot.</summary>
+    internal static async Task<(Dictionary<int, int> Quantities, Dictionary<int, int> Counts)> ComputeCommittedEquipmentAsync(
+        IInventoryStore store,
+        int? excludeRequestId = null)
     {
-        var products = await store.ListEquipmentProductsAsync();
-        var activeOrders = await store.ListActivePreConnectionOrdersWithEquipmentAsync();
-        var openPos = await store.ListPurchaseOrdersAsync("Ordered");
+        var rows = await store.ListCommittedEquipmentRowsAsync();
 
         var committedQtyByProduct = new Dictionary<int, int>();
         var committedOrdersByProduct = new Dictionary<int, int>();
 
-        foreach (var order in activeOrders)
+        foreach (var row in rows)
         {
-            var approvedSurvey = order.SurveyReports
-                .Where(r => r.Decision == "Approved")
-                .OrderByDescending(r => r.Version)
-                .FirstOrDefault();
+            if (excludeRequestId.HasValue && row.RequestId == excludeRequestId.Value)
+                continue;
 
-            var productId = approvedSurvey is not null
-                ? approvedSurvey.RecommendedProductId
-                : order.Request.RequestedProductId;
+            var productId = row.HasApprovedSurvey
+                ? row.ApprovedRecommendedProductId
+                : row.RequestedProductId;
             if (!productId.HasValue) continue;
 
-            var qty = Math.Max(1, order.Request.ConnectionCount);
+            var qty = Math.Max(1, row.ConnectionCount);
             committedQtyByProduct[productId.Value] = committedQtyByProduct.GetValueOrDefault(productId.Value, 0) + qty;
             committedOrdersByProduct[productId.Value] = committedOrdersByProduct.GetValueOrDefault(productId.Value, 0) + 1;
         }
+
+        return (committedQtyByProduct, committedOrdersByProduct);
+    }
+
+    /// <summary>Verifies that enough uncommitted stock remains (QuantityInStock - Committed >= requiredQuantity) before reserving or issuing equipment.</summary>
+    internal static async Task EnsureEquipmentAvailableAsync(
+        IInventoryStore? store,
+        Product product,
+        int requiredQuantity,
+        int? excludeRequestId = null)
+    {
+        if (store is null) return;
+        var (committedQtyByProduct, _) = await ComputeCommittedEquipmentAsync(store, excludeRequestId);
+        var committed = committedQtyByProduct.GetValueOrDefault(product.Id, 0);
+        var available = Math.Max(0, product.QuantityInStock - committed);
+        if (available <= 0)
+            throw new UseCaseException(UseCaseFailure.Conflict,
+                $"'{product.Name}' is currently out of stock.");
+        if (available < requiredQuantity)
+            throw new UseCaseException(UseCaseFailure.Conflict,
+                $"Insufficient available stock for '{product.Name}' for {requiredQuantity} line(s). Reduce the connection count or replenish stock.");
+    }
+
+    /// <summary>Lists active equipment with boolean InStock availability (QuantityInStock - Committed > 0), ordered with in-stock hardware first.</summary>
+    public async Task<IReadOnlyList<PublicEquipmentView>> PublicEquipmentAsync()
+    {
+        var products = await store.ListEquipmentProductsAsync();
+        var (committedQtyByProduct, _) = await ComputeCommittedEquipmentAsync(store);
+
+        return products
+            .Where(p => p.Active)
+            .Select(p =>
+            {
+                var committed = committedQtyByProduct.GetValueOrDefault(p.Id, 0);
+                var inStock = (p.QuantityInStock - committed) > 0;
+                return new PublicEquipmentView(p.Id, p.Name, p.Description, p.ReplacementPrice, inStock);
+            })
+            .OrderByDescending(x => x.InStock)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    /// <summary>Computes per-SKU equipment demand from active pre-activation orders and pending requests against current stock and open Purchase Orders.</summary>
+    public async Task<IReadOnlyList<EquipmentDemandView>> EquipmentDemandAsync()
+    {
+        var products = await store.ListEquipmentProductsAsync();
+        var (committedQtyByProduct, committedOrdersByProduct) = await ComputeCommittedEquipmentAsync(store);
+        var openPos = await store.ListPurchaseOrdersAsync("Ordered");
 
         var incomingByProduct = openPos
             .GroupBy(po => po.ProductId)
             .ToDictionary(g => g.Key, g => g.Sum(po => po.Quantity));
 
-        return products.Where(p => p.Active).Select(p =>
+        return products
+            .Where(p => p.Active || committedQtyByProduct.GetValueOrDefault(p.Id, 0) > 0)
+            .Select(p =>
         {
             var committed = committedQtyByProduct.GetValueOrDefault(p.Id, 0);
             var orderCount = committedOrdersByProduct.GetValueOrDefault(p.Id, 0);
@@ -669,105 +725,111 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
     public async Task<EquipmentAssignmentView> ReplaceEquipmentAsync(long assignmentId, ReplaceEquipmentInput input, int actorId)
     {
         ValidatePrice(input.ReplacementFee);
-        var oldAssignment = await store.FindEquipmentAssignmentAsync(assignmentId)
-            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Equipment assignment not found.");
-        if (oldAssignment.Status != "Assigned")
-            throw new UseCaseException(UseCaseFailure.Conflict, $"Only Assigned equipment can be replaced (current status: {oldAssignment.Status}).");
 
-        var newProduct = await catalog.FindProductAsync(input.NewProductId)
-            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Replacement equipment not found.");
-        if (!newProduct.Active)
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Replacement equipment product is inactive.");
-        if (newProduct.QuantityInStock < oldAssignment.Quantity)
-            throw new UseCaseException(UseCaseFailure.InvalidInput, $"Insufficient stock for replacement (required {oldAssignment.Quantity}, available {newProduct.QuantityInStock}).");
-
-        var newSerial = string.IsNullOrWhiteSpace(input.NewSerialNumber) ? null : input.NewSerialNumber.Trim().ToUpperInvariant();
-        if (newSerial is not null && await store.ActiveSerialExistsAsync(newSerial, oldAssignment.Id))
-            throw new UseCaseException(UseCaseFailure.Conflict, $"Equipment serial '{newSerial}' is already assigned to an active connection.");
-
-        var now = DateTime.UtcNow;
-        oldAssignment.Status = "Replaced";
-        oldAssignment.ReturnedAt = now;
-        oldAssignment.ReturnedById = actorId;
-        var noteText = input.Note?.Trim();
-        if (!string.IsNullOrWhiteSpace(noteText))
+        var newAssignmentId = await store.ExecuteInStockTransactionAsync(input.NewProductId, async () =>
         {
-            var combinedOldNote = string.IsNullOrWhiteSpace(oldAssignment.Note) ? noteText : $"{oldAssignment.Note} | Replaced: {noteText}";
-            oldAssignment.Note = TextGuard.Truncate(combinedOldNote, 500);
-        }
+            var oldAssignment = await store.FindEquipmentAssignmentAsync(assignmentId)
+                ?? throw new UseCaseException(UseCaseFailure.NotFound, "Equipment assignment not found.");
+            if (oldAssignment.Status != "Assigned")
+                throw new UseCaseException(UseCaseFailure.Conflict, $"Only Assigned equipment can be replaced (current status: {oldAssignment.Status}).");
 
-        if (input.RestockOld)
-        {
-            var oldProduct = await catalog.FindProductAsync(oldAssignment.ProductId);
-            if (oldProduct is not null)
+            var newProduct = await catalog.FindProductAsync(input.NewProductId)
+                ?? throw new UseCaseException(UseCaseFailure.NotFound, "Replacement equipment not found.");
+            if (!newProduct.Active)
+                throw new UseCaseException(UseCaseFailure.InvalidInput, "Replacement equipment product is inactive.");
+            await EnsureEquipmentAvailableAsync(store, newProduct, oldAssignment.Quantity);
+
+            var newSerial = string.IsNullOrWhiteSpace(input.NewSerialNumber) ? null : input.NewSerialNumber.Trim().ToUpperInvariant();
+            if (newSerial is not null && await store.ActiveSerialExistsAsync(newSerial, oldAssignment.Id))
+                throw new UseCaseException(UseCaseFailure.Conflict, $"Equipment serial '{newSerial}' is already assigned to an active connection.");
+
+            var now = DateTime.UtcNow;
+            oldAssignment.Status = "Replaced";
+            oldAssignment.ReturnedAt = now;
+            oldAssignment.ReturnedById = actorId;
+            var noteText = input.Note?.Trim();
+            if (!string.IsNullOrWhiteSpace(noteText))
             {
-                oldProduct.QuantityInStock += oldAssignment.Quantity;
-                store.Add(new StockMovement
-                {
-                    ProductId = oldProduct.Id,
-                    MovementType = "Return",
-                    QuantityDelta = oldAssignment.Quantity,
-                    QuantityAfter = oldProduct.QuantityInStock,
-                    ReferenceType = "Assignment",
-                    ReferenceId = $"ASG-{oldAssignment.Id}",
-                    SerialNumber = oldAssignment.SerialNumber,
-                    Note = $"Restocked replaced unit from {oldAssignment.Connection.AccountId}",
-                    ActorId = actorId,
-                    CreatedAt = now
-                });
+                var combinedOldNote = string.IsNullOrWhiteSpace(oldAssignment.Note) ? noteText : $"{oldAssignment.Note} | Replaced: {noteText}";
+                oldAssignment.Note = TextGuard.Truncate(combinedOldNote, 500);
             }
-        }
 
-        newProduct.QuantityInStock -= oldAssignment.Quantity;
-        var newAssignment = new EquipmentAssignment
-        {
-            ConnectionId = oldAssignment.ConnectionId,
-            ProductId = newProduct.Id,
-            SerialNumber = newSerial,
-            Quantity = oldAssignment.Quantity,
-            Status = "Assigned",
-            AssignedAt = now,
-            AssignedById = actorId,
-            Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Replaced assignment #{oldAssignment.Id}" : noteText, 500)
-        };
-        store.Add(newAssignment);
-        oldAssignment.Connection.AssignedProductId = newProduct.Id;
+            if (input.RestockOld)
+            {
+                var oldProduct = await catalog.FindProductAsync(oldAssignment.ProductId);
+                if (oldProduct is not null)
+                {
+                    oldProduct.QuantityInStock += oldAssignment.Quantity;
+                    store.Add(new StockMovement
+                    {
+                        ProductId = oldProduct.Id,
+                        MovementType = "Return",
+                        QuantityDelta = oldAssignment.Quantity,
+                        QuantityAfter = oldProduct.QuantityInStock,
+                        ReferenceType = "Assignment",
+                        ReferenceId = $"ASG-{oldAssignment.Id}",
+                        SerialNumber = oldAssignment.SerialNumber,
+                        Note = $"Restocked replaced unit from {oldAssignment.Connection.AccountId}",
+                        ActorId = actorId,
+                        CreatedAt = now
+                    });
+                }
+            }
 
-        store.Add(new StockMovement
-        {
-            ProductId = newProduct.Id,
-            MovementType = "ReplaceOut",
-            QuantityDelta = -oldAssignment.Quantity,
-            QuantityAfter = newProduct.QuantityInStock,
-            ReferenceType = "Connection",
-            ReferenceId = oldAssignment.Connection.AccountId,
-            SerialNumber = newSerial,
-            Note = TextGuard.Truncate($"Replacement issued for {oldAssignment.Connection.AccountId} (prev ASG-{oldAssignment.Id})", 500),
-            ActorId = actorId,
-            CreatedAt = now
-        });
-
-        if (input.ReplacementFee > 0m)
-        {
-            store.Add(new EquipmentIncident
+            newProduct.QuantityInStock -= oldAssignment.Quantity;
+            var newAssignment = new EquipmentAssignment
             {
                 ConnectionId = oldAssignment.ConnectionId,
                 ProductId = newProduct.Id,
-                IncidentDate = now,
-                Description = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Equipment replacement fee (ASG-{oldAssignment.Id})" : noteText, 500),
-                ReplacementFee = input.ReplacementFee,
-                RecordedById = actorId,
-                Settled = false
+                SerialNumber = newSerial,
+                Quantity = oldAssignment.Quantity,
+                Status = "Assigned",
+                AssignedAt = now,
+                AssignedById = actorId,
+                Note = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Replaced assignment #{oldAssignment.Id}" : noteText, 500)
+            };
+            store.Add(newAssignment);
+            oldAssignment.Connection.AssignedProductId = newProduct.Id;
+
+            store.Add(new StockMovement
+            {
+                ProductId = newProduct.Id,
+                MovementType = "ReplaceOut",
+                QuantityDelta = -oldAssignment.Quantity,
+                QuantityAfter = newProduct.QuantityInStock,
+                ReferenceType = "Connection",
+                ReferenceId = oldAssignment.Connection.AccountId,
+                SerialNumber = newSerial,
+                Note = TextGuard.Truncate($"Replacement issued for {oldAssignment.Connection.AccountId} (prev ASG-{oldAssignment.Id})", 500),
+                ActorId = actorId,
+                CreatedAt = now
             });
-        }
 
-        try { await store.SaveChangesAsync(); }
-        catch (StoreWriteException error) when (error.ConcurrentChange)
-        {
-            throw new UseCaseException(UseCaseFailure.Conflict, "Assignment or stock changed concurrently. Refresh and try again.");
-        }
+            if (input.ReplacementFee > 0m)
+            {
+                store.Add(new EquipmentIncident
+                {
+                    ConnectionId = oldAssignment.ConnectionId,
+                    ProductId = newProduct.Id,
+                    IncidentDate = now,
+                    Description = TextGuard.Truncate(string.IsNullOrWhiteSpace(noteText) ? $"Equipment replacement fee (ASG-{oldAssignment.Id})" : noteText, 500),
+                    ReplacementFee = input.ReplacementFee,
+                    RecordedById = actorId,
+                    Settled = false
+                });
+            }
 
-        var reloaded = await store.FindEquipmentAssignmentAsync(newAssignment.Id) ?? newAssignment;
+            try { await store.SaveChangesAsync(); }
+            catch (StoreWriteException error) when (error.ConcurrentChange)
+            {
+                throw new UseCaseException(UseCaseFailure.Conflict, "Assignment or stock changed concurrently. Refresh and try again.");
+            }
+
+            return newAssignment.Id;
+        });
+
+        var reloaded = await store.FindEquipmentAssignmentAsync(newAssignmentId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Equipment assignment not found.");
         return ToAssignmentView(reloaded);
     }
 

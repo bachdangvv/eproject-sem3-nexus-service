@@ -59,8 +59,10 @@ public sealed class BackendVerificationTests
             var city = new City { Code = "101", Name = "Check City" };
             var customer = new Customer { Name = "Legacy Check", SearchName = "LEGACY CHECK", Phone = "0900000091", Address = "Fixture", CityCode = "101", City = city, Status = "ACTIVE" };
             var plan = new ServicePlan { Name = "BB Check", Type = "B", Description = "Legacy billing fixture", Price = 225 };
-            db.AddRange(actor, city, customer);
+            db.AddRange(city, customer);
             db.SaveChanges();
+            db.Database.ExecuteSqlInterpolated($"INSERT INTO Employees (Username, DisplayName, Role, PasswordHash, Active) VALUES ({actor.Username}, {actor.DisplayName}, {actor.Role}, {actor.PasswordHash}, {true})");
+            actor.Id = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM Employees WHERE Username = {actor.Username}").Single();
             db.Database.ExecuteSqlInterpolated($"INSERT INTO Plans (Name, Type, Description, Price, Active, LocalCallRate, StdCallRate, MobileMsgRate, ValidityMonths) VALUES ({plan.Name}, {plan.Type}, {plan.Description}, {plan.Price}, {true}, {0m}, {0m}, {0m}, {1})");
             plan.Id = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM Plans WHERE Name = {plan.Name}").Single();
             db.Attach(plan);
@@ -273,6 +275,12 @@ public sealed class BackendVerificationTests
         {
             CleanupDirectory(directory);
         }
+    }
+
+    [Fact]
+    public async Task SecurityStampAndSessionRevocation_EnforcedAcrossHttpAndConcurrencyChecks()
+    {
+        await SecurityStampHttpChecks.RunAsync();
     }
 
     private static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
