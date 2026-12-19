@@ -22,6 +22,14 @@ function Check($condition, [string]$label) {
     Write-Host "PASS $label"
 }
 
+function Assert-PortFree([int]$targetPort) {
+    $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    $inUse = @($listeners | Where-Object { $_.Port -eq $targetPort })
+    if ($inUse.Count -gt 0) {
+        throw "Port $targetPort is already in use by another process; pass a free -Port to avoid probing the wrong server."
+    }
+}
+
 function Remove-SmokeData([string]$path) {
     if (!$path -or !(Test-Path -LiteralPath $path)) { return }
     $resolved = (Resolve-Path -LiteralPath $path).ProviderPath
@@ -153,6 +161,9 @@ function Complete-WorkflowOrder([string]$code, [Nullable[int]]$productId = $null
 }
 
 try {
+    Assert-PortFree $Port
+    Assert-PortFree ($Port + 1)
+    Assert-PortFree ($Port + 2)
     # Keep test logs in the isolated files; Windows Event Log can require elevated OS permissions.
     $env:Logging__EventLog__LogLevel__Default = 'None'
     $env:ConnectionStrings__Demo = "Data Source=$(Join-Path $data 'smoke.db');Foreign Keys=True"
@@ -220,6 +231,9 @@ try {
     Check (!(Call $retail '/plans' | Where-Object id -eq $plan.id)) 'inactive plan excluded from Retail'
     $publicPlans = @(Call $guest '/public/plans')
     Check ($publicPlans.Count -ge 18 -and !($publicPlans | Where-Object id -eq $plan.id)) 'public plans endpoint returns active catalog anonymously'
+    $null = Call $guest '/public/track/order/B0000000001' 'GET' $null 404
+    $null = Call $guest '/public/track/account/B101000000000001' 'GET' $null 404
+    Check $true 'removed /public/track/* endpoints return 404'
     $product = Call $technical '/products' 'POST' @{name='Temporary modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=40} 201
     $product = Call $technical "/products/$($product.id)" 'PUT' @{name='Updated modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=45}
     Check (@(Call $technical '/products' | Where-Object id -eq $product.id).Count -eq 1) 'technical can read/create/update products'
@@ -265,13 +279,6 @@ try {
     $tracking = Call $retail "$route"
     $found = @(Call $retail "/orders?code=$($order.code)")
     Check (($tracking.history.status -join ',') -eq 'Pending,PendingInitialBilling,SurveyPending,SurveySubmitted,PendingFinalBilling,ReadyForInstallation,InstallationSubmitted,Connected' -and $found[0].accountId -eq $connected.accountId) 'Retail order search and full 8-step audit history'
-    $public = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
-    $publicOrder = Call $public "/public/track/order/$($order.code)"
-    $publicAccount = Call $public "/public/track/account/$($connected.accountId)"
-    Check ($publicOrder.id -eq $order.code -and $publicOrder.accountId -eq $connected.accountId -and
-        $publicAccount.id -eq $connected.accountId -and $publicAccount.orderId -eq $order.code -and
-        $publicAccount.status -eq 'Active' -and -not $publicAccount.PSObject.Properties['dueAmount']) 'public order and account tracking excludes debt'
-    Check (!$publicOrder.customerName -and !$publicOrder.route -and !$publicAccount.customerName -and !$publicAccount.route) 'public tracking omits subscriber name and address'
     $feedbackText = "K$([char]0x1EBF)t n$([char]0x1ED1)i ho$([char]0x1EA1)t $([char]0x0111)$([char]0x1ED9)ng $([char]0x1ED5)n $([char]0x0111)$([char]0x1ECB)nh."
     $null = Call $retail "$route/feedback" 'POST' @{rating=5;comment=$feedbackText} 201
     Check ((Call $retail $route).feedback[0].rating -eq 5) 'feedback saved on the connected order'
@@ -291,9 +298,6 @@ try {
     $bill = Call $billing $billingRoute 'POST'
     $expectedTotal = [Math]::Round($bb.price * 1.1224, 2) # Service only: deposit was collected separately before activation
     Check ($bill.rentalAmount -eq $bb.price -and $bill.depositAmount -eq 0 -and $bill.taxAmount -eq 27.54 -and $bill.totalAmount -eq $expectedTotal -and $bill.status -eq 'Unpaid') 'service invoice: rental snapshot, no duplicate deposit, 12.24% tax, and unpaid status'
-    $publicAfterBill = Call $public "/public/track/account/$($connected.accountId)"
-    Check (-not $publicAfterBill.PSObject.Properties['dueAmount'] -and -not $publicAfterBill.PSObject.Properties['totalAmount'] -and
-        -not $publicAfterBill.PSObject.Properties['paidAmount']) 'B04 public tracking never returns invoice balances even when debt exists'
 
     $duplicatePeriod = @{periodStart=$bill.billingPeriodStart;periodEnd=$bill.billingPeriodEnd}
     $null = Call $billing $billingRoute 'POST' $duplicatePeriod 409
@@ -557,32 +561,55 @@ try {
     }
     Check $true 'role isolation enforced between Customer and Staff routes'
 
-    # 14. Self-registration (POST /api/register), immediate session & immediate login
-    $regClient = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
-    $regClient.Token = (Call $regClient '/session').csrfToken
+    # 14. Public /register removed (404), counter auto-provisioned Customer Portal login & dedicated /portal-login
+    $null = Call $guest '/register' 'POST' @{name='Blocked';phone='0900000099';address='99 Ave';cityCode='101';username='blocked.reg';password='Nexus-Cust-2026!'} 404
+    Check $true 'POST /api/register removed and returns 404'
+
     $regPayload = @{
         name = 'Smoke Customer Reg'
         phone = '0900000099'
         address = '99 Customer Ave'
         cityCode = '101'
-        username = 'cust.reg.smoke'
-        password = 'Nexus-Cust-2026!'
         email = 'cust.reg@example.com'
         contactPerson = 'Smoke Contact'
         customerType = 'Individual'
+        createPortalLogin = $true
     }
-    $regResult = Call $regClient '/register' 'POST' $regPayload 201
-    Check ($regResult.customerId -gt 0 -and $regResult.customerCode -match '^CUS-\d{6}$' -and $regResult.username -eq 'cust.reg.smoke' -and $regResult.role -eq 'Customer') 'POST /api/register returns 201 with active customer identity'
+    $regResult = Call $retail '/customers' 'POST' $regPayload 201
+    Check ($regResult.id -gt 0 -and $regResult.code -match '^CUS-\d{6}$' -and $regResult.portalUsername -eq 'smoke.customer.reg' -and $regResult.temporaryPassword.Length -eq 14) 'POST /api/customers with createPortalLogin=true returns one-time credentials'
+
+    $listedCust = @((Call $retail "/customers?q=$($regResult.code)") | Where-Object id -eq $regResult.id)[0]
+    Check ($listedCust.portalUsername -eq $regResult.portalUsername -and !$listedCust.temporaryPassword) 'GET /api/customers exposes portalUsername and never leaks temporaryPassword'
+
+    $null = Call $retail "/customers/$($regResult.id)/portal-login" 'POST' $null 409
+    $plainCust = Call $retail '/customers' 'POST' @{name='Plain Counter Customer';phone='0900000096';address='96 Plain Ave';cityCode='101';customerType='Individual'} 201
+    Check (!$plainCust.portalUsername -and !$plainCust.temporaryPassword) 'POST /api/customers without createPortalLogin creates profile only'
+    $provLogin = Call $retail "/customers/$($plainCust.id)/portal-login" 'POST' $null 201
+    Check ($provLogin.customerId -eq $plainCust.id -and $provLogin.customerCode -eq $plainCust.code -and $provLogin.username -eq 'plain.counter.customer' -and $provLogin.temporaryPassword.Length -eq 14) 'POST /api/customers/{id}/portal-login provisions one-time credentials (201)'
+    $null = Call $retail "/customers/$($plainCust.id)/portal-login" 'POST' $null 409
+    $null = Call $retail '/customers' 'POST' @{name='Susp Blocked Login';phone='0900000095';address='95 Susp Ave';cityCode='101';status='SUSPENDED';createPortalLogin=$true} 409
+    $suspExisting = Call $retail '/customers' 'POST' @{name='Susp Existing NoLogin';phone='0900000094';address='94 Susp Ave';cityCode='101';status='SUSPENDED'} 201
+    $null = Call $retail "/customers/$($suspExisting.id)/portal-login" 'POST' $null 409
+    $null = Call $retail '/customers/999999/portal-login' 'POST' $null 404
+    foreach ($forbiddenClient in @($technical, $billing, $demoCust)) {
+        $null = Call $forbiddenClient "/customers/$($plainCust.id)/portal-login" 'POST' $null 403
+        $null = Call $forbiddenClient "/customers/$($plainCust.id)/portal-login/reset-password" 'POST' $null 403
+    }
+    $adminCustomerNotifs = Call $admin '/notifications?limit=25'
+    Check (@($adminCustomerNotifs.items | Where-Object {
+        $_.title -eq 'New Customer Profile' -and
+        $_.route -eq '/admin/customers' -and
+        $_.body -like "*$($regResult.code)*"
+    }).Count -ge 1) 'admin receives New Customer Profile notification on customer creation'
+    Check $true 'duplicate/suspended/missing/unauthorized /portal-login and reset-password guards return 409/404/403'
+
+    $regClient = SignIn 'Customer' $regResult.portalUsername $regResult.temporaryPassword
     $regSession = Call $regClient '/session'
-    Check ($regSession.role -eq 'Customer' -and $regSession.username -eq 'cust.reg.smoke' -and $regSession.customerId -eq $regResult.customerId -and $regSession.customerCode -eq $regResult.customerCode) 'registered customer is immediately signed into session'
-    $regClient.Token = $regSession.csrfToken
-    $regLoginClient = SignIn 'Customer' 'cust.reg.smoke' 'Nexus-Cust-2026!'
-    $null = Call $regLoginClient '/customer/profile'
-    Check $true 'newly registered customer can explicitly sign in immediately'
+    Check ($regSession.role -eq 'Customer' -and $regSession.username -eq $regResult.portalUsername -and $regSession.customerId -eq $regResult.id -and $regSession.customerCode -eq $regResult.code) 'provisioned customer signs in immediately with auto-generated credentials'
 
     # 15. Customer Portal self-service workflows + IDOR protection
     $custProfile = Call $regClient '/customer/profile'
-    Check ($custProfile.username -eq 'cust.reg.smoke' -and $custProfile.status -eq 'ACTIVE') 'customer profile read'
+    Check ($custProfile.username -eq $regResult.portalUsername -and $custProfile.status -eq 'ACTIVE') 'customer profile read'
     $updatedProfile = Call $regClient '/customer/profile' 'PUT' @{
         name = 'Smoke Customer Updated'
         phone = '0900000098'
@@ -593,13 +620,38 @@ try {
         customerType = 'Corporate'
         status = 'SUSPENDED'
     }
-    Check ($updatedProfile.name -eq 'Smoke Customer Updated' -and $updatedProfile.status -eq 'ACTIVE') 'customer profile update preserves ACTIVE status against self-escalation'
+    Check ($updatedProfile.name -eq 'Smoke Customer Updated' -and $updatedProfile.status -eq 'ACTIVE' -and $updatedProfile.customerType -eq 'Individual') 'customer profile update preserves ACTIVE status and read-only Individual customerType'
+    $null = Call $regClient '/customer/profile' 'PUT' @{
+        name = 'Smoke Customer Dup Phone'
+        phone = $plainCust.phone
+        address = '100 Customer Ave'
+        cityCode = '101'
+    } 409
+    Check $true 'customer profile update rejects duplicate Individual phone with 409'
 
-    $custReq = Call $regClient '/customer/requests' 'POST' @{planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 201
-    $custReqs = @(Call $regClient '/customer/requests')
-    Check (@($custReqs | Where-Object id -eq $custReq.id).Count -eq 1) 'customer self-service request creation and listing'
+    # Customer self-service online ordering is removed -> /customer/requests returns 404
+    $null = Call $regClient '/customer/requests' 'GET' $null 404
+    $null = Call $regClient '/customer/requests' 'POST' @{planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 404
+    Check $true 'customer online ordering endpoints /customer/requests are removed (404)'
 
+    $custReq = Call $retail '/requests' 'POST' @{customerId=$regResult.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 201
     $custOrder = Call $retail "/requests/$($custReq.id)/confirm" 'POST' $null 201
+
+    # DELETE /requests/{id} cleanup + atomic POST /orders + product archive/deactivate-while-committed guard
+    $delReq = Call $retail '/requests' 'POST' @{customerId=$regResult.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 201
+    $null = Call $retail "/requests/$($delReq.id)" 'DELETE' $null 204
+    $null = Call $retail "/requests/$($delReq.id)" 'DELETE' $null 404
+    $null = Call $retail "/requests/$($custReq.id)" 'DELETE' $null 409
+    Check $true 'DELETE /requests/{id} deletes pending request (204) and rejects missing (404) or confirmed (409)'
+
+    $atomicProd = Call $admin '/products' 'POST' @{name='Atomic WalkIn ONT';description='POST /orders & archive guard';active=$true;quantityInStock=1;replacementPrice=55} 201
+    $atomicOrder = Call $retail '/orders' 'POST' @{customerId=$regResult.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1;requestedProductId=$atomicProd.id} 201
+    Check ($atomicOrder.status -eq 'Pending' -and $atomicOrder.code -match '^B\d{10}$' -and $atomicOrder.request.requestedProductId -eq $atomicProd.id) 'POST /orders atomically creates and confirms walk-in order with locked router'
+    $null = Call $admin "/products/$($atomicProd.id)" 'DELETE' $null 409
+    $null = Call $admin "/products/$($atomicProd.id)" 'PUT' @{name='Atomic WalkIn ONT';description='POST /orders & archive guard';active=$false;quantityInStock=1;replacementPrice=55} 409
+    $null = Call $retail "/orders/$($atomicOrder.code)/cancel" 'POST' @{reason='Release committed router for archive test'} 200
+    $null = Call $admin "/products/$($atomicProd.id)" 'DELETE' $null 204
+    Check $true 'product archive/deactivate blocked (409) while committed and succeeds (204) after cancellation'
     $null = Call $regClient "/customer/orders/$($custOrder.code)/feedback" 'POST' @{rating=5;comment='Too early'} 409
     $custConnOrder = Complete-WorkflowOrder $custOrder.code
     $custAccountId = $custConnOrder.accountId
@@ -653,7 +705,7 @@ try {
     Check ($custFeedback.rating -eq 5 -and $custOrderDetail.feedback.Count -eq 1 -and $custOrderDetail.feedback[0].comment -eq 'Great self-service experience!') 'customer feedback persisted on order detail and duplicate rejected with 409'
 
     # Per-device push token registration, validation, reassignment, and unregister
-    $pushAnon = @{ Cookies = [Microsoft.PowerShell.Commands.WebRequestSession]::new(); Csrf = '' }
+    $pushAnon = @{ Cookies = [Microsoft.PowerShell.Commands.WebRequestSession]::new(); Token = $null }
     $null = Call $pushAnon '/push-tokens' 'POST' @{token='fcm_smoke_unauthenticated_000001';platform='android'} 401
     $null = Call $regClient '/push-tokens' 'POST' @{token='too_short';platform='android'} 400
     $null = Call $regClient '/push-tokens' 'POST' @{token='fcm_smoke_bad_platform_000000001';platform='windows'} 400
@@ -740,47 +792,74 @@ try {
 
     $admin2 = SignIn 'Admin'
     $retail2 = SignIn 'Retail'
-    $suspRegClient = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
-    $suspRegClient.Token = (Call $suspRegClient '/session').csrfToken
-    $null = Call $suspRegClient '/register' 'POST' @{name='Reserved';phone='0900000077';address='1 Way';cityCode='101';username='cus-1';password='Nexus-Cust-2026!'} 400
-    $suspReg = Call $suspRegClient '/register' 'POST' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';username='cust.susp.smoke';password='Nexus-Cust-2026!'} 201
-    $dupRegClient = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
-    $dupRegClient.Token = (Call $dupRegClient '/session').csrfToken
-    $null = Call $dupRegClient '/register' 'POST' @{name='Dup User';phone='0900000087';address='87 Dup St';cityCode='101';username='cust.susp.smoke';password='Nexus-Cust-2026!'} 409
-    Check $true 'reserved cus-1 (400) and duplicate username (409) rejected on /register'
+    $suspReg = Call $retail2 '/customers' 'POST' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';customerType='Individual';createPortalLogin=$true} 201
+    $suspReg2 = Call $retail2 '/customers' 'POST' @{name='Susp Test Customer';phone='0900000087';address='87 Dup St';cityCode='101';customerType='Individual';createPortalLogin=$true} 201
+    $null = Call $retail2 '/customers' 'POST' @{name='Dup Indiv Phone';phone='0900000088';address='89 Dup St';cityCode='101';customerType='Individual'} 409
+    $corpDup1 = Call $retail2 '/customers' 'POST' @{name='Corp Hotline A';phone='0900000088';address='90 Corp St';cityCode='101';customerType='Corporate'} 201
+    $corpDup2 = Call $retail2 '/customers' 'POST' @{name='Corp Hotline B';phone='0900000088';address='91 Corp St';cityCode='101';customerType='Corporate'} 201
+    $null = Call $retail2 "/customers/$($suspReg2.id)" 'PUT' @{name='Susp Test Customer';phone='0900000088';address='87 Dup St';cityCode='101';customerType='Individual'} 409
+    $null = Call $retail2 "/customers/$($corpDup1.id)" 'PUT' @{name='Corp Hotline A';phone='0900000088';address='90 Corp St';cityCode='101';customerType='Individual'} 409
+    $wsCustType = Call $retail2 "/customers/$($corpDup1.id)" 'PUT' @{name='Corp Hotline A';phone='0900000088';address='90 Corp St';cityCode='101';customerType='   '} 200
+    $null = Call $retail2 '/customers' 'POST' @{name='Legacy Res Type';phone='0900000085';address='85 Legacy St';cityCode='101';customerType='Residential'} 400
+    $null = Call $retail2 "/customers/$($corpDup1.id)" 'PUT' @{name='Corp Hotline A';phone='0900000088';address='90 Corp St';cityCode='101';customerType='InvalidType'} 400
+    Check ($corpDup1.id -gt 0 -and $corpDup2.id -gt 0 -and $wsCustType.customerType -eq 'Corporate') 'Individual phone uniqueness enforced across POST/PUT (409), whitespace CustomerType preserved, invalid/Residential rejected (400)'
+    $suspUsername = $suspReg.portalUsername
+    $suspPassword = $suspReg.temporaryPassword
+    Check ($suspUsername -eq 'susp.test.customer' -and $suspReg2.portalUsername -eq 'susp.test.customer.2') 'duplicate customer names auto-deduplicate portal usernames cleanly'
 
-    $suspClient = SignIn 'Customer' 'cust.susp.smoke' 'Nexus-Cust-2026!'
+    # Guarded customer portal password reset (Retail allowed before user change; blocked with 403 after change; Admin always allowed)
+    $noLoginTarget2 = Call $retail2 '/customers' 'POST' @{name='Reset Target NoLogin';phone='0900000086';address='86 Target St';cityCode='101';customerType='Individual'} 201
+    $null = Call $admin2 "/customers/$($noLoginTarget2.id)/portal-login/reset-password" 'POST' $null 404
+    $null = Call $admin2 '/customers/999999/portal-login/reset-password' 'POST' $null 404
+    $listedReg2Before = @(Call $retail2 "/customers?q=$($suspReg2.code)")[0]
+    Check ($listedReg2Before.portalPasswordChangedByUser -eq $false) 'newly provisioned customer reports temporary password status'
+    $retailResetRes = Call $retail2 "/customers/$($suspReg2.id)/portal-login/reset-password" 'POST' $null 200
+    Check ($retailResetRes.username -eq $suspReg2.portalUsername -and $retailResetRes.temporaryPassword -ne $suspReg2.temporaryPassword) 'Retail can re-issue temporary password before customer changes it'
+    $reg2Client = SignIn 'Customer' $suspReg2.portalUsername $retailResetRes.temporaryPassword
+    $null = Call $reg2Client '/customer/password' 'POST' @{currentPassword=$retailResetRes.temporaryPassword;newPassword='CustomSmokePass!2026'} 204
+    $listedReg2After = @(Call $retail2 "/customers?q=$($suspReg2.code)")[0]
+    Check ($listedReg2After.portalPasswordChangedByUser -eq $true) 'customer self-service password change flips portalPasswordChangedByUser to true'
+    $null = Call $retail2 "/customers/$($suspReg2.id)/portal-login/reset-password" 'POST' $null 403
+    $adminResetRes = Call $admin2 "/customers/$($suspReg2.id)/portal-login/reset-password" 'POST' $null 200
+    $null = Call $reg2Client '/customer/profile' 'GET' $null 401
+    $listedReg2AdminReset = @(Call $admin2 "/customers?q=$($suspReg2.code)")[0]
+    $null = SignIn 'Customer' $suspReg2.portalUsername $adminResetRes.temporaryPassword
+    Check ($adminResetRes.temporaryPassword -ne 'CustomSmokePass!2026' -and $listedReg2AdminReset.portalPasswordChangedByUser -eq $false) 'Retail reset blocked (403) after customer change while Admin reset revokes stale cookie (401) and clears flag'
+
+    $suspClient = SignIn 'Customer' $suspUsername $suspPassword
     # Suspend Customer -> existing cookie mutations blocked (403), fresh login rejected (403)
-    $null = Call $retail2 "/customers/$($suspReg.customerId)" 'PUT' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';status='SUSPENDED'}
+    $null = Call $retail2 "/customers/$($suspReg.id)" 'PUT' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';status='SUSPENDED'}
     $suspProfileRead = Call $suspClient '/customer/profile'
     Check ($suspProfileRead.status -eq 'SUSPENDED') 'suspended customer can still read profile status'
     $null = Call $suspClient '/customer/profile' 'PUT' @{name='Blocked';phone='0900000088';address='88 Suspend St';cityCode='101'} 403
-    $null = Call $suspClient '/customer/requests' 'POST' @{planId=$bb.id;hasNexusLandline=$false;connectionCount=1} 403
+    $null = Call $suspClient '/customer/password' 'POST' @{currentPassword=$suspPassword;newPassword='BlockedSuspPass!2026'} 403
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Blocked';category='General';question='Should fail'} 403
     $guest2 = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
     $guest2.Token = (Call $guest2 '/session').csrfToken
-    $null = Call $guest2 '/login' 'POST' @{username='cust.susp.smoke';password='Nexus-Cust-2026!'} 403
-    Check $true 'SUSPENDED customer login rejected (403) and existing session mutations blocked (403)'
+    $null = Call $guest2 '/login' 'POST' @{username=$suspUsername;password=$suspPassword} 403
+    $null = Call $admin2 "/customers/$($suspReg.id)/portal-login/reset-password" 'POST' $null 409
+    Check $true 'SUSPENDED customer login rejected (403), existing mutations blocked (403), and reset-password blocked (409)'
 
     # Reactivate Customer -> login & mutations restored
-    $null = Call $retail2 "/customers/$($suspReg.customerId)" 'PUT' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';status='ACTIVE'}
-    $suspClient = SignIn 'Customer' 'cust.susp.smoke' 'Nexus-Cust-2026!'
+    $null = Call $retail2 "/customers/$($suspReg.id)" 'PUT' @{name='Susp Test Customer';phone='0900000088';address='88 Suspend St';cityCode='101';status='ACTIVE'}
+    $suspClient = SignIn 'Customer' $suspUsername $suspPassword
     $restoredQuery = Call $suspClient '/customer/queries' 'POST' @{subject='Restored';category='General';question='Account active again'} 201
     Check ($restoredQuery.status -eq 'Open') 'reactivated customer login and self-service restored'
 
     # Deactivate Employee -> existing cookie reads & mutations blocked (403), fresh login rejected (403)
-    $custEmp = (@(Call $admin2 '/employees') | Where-Object username -eq 'cust.susp.smoke')[0]
+    $custEmp = (@(Call $admin2 '/employees') | Where-Object username -eq $suspUsername)[0]
     $deactCustEmp = Call $admin2 "/employees/$($custEmp.id)" 'DELETE' $null 200
     Check ($deactCustEmp.active -eq $false) 'admin deactivated customer login employee'
     $null = Call $suspClient '/customer/profile' 'GET' $null 403
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Blocked';category='General';question='Should fail'} 403
-    $null = Call $guest2 '/login' 'POST' @{username='cust.susp.smoke';password='Nexus-Cust-2026!'} 403
-    Check $true 'deactivated customer employee login rejected (403) and existing session reads/mutations blocked (403)'
+    $null = Call $guest2 '/login' 'POST' @{username=$suspUsername;password=$suspPassword} 403
+    $null = Call $admin2 "/customers/$($suspReg.id)/portal-login/reset-password" 'POST' $null 409
+    Check $true 'deactivated customer employee login rejected (403), reads/mutations blocked (403), and reset-password blocked (409)'
 
     # Reactivate Employee via PUT /employees/{id} active = true -> login & mutations restored
     $reactCustEmp = Call $admin2 "/employees/$($custEmp.id)" 'PUT' @{displayName=$custEmp.displayName;role='Customer';active=$true}
     Check ($reactCustEmp.active -eq $true) 'admin reactivated customer login employee via active=true'
-    $suspClient = SignIn 'Customer' 'cust.susp.smoke' 'Nexus-Cust-2026!'
+    $suspClient = SignIn 'Customer' $suspUsername $suspPassword
     $null = Call $suspClient '/customer/profile'
     $null = Call $suspClient '/customer/queries' 'POST' @{subject='Employee Restored';category='General';question='Login active again'} 201
     Check $true 'reactivated customer employee login and self-service restored'

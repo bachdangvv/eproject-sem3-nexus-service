@@ -12,7 +12,7 @@ flowchart LR
     S2 --> S3["3. Billing\nXác nhận cọc đợt 1\n(SurveyPending)"]
     S3 -. "Reject" .-> S1
     S3 --> S4["4. Technical\nKhảo sát & Nộp Biên bản\n(SurveySubmitted)"]
-    S4 --> S5["5. Tech Lead\nDuyệt & Chốt giá +12.24% thuế\n(PendingFinalBilling)"]
+    S4 --> S5["5. Tech Lead\nThẩm định kỹ thuật khảo sát\n(PendingFinalBilling)"]
     S5 -. "Re-Survey" .-> S3
     S5 -. "NotFeasible\n(Mở hoàn cọc)" .-> NF["NotFeasible"]
     S5 --> S6["6. Retail / Billing\nThu & Xác nhận đợt 2\n(ReadyForInstallation)"]
@@ -30,7 +30,7 @@ flowchart LR
 | **Thanh toán đợt 1** | Retail thu gộp Upfront (`Cọc + Cước gói + Thuế 12.24%`) và đẩy thẳng sang Technical, **không qua Billing xác nhận**. | Retail thu đúng **Tiền đặt cọc** theo đề bài (`$500 / $325 / $250`, miễn `$0` cho đơn 51+ line) → **Billing xác nhận** (`PendingInitialBilling` → `SurveyPending`) mới mở khảo sát. |
 | **Từ chối chứng từ đợt 1** | Không hỗ trợ. | Billing có thể **Reject** chứng từ đợt 1 và trả đơn về `Pending` để Retail nộp lại. |
 | **Biên bản khảo sát** | Quan hệ **1–1** (`OrderSurvey` duy nhất); chỉ chọn bậc kéo dây + 1 ô phí vật tư tổng. | Hỗ trợ **nhiều phiên bản (`SurveyReport` v1, v2...)** + bảng chi tiết từng vật tư (`SurveyMaterialItem`) + đính kèm ảnh/PDF tự lưu vào `CustomerDocuments`. |
-| **Tech Lead duyệt khảo sát** | Chỉ có `Approve` hoặc `Reject` thẳng sang `NotFeasible` (đóng chết đơn). | 3 quyết định: **Approve & Chốt giá** (chỉnh từng dòng vật tư/thiết bị/lắp đặt + **thuế dịch vụ 12.24%** → `PendingFinalBilling`), **Trả khảo sát lại (`SurveyPending`)**, hoặc **`NotFeasible`** (mở hoàn cọc đợt 1). |
+| **Tech Lead duyệt khảo sát** | Chỉ có `Approve` hoặc `Reject` thẳng sang `NotFeasible` (đóng chết đơn). | 3 quyết định thẩm định kỹ thuật (**không chỉnh đơn giá trên UI**): **Approve & Send to Billing** (chốt các phí phát sinh đã khai báo/tự tính theo khoảng cách cáp > `100 m` miễn phí ở mức `$0.10/m` + **thuế dịch vụ 12.24%** → `PendingFinalBilling`), **Trả khảo sát lại (`SurveyPending`)**, hoặc **`NotFeasible`** (mở hoàn cọc đợt 1). |
 | **Thanh toán đợt 2 (Phát sinh)** | Technical đi lắp trước, Billing thu sau rồi mới chặn ở bước kích hoạt. | Retail hoặc Billing nộp thanh toán đợt 2 → **Billing xác nhận** (hoặc xác nhận 1 chạm nếu `$0`) → mới chuyển `ReadyForInstallation` để đi lắp (hỗ trợ **Reject** & **Hoàn tiền đợt 2** nếu đơn hủy). |
 | **Biên bản lắp đặt & bàn giao** | Quan hệ **1–1** (`OrderInstallation` duy nhất); không cho yêu cầu làm lại. | Hỗ trợ **nhiều phiên bản (`InstallationReport` v1, v2...)** + danh mục vật tư bàn giao khách (`InstallationMaterialItem`) + serial + đo tín hiệu + Tech Lead có thể **trả thi công lại (`Rework`)**. |
 | **Thời điểm trừ kho thiết bị** | Trừ kho sớm lúc duyệt khảo sát (Bước 3), nhưng chưa hoàn kho khi hủy đơn. | Trừ kho nguyên tử đúng lúc **Tech Lead kích hoạt** (Bước 8), đồng thời tạo `EquipmentAssignment` + `StockMovement(Issue)` + Account ID 16 ký tự trong cùng giao dịch DB. |
@@ -55,7 +55,7 @@ flowchart LR
 ## 4. Tính năng mới bổ sung thêm (Bám sát đề bài — Mức 2)
 
 - **Chọn thiết bị (Modem / Router) ngay lúc đặt đơn:**
-  - Bổ sung endpoint công khai `GET /api/public/equipment` và cột `ServiceRequest.RequestedProductId`. Thiết bị khách chọn được điền sẵn cho Technical ở bước khảo sát và lắp đặt.
+  - Bổ sung endpoint công khai `GET /api/public/equipment` (chỉ lộ cờ boolean `inStock`) và cột `ServiceRequest.RequestedProductId`. Trên UI quầy Retail (`Create Service Order` → `POST /api/orders`), chọn Modem/Router còn hàng là bắt buộc, kiểm tra tồn kho khả dụng (`QuantityInStock - Committed >= ConnectionCount`) và **khóa cứng thiết bị cùng số lượng** xuyên suốt bước khảo sát và lắp đặt.
 - **Bảng đối chiếu Nhu cầu thiết bị vs Tồn kho (Admin):**
   - Bổ sung `GET /api/admin/equipment-demand` và khối **Equipment Demand vs Stock** tại `/admin/purchases`, hiển thị tồn kho, nhu cầu từ các đơn chưa kích hoạt, PO đang nhập, số lượng thiếu hụt và nút tạo nhanh **Purchase Order** bù thiếu.
 - **Nhận diện & lọc thuê bao nợ quá hạn (`Overdue Only`):**
@@ -94,8 +94,8 @@ flowchart LR
 - `dotnet build backend/Nexus.slnx`: **0 errors**
 - `dotnet-ef migrations has-pending-model-changes` (`DemoDb` & `SqlServerDb`): **0 pending changes**
 - `dotnet run --project backend/Nexus.DepositChecks`: **100% PASS** (gồm 18 kịch bản mới `W01a`–`W01m`, `W02a`–`W02b`, `W04a`–`W04b`, `W06` trong `TechLeadWorkflowChecks.cs`)
-- `.\backend\scripts\smoke.ps1`: **100% PASS** (gồm 15 kịch bản HTTP end-to-end `TL01`–`TL15` trong `techlead-workflow-scenarios.ps1`)
-- Frontend: `npx tsc -b --force` (**0 errors**), `npm run lint` (**0 errors**), `npm test` (**41/41 passed**), `npm run build` (**thành công**)
+- `.\backend\scripts\smoke.ps1`: **100% PASS** (gồm các kịch bản HTTP end-to-end `TL01`–`TL19`, gồm `TL05b`, `TL10b`, `TL17b` và kiểm tra khóa cứng router/số lượng trong `techlead-workflow-scenarios.ps1`; đã bỏ `TL08`)
+- Frontend: `npx tsc -b --force` (**0 errors**), `npm run lint` (**0 errors**), `npm test` (**47/47 passed**), `npm run build` (**thành công**)
 - Cập nhật đầy đủ tài liệu [docs/erd.md](erd.md) và [docs/api.md](api.md).
 
 ---
@@ -104,10 +104,10 @@ flowchart LR
 
 Mật khẩu chung cho tất cả tài khoản demo: `Nexus-Demo-2026!`
 
-1. **`retail.demo`:** Vào `/retail/requests` tạo yêu cầu (chọn khách, gói cước, Modem/Router) → bấm **Confirm** → sang `/retail/orders` bấm nút nộp cọc đợt 1 (**Submit Stage 1 Deposit**).
+1. **`retail.demo`:** Vào `/retail/orders` bấm **Create Order** (chọn/tạo khách, gói cước, Modem/Router) → đơn vào thẳng `Pending` → bấm nộp cọc đợt 1 (**Submit Stage 1 Deposit**).
 2. **`billing.demo`:** Vào `/billing/confirmations` → bấm **Confirm Deposit** để xác nhận cọc đợt 1 và đẩy sang khảo sát.
 3. **`technical.demo`:** Vào `/technical/assessments` → bấm **Submit Survey** (nhập đo đạc, vật tư, đính kèm ảnh/PDF).
-4. **`techlead.demo`:** Vào `/tech-lead/surveys` → bấm **Review & Reprice** (xem ảnh trực tiếp, điều chỉnh phí thiết bị/vật tư/lắp đặt + tự tính thuế `12.24%`) → bấm **Approve & Send to Billing**.
+4. **`techlead.demo`:** Vào `/tech-lead/surveys` (mục **Survey Reviews**) → bấm **Review** (xem đo đạc, vật tư, phí phát sinh + thuế `12.24%` và ảnh đính kèm trực tiếp; không chỉnh đơn giá) → bấm **Approve & Send to Billing** (có thể bấm **Print** để xuất biên bản).
 5. **`billing.demo` (hoặc `retail.demo`):** Vào `/billing/confirmations` → thu & xác nhận thanh toán đợt 2 (**Collect & Confirm** hoặc **Confirm $0**).
 6. **`technical.demo`:** Vào `/technical/connections` → bấm **Submit Installation** (chọn thiết bị, nhập Serial, kết quả test tín hiệu, vật tư giao khách, đại diện khách hàng, đính kèm ảnh/PDF).
 7. **`techlead.demo`:** Vào `/tech-lead/activations` → bấm **Review & Activate** → kích hoạt sinh Account ID 16 ký tự và tự trừ tồn kho.

@@ -8,7 +8,8 @@ Check ($techLead.Token.Length -gt 0) 'TL01 techlead.demo signs in with cookie se
 # Create a dedicated SKU to verify demand vs stock & activation stock deduction
 $tlProd = Call $admin '/products' 'POST' @{name='TechLead Workflow ONT';description='8-step smoke hardware';active=$true;quantityInStock=2;replacementPrice=80} 201
 $pubEquip = @(Call $guest '/public/equipment')
-Check (@($pubEquip | Where-Object id -eq $tlProd.id).Count -eq 1) 'TL02 /api/public/equipment exposes active hardware for order selection'
+$tlPubEquip = @($pubEquip | Where-Object id -eq $tlProd.id)
+Check ($tlPubEquip.Count -eq 1 -and $tlPubEquip[0].inStock -eq $true -and $null -eq $tlPubEquip[0].quantityInStock) 'TL02 /api/public/equipment exposes active hardware with boolean inStock only'
 
 # Step 1: Retail places request with selected equipment & confirms order
 $tlReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1;requestedProductId=$tlProd.id} 201
@@ -20,6 +21,17 @@ Check ($tlOrder.status -eq 'Pending') 'TL04 confirmed order starts in Pending aw
 # Verify Admin Equipment Demand reflects committed order
 $demandBefore = @((Call $admin '/admin/equipment-demand') | Where-Object productId -eq $tlProd.id)[0]
 Check ($demandBefore.committedQuantity -eq 1 -and $demandBefore.shortage -eq 0) 'TL05 /admin/equipment-demand tracks pre-activation hardware demand'
+
+# Verify Available = Stock - Committed blocks overselling at Retail & flips public inStock boolean dynamically
+$null = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=2;requestedProductId=$tlProd.id} 409
+$scarceProd = Call $admin '/products' 'POST' @{name='Scarce Single ONT';description='1-unit stock gate check';active=$true;quantityInStock=1;replacementPrice=90} 201
+$scarceReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1;requestedProductId=$scarceProd.id} 201
+$scarceOrder = Call $retail "/requests/$($scarceReq.id)/confirm" 'POST' $null 201
+$pubAfterReserve = @((Call $guest '/public/equipment') | Where-Object id -eq $scarceProd.id)[0]
+$null = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=1;requestedProductId=$scarceProd.id} 409
+$null = Call $retail "/orders/$($scarceOrder.code)/cancel" 'POST' @{reason='Release scarce router'}
+$pubAfterCancel = @((Call $guest '/public/equipment') | Where-Object id -eq $scarceProd.id)[0]
+Check ($pubAfterReserve.inStock -eq $false -and $pubAfterCancel.inStock -eq $true) 'TL05b Retail blocks out-of-stock router reservation (409) and releases inStock upon cancellation'
 
 # RBAC check: Technical cannot submit survey before Billing confirms Stage 1
 $null = Call $technical "/orders/$tlCode/survey-report" 'POST' @{distanceMeters=100;distanceOk=$true;serverAvailable=$true;proposedEquipmentFee=0;proposedInstallationFee=0;siteNotes='Too early'} 409
@@ -36,11 +48,13 @@ $null = Call $technical "/orders/$tlCode/initial-payment/confirm" 'POST' @{} 403
 $st3 = Call $billing "/orders/$tlCode/initial-payment/confirm" 'POST' @{note='Verified deposit in bank'}
 Check ($st3.order.status -eq 'SurveyPending' -and $st3.depositCollected -eq 500) 'TL07 Step 3 Billing confirms Stage 1 deposit and dispatches Technical survey'
 
-# Zero-PII public tracking exposes intermediate status without customer PII
-$pubTrack = Call $guest "/public/track/order/$tlCode"
-Check ($pubTrack.status -eq 'SurveyPending' -and $null -eq $pubTrack.customerName) 'TL08 public tracking reflects SurveyPending with Zero-PII'
+# Step 4: Technical submits Survey Report with materials (cannot swap Retail-locked router)
+$null = Call $technical "/orders/$tlCode/survey-report" 'POST' @{
+    distanceMeters=140; distanceOk=$true; serverAvailable=$true; recommendedProductId=$scarceProd.id;
+    proposedEquipmentFee=20; proposedInstallationFee=30; siteNotes='Attempted router swap'
+} 400
+Check $true 'TL08b Technical survey cannot swap Retail-locked router (400)'
 
-# Step 4: Technical submits Survey Report with materials
 $st4 = Call $technical "/orders/$tlCode/survey-report" 'POST' @{
     distanceMeters=140; distanceOk=$true; serverAvailable=$true; recommendedProductId=$tlProd.id;
     proposedEquipmentFee=20; proposedInstallationFee=30; siteNotes='Clean duct route';
@@ -69,8 +83,18 @@ Check ($st6Submitted.order.hasPendingStage2Payment -eq $true) 'TL10b OrderView e
 $st6 = Call $billing "/orders/$tlCode/final-payment/confirm" 'POST' @{note='Stage 2 verified'}
 Check ($st6.order.status -eq 'ReadyForInstallation' -and $st6.additionalChargePaid -eq 112.24 -and $st6.order.hasPendingStage2Payment -eq $false) 'TL11 Step 6 Billing confirms Stage 2 payment and dispatches installation'
 
-# Step 7: Technical submits Installation Report with serial & delivered materials
+# Step 7: Technical submits Installation Report with serial & delivered materials (cannot swap locked router or quantity)
 $tlSerial = "SN-SMOKE-$tlCode"
+$null = Call $technical "/orders/$tlCode/installation-report" 'POST' @{
+    assignedProductId=$scarceProd.id; serialNumber="SN-BAD-RTR-$tlCode"; equipmentQuantity=1;
+    signalTestPassed=$true; customerRepresentative='Smoke Customer Rep'; customerAccepted=$true
+} 400
+$null = Call $technical "/orders/$tlCode/installation-report" 'POST' @{
+    assignedProductId=$tlProd.id; serialNumber="SN-BAD-QTY-$tlCode"; equipmentQuantity=2;
+    signalTestPassed=$true; customerRepresentative='Smoke Customer Rep'; customerAccepted=$true
+} 400
+Check $true 'TL11b Technical installation cannot swap Retail-locked router or alter equipmentQuantity (400)'
+
 $st7 = Call $technical "/orders/$tlCode/installation-report" 'POST' @{
     assignedProductId=$tlProd.id; serialNumber=$tlSerial; equipmentQuantity=1; portOrLineCode='OLT-101-P09';
     signalTestPassed=$true; measuredSpeedKbps=128; signalNote='-18 dBm verified';
@@ -102,11 +126,24 @@ Check ($overdueList.Count -eq 1 -and $overdueList[0].isOverdue -eq $true -and $o
 $custDemo3 = SignIn 'Customer' 'customer.demo'
 $custWf = Call $custDemo3 "/customer/orders/$tlCode/workflow"
 Check ($custWf.order.code -eq $tlCode -and $custWf.additionalChargePaid -eq 112.24) 'TL16 customer.demo reads own 8-step order workflow'
-$otherCust3 = @{ Cookies = (New-Object Microsoft.PowerShell.Commands.WebRequestSession); Token = $null }
-$otherCust3.Token = (Call $otherCust3 '/session').csrfToken
-$null = Call $otherCust3 '/register' 'POST' @{name='Other Workflow Cust';phone='0900000188';address='88 Other St';cityCode='101';username='other.wf.cust';password='Nexus-Other-2026!'} 201
+$otherCustCreated = Call $retail '/customers' 'POST' @{name='Other Workflow Cust';phone='0900000188';address='88 Other St';cityCode='101';customerType='Individual';createPortalLogin=$true} 201
+$otherCust3 = SignIn 'Customer' $otherCustCreated.portalUsername $otherCustCreated.temporaryPassword
 $null = Call $otherCust3 "/customer/orders/$tlCode/workflow" 'GET' $null 404
 Check $true 'TL17 cross-customer /customer/orders/{code}/workflow returns 404'
+
+# Customer self-service password change (POST /api/customer/password): wrong current/same/length/blank (400), valid (204) + re-login
+$otherTempPwd = $otherCustCreated.temporaryPassword
+$otherNewPwd = 'Nexus-OtherNew-2026!'
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword='WrongPassword!99';newPassword=$otherNewPwd} 400
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword=$otherTempPwd;newPassword=$otherTempPwd} 400
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword=$otherTempPwd;newPassword='ShortPass11'} 400
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword=$otherTempPwd;newPassword=('A' * 129)} 400
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword=$otherTempPwd;newPassword='            '} 400
+$null = Call $otherCust3 '/customer/password' 'POST' @{currentPassword=$otherTempPwd;newPassword=$otherNewPwd} 204
+$null = Call $guest '/login' 'POST' @{username=$otherCustCreated.portalUsername;password=$otherTempPwd} 401
+$otherCust3 = SignIn 'Customer' $otherCustCreated.portalUsername $otherNewPwd
+$null = Call $otherCust3 '/customer/profile'
+Check $true 'TL17b POST /api/customer/password rejects invalid current/same/bounds/blank (400), updates password (204), invalidates old password and allows re-login'
 
 # Terminate activated connection -> Stage 2 installation fee refund must be rejected (409)
 $null = Call $technical "/technical/connections/$($st8.order.accountId)/terminate" 'POST' @{note='Terminate after activation'}

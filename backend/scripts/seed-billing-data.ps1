@@ -79,11 +79,36 @@ if (-not ($cityCodes -contains '103')) {
     Call $admin '/cities' 'POST' @{ code = '103'; name = 'Da Nang' } 201 | Out-Null
 }
 
-# Step 2: Get Plans
+# Step 2: Get Plans & Active Equipment Stock
 $plans = Call $admin '/plans'
 $bbPlan = $plans | Where-Object { $_.type -eq 'B' -and $_.active } | Select-Object -First 1
 $dialUpPlan = $plans | Where-Object { $_.type -eq 'D' -and $_.active } | Select-Object -First 1
 $landlinePlan = $plans | Where-Object { $_.type -eq 'T' -and $_.active } | Select-Object -First 1
+
+$activeProducts = @(Call $admin '/products' | Where-Object { $_.active -and $_.quantityInStock -gt 0 })
+$committedById = @{}
+foreach ($d in @(Call $admin '/admin/equipment-demand')) {
+    $committedById[[int]$d.productId] = [int]$d.committedQuantity
+}
+$remainingStock = @{}
+foreach ($p in $activeProducts) {
+    $committed = if ($committedById.ContainsKey([int]$p.id)) { $committedById[[int]$p.id] } else { 0 }
+    $remainingStock[[int]$p.id] = [Math]::Max(0, [int]$p.quantityInStock - $committed)
+}
+
+function Select-SeedProduct([string]$serviceType, [int]$qty) {
+    $pattern = switch ($serviceType) {
+        'T' { 'Landline|Handset' }
+        'D' { 'Modem|ADSL' }
+        default { 'Router' }
+    }
+    $eligible = @($activeProducts | Where-Object { $remainingStock[[int]$_.id] -ge $qty })
+    if ($eligible.Count -eq 0) { return $null }
+    $preferred = @($eligible | Where-Object { $_.name -match $pattern } | Sort-Object { $remainingStock[[int]$_.id] } -Descending)
+    $chosen = if ($preferred.Count -gt 0) { $preferred[0] } else { ($eligible | Sort-Object { $remainingStock[[int]$_.id] } -Descending)[0] }
+    $remainingStock[[int]$chosen.id] -= $qty
+    return $chosen
+}
 
 # Step 3: Register Customers & Requests (Retail)
 $retail = SignIn 'Retail'
@@ -129,16 +154,20 @@ $requestsToCreate = @(
 
 $ordersToProcess = @()
 foreach ($r in $requestsToCreate) {
-    Write-Host "Creating request: $($r.tag) for $($r.customer.name)..."
-    $req = Call $retail '/requests' 'POST' @{
+    $chosenProduct = Select-SeedProduct $r.plan.type $r.count
+    $orderPayload = @{
         customerId = $r.customer.id
         planId = $r.plan.id
         connectionCount = $r.count
         hasNexusLandline = $r.landline
-    } 201
-
-    Write-Host "Confirming request #$($req.id) -> Order..."
-    $ord = Call $retail "/requests/$($req.id)/confirm" 'POST' $null 201
+    }
+    if ($null -ne $chosenProduct) {
+        $orderPayload.requestedProductId = $chosenProduct.id
+        Write-Host "Creating walk-in order: $($r.tag) for $($r.customer.name) with $($chosenProduct.name) (qty $($r.count))..."
+    } else {
+        Write-Host "Creating walk-in order: $($r.tag) for $($r.customer.name)..."
+    }
+    $ord = Call $retail '/orders' 'POST' $orderPayload 201
     $ordersToProcess += @{ order = $ord; tag = $r.tag; index = $ordersToProcess.Count }
 }
 
@@ -164,12 +193,15 @@ foreach ($item in $ordersToProcess) {
     Call $bill "/orders/$code/initial-payment/confirm" 'POST' @{ note = "Billing verified Stage 1 deposit for $code" } 200 | Out-Null
 
     $surveyPayload = @{
-        distanceMeters = 120
+        distanceMeters = 80
         distanceOk = $true
         serverAvailable = $true
         proposedEquipmentFee = 0
         proposedInstallationFee = 0
         siteNotes = "Feasibility verified for $($item.tag)"
+    }
+    if ($null -ne $item.order.request.requestedProductId) {
+        $surveyPayload.recommendedProductId = $item.order.request.requestedProductId
     }
     if ($item.order.request.type -eq 'D' -and -not $item.order.request.hasNexusLandline) {
         $surveyPayload.landlineFeasible = $true
@@ -185,14 +217,19 @@ foreach ($item in $ordersToProcess) {
 
     Call $bill "/orders/$code/final-payment/confirm" 'POST' @{ note = "Confirmed $0 Stage 2 for $code" } 200 | Out-Null
 
-    Call $tech "/orders/$code/installation-report" 'POST' @{
+    $installPayload = @{
         signalTestPassed = $true
         measuredSpeedKbps = 128
         signalNote = "Signal verified"
         customerRepresentative = $item.order.customerName
         customerAccepted = $true
         handoverNote = "Handed over cleanly"
-    } 201 | Out-Null
+    }
+    if ($null -ne $item.order.request.requestedProductId) {
+        $installPayload.assignedProductId = $item.order.request.requestedProductId
+        $installPayload.equipmentQuantity = $item.order.request.connectionCount
+    }
+    Call $tech "/orders/$code/installation-report" 'POST' $installPayload 201 | Out-Null
 
     Write-Host "TechLead activating connection for $code..."
     $activated = Call $techLead "/orders/$code/installation-report/review" 'POST' @{

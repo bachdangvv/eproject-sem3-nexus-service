@@ -159,6 +159,8 @@ erDiagram
         string Role
         string PasswordHash
         bool Active
+        bool PasswordChangedByUser
+        string SecurityStamp "max 64, concurrency token"
         int RetailShopId FK
         int CustomerId FK,UK
     }
@@ -425,15 +427,6 @@ erDiagram
         long Id PK
         int EmployeeId FK
         int CustomerId FK "nullable; bound to Customer owner"
-        string Token UK "max 512"
-        string Platform "android | ios | web"
-        datetime CreatedAt
-        datetime UpdatedAt
-    }
-    USER_DEVICE_TOKEN {
-        long Id PK
-        int EmployeeId FK
-        int CustomerId FK "nullable; set for Customer accounts"
         string Token UK "max 512, IX_UserDeviceTokens_Token"
         string Platform "android | ios | web"
         datetime CreatedAt
@@ -508,12 +501,12 @@ erDiagram
   - `CK_Feedback_Rating`: `Rating >= 1 AND Rating <= 5`.
   - Mọi khóa ngoại đều cấu hình `DeleteBehavior.Restrict` để bảo toàn lịch sử kiểm toán (bao gồm `FK_Employees_Customers_CustomerId` trên `Employee.CustomerId`).
 - **Chỉ mục (Indexes):**
-  - **Unique Indexes:** `Employee.Username`, `Employee.CustomerId` (`IX_Employees_CustomerId` — unique không lọc trên SQLite `DemoDb` do SQLite cho phép nhiều giá trị `NULL`; filtered unique `WHERE [CustomerId] IS NOT NULL` trên SQL Server `SqlServerDb`), `RetailShop.Code`, `Vendor.Code`, `PurchaseOrder.OrderNumber`, `VendorPayment.PaymentNumber`, `Invoice.InvoiceNumber` (`IX_Invoices_InvoiceNumber`), `ServiceOrder.RequestId`, `Connection.OrderId`.
+  - **Unique Indexes:** `Employee.Username`, `Employee.CustomerId` (`IX_Employees_CustomerId` — unique không lọc trên SQLite `DemoDb` do SQLite cho phép nhiều giá trị `NULL`; filtered unique `WHERE [CustomerId] IS NOT NULL` trên SQL Server `SqlServerDb`), `Customer.Phone` cho khách cá nhân (`IX_Customers_Phone_Individual` — filtered unique `WHERE "CustomerType" = 'Individual'` trên SQLite `DemoDb` và `WHERE [CustomerType] = N'Individual'` trên SQL Server `SqlServerDb`), `RetailShop.Code`, `Vendor.Code`, `PurchaseOrder.OrderNumber`, `VendorPayment.PaymentNumber`, `Invoice.InvoiceNumber` (`IX_Invoices_InvoiceNumber`), `ServiceOrder.RequestId`, `Connection.OrderId`.
   - **Non-Unique Indexes:** `Customer.Phone` (`IX_Customers_Phone`).
-- **Optimistic Concurrency Tokens:** `Product.QuantityInStock`, `PurchaseOrder.Status`, `ServiceRequest.Confirmed`, `ServiceOrder.Status`, `Connection.Status`, `Invoice.Status`, `Invoice.PaidAt`, `Invoice.PaidAmount`, `Invoice.DueAmount`, `SecurityDeposit.Version`, `AdvanceAccount.Version`.
+- **Optimistic Concurrency Tokens:** `Product.QuantityInStock`, `PurchaseOrder.Status`, `PurchaseOrder.Version`, `ServiceRequest.Confirmed`, `ServiceOrder.Status`, `Connection.Status`, `Connection.BillingVersion`, `Invoice.Status`, `Invoice.PaidAt`, `Invoice.PaidAmount`, `Invoice.DueAmount`, `SecurityDeposit.Version`, `AdvanceAccount.Version`, `Employee.SecurityStamp`.
 - **Vai trò, liên kết tài khoản & thuộc tính tính toán (Ignored Properties):**
-  - `Employee.Role`: nhận 6 giá trị `Admin | Retail | Technical | TechLead | Billing | Customer` (`Roles.Staff` gồm 5 vai trò nhân viên; `TechLead` là cấp phê duyệt/chốt giá sau khảo sát và nghiệm thu/kích hoạt thuộc Phòng Kỹ thuật; `Roles.Customer = "Customer"` dành cho cổng tự phục vụ). Tài khoản `Customer` liên kết 1–0..1 tới `Customer` qua `Employee.CustomerId` (bắt buộc không rỗng với `Customer`, `NULL` với nhân viên). `POST /api/employees` chỉ tạo nhân viên thuộc `Roles.Staff`; `PUT /api/employees/{id}` khóa bất biến `Role = "Customer"` và cấm gán `RetailShopId` cho tài khoản `Customer`.
-  - `Customer.Status`: nhận `ACTIVE | SUSPENDED` (mặc định `"ACTIVE"` khi tự đăng ký `/api/register` hoặc tạo hồ sơ mới).
+  - `Employee.Role`: nhận 6 giá trị `Admin | Retail | Technical | TechLead | Billing | Customer` (`Roles.Staff` gồm 5 vai trò nhân viên; `TechLead` là cấp thẩm định kỹ thuật sau khảo sát và nghiệm thu/kích hoạt thuộc Phòng Kỹ thuật; `Roles.Customer = "Customer"` dành cho cổng tự phục vụ). Tài khoản `Customer` liên kết 1–0..1 tới `Customer` qua `Employee.CustomerId` (bắt buộc không rỗng với `Customer`, `NULL` với nhân viên). `Employee.PasswordChangedByUser` (mặc định `false` khi cấp mật khẩu tạm tại quầy, chuyển sang `true` khi khách tự đổi mật khẩu qua `POST /api/customer/password` và reset về `false` khi Admin cấp lại mật khẩu) dùng để giới hạn quyền reset mật khẩu tạm của Retail. `Employee.SecurityStamp` (tối đa 64 ký tự, cấu hình `.IsConcurrencyToken()`, backfill giá trị trống khi khởi động) được xoay vòng mỗi khi tạo tài khoản, đổi/reset mật khẩu hoặc cập nhật `Active`/`Role` để phát hiện ghi đồng thời (`409 Conflict`) và thu hồi cookie `Nexus.Session` cũ qua `OnValidatePrincipal` (`401 Unauthorized`). `POST /api/employees` chỉ tạo nhân viên thuộc `Roles.Staff`; `PUT /api/employees/{id}` khóa bất biến `Role = "Customer"` và cấm gán `RetailShopId` cho tài khoản `Customer`.
+  - `Customer.Status`: nhận `ACTIVE | SUSPENDED` (mặc định `"ACTIVE"` khi tạo hồ sơ mới).
   - **Thuộc tính tính toán không lưu cột DB (`.Ignore()` trong `PropertyConfiguration.cs`):** `Customer.IsSuspended` (`Status == "SUSPENDED"`), `Customer.Code` (`CUS-{Id:D6}`), `ServiceOrder.Code` (`[D|B|T]{Id:D10}`), `Connection.AccountId` (`{Type}{CityCode}{Id:D12}`). Lưu ý `ServiceOrder.Status` được lưu dạng số nguyên (`OrderStatus` enum) trong DB.
   - **Chặn tạm ngưng & vô hiệu hóa:** Khi `Customer.Status == "SUSPENDED"` hoặc `Employee.Active == false`, `POST /api/login` từ chối đăng nhập (`403 Forbidden`), và `/api/customer/*` chặn mọi thao tác ghi (`PUT`/`POST`) với `403 Forbidden` (riêng `Employee.Active == false` chặn cả đọc `GET` với `403`).
 - **Vòng đời đơn hàng (8 bước Tech Lead), kết nối & kênh thanh toán:**
@@ -555,5 +548,7 @@ Hệ thống duy trì song song hai bộ migration đồng bộ cho SQLite (`Dem
 | 14 | `20261203095934_TechLeadOrderWorkflow` | `20261203095943_TechLeadOrderWorkflow` | Luồng 8 bước Tech Lead: `ServiceRequests.RequestedProductId`, các cột phí phát sinh + thuế 12.24% trên `ServiceOrders`, và 5 bảng mới `OrderStagePayments`, `SurveyReports`, `SurveyMaterialItems`, `InstallationReports`, `InstallationMaterialItems` |
 | 15 | `20261206142645_HardeningAndAuditSafety` | `20261206142654_HardeningAndAuditSafety` | Bảng sổ hoàn tiền đợt 2 `OrderStagePaymentRefunds` (unique `OperationId`), `PurchaseOrders.Version` concurrency token, filtered unique indexes chống trùng serial active / plan change pending / Stage 2 `PendingBilling` |
 | 16 | `20261211105549_RoleNotifications` | `20261211105604_RoleNotifications` | Bảng `RoleNotifications` (`Id`, `TargetRole`, `TargetCustomerId` FK `Restrict`, `Title`, `Body`, `Route`, `OrderCode`, `CreatedAt`, ràng buộc `CK_RoleNotifications_CustomerScope`, index `(TargetRole, TargetCustomerId, Id)`) và `RoleNotificationReads` (PK kép `(NotificationId, EmployeeId)`, FK `Cascade` tới `RoleNotifications`, FK `Restrict` tới `Employees`) cho thông báo in-app & SSE real-time theo từng tài khoản |
-| 17 | `20261213163921_UserDeviceTokens` | `20261213164000_UserDeviceTokens` | Bảng `UserDeviceTokens` (`Id`, `EmployeeId` FK `Restrict`, `CustomerId` nullable FK `Restrict`, `Token` unique `IX_UserDeviceTokens_Token`, `Platform`, `CreatedAt`, `UpdatedAt`) lưu FCM registration token theo thiết bị/tài khoản phục vụ unicast push cho `Customer` (tối đa 10 token/tài khoản, tự chuyển chủ khi dùng chung máy và tự dọn khi vô hiệu hóa/đổi role/FCM báo token lỗi) |
 | 17 | `20261213163921_UserDeviceTokens` | `20261213164000_UserDeviceTokens` | Bảng `UserDeviceTokens` (`Id`, `EmployeeId` FK `Restrict`, `CustomerId` nullable FK `Restrict`, `Token` max `512` unique `IX_UserDeviceTokens_Token`, `Platform` max `32`, `CreatedAt`, `UpdatedAt`, indexes trên `EmployeeId` và `CustomerId`) lưu token FCM theo thiết bị cho thông báo đẩy đơn tuyến (unicast) của khách hàng |
+| 18 | `20261217102358_CustomerPortalPasswordTracking` | `20261217102417_CustomerPortalPasswordTracking` | Bổ sung cột `Employees.PasswordChangedByUser` (`bool`, mặc định `false`) phân biệt mật khẩu tạm cấp tại quầy với mật khẩu khách hàng tự đổi để khóa quyền reset của Retail sau khi khách tự đặt mật khẩu riêng |
+| 19 | `20261217113251_EmployeeSecurityStamp` | `20261217113257_EmployeeSecurityStamp` | Bổ sung cột `Employees.SecurityStamp` (tối đa `64` ký tự, concurrency token, backfill giá trị trống khi khởi động DB) để thu hồi cookie phiên cũ và chống ghi đồng thời khi đổi/reset mật khẩu hoặc cập nhật quyền/trạng thái |
+| 20 | `20261219162319_IndividualCustomerUniquePhone` | `20261219162326_IndividualCustomerUniquePhone` | Thêm filtered unique index `IX_Customers_Phone_Individual` trên `Customers(Phone)` (`"CustomerType" = 'Individual'` ở SQLite; `[CustomerType] = N'Individual'` ở SQL Server) chống race condition trùng SĐT giữa các khách hàng `Individual` trong khi vẫn cho phép khách `Corporate`/`Enterprise`/`Government` dùng chung số tổng đài |

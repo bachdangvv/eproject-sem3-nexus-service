@@ -1,9 +1,7 @@
 # Dot-sourced by smoke.ps1 after advance-scenarios.ps1. Real HTTP requests and the run's isolated database.
-$historyClient = @{Cookies=(New-Object Microsoft.PowerShell.Commands.WebRequestSession);Token=$null}
-$historyClient.Token = (Call $historyClient '/session').csrfToken
-$historyOwner = Call $historyClient '/register' 'POST' @{name='History Smoke Customer';phone='0900000085';address='85 History Street';cityCode='101';username='history.smoke';password='Nexus-History-2026!'} 201
-$historyClient.Token = (Call $historyClient '/session').csrfToken
-$historyRequest = Call $retail '/requests' 'POST' @{customerId=$historyOwner.customerId;planId=$advancePlan.id;connectionCount=1;hasNexusLandline=$false} 201
+$historyOwner = Call $retail '/customers' 'POST' @{name='History Smoke Customer';phone='0900000085';address='85 History Street';cityCode='101';customerType='Individual';createPortalLogin=$true} 201
+$historyClient = SignIn 'Customer' $historyOwner.portalUsername $historyOwner.temporaryPassword
+$historyRequest = Call $retail '/requests' 'POST' @{customerId=$historyOwner.id;planId=$advancePlan.id;connectionCount=1;hasNexusLandline=$false} 201
 $historyOrder = Call $retail "/requests/$($historyRequest.id)/confirm" 'POST' $null 201
 $null = Advance-ToSurveyApproved $historyOrder.code
 $null = Call $retail "/advances/$($historyOrder.code)/collections" 'POST' (New-DepositMoney 80 'History scenario advance receipt')
