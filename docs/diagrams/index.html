@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nexus Service Marketing System — Architecture &amp; Flow Diagrams</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5;
+      --color-ink: #2d3142;
+      --color-muted: #4f5d75;
+      --color-soft: #5a6580;
+      --color-accent: #bf4520;
+      --color-rule: rgba(45, 49, 66, 0.14);
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(2rem, 3vw + 0.75rem, 2.75rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      margin-bottom: 0.75rem;
+    }
+    .lead {
+      font-size: 0.95rem;
+      color: var(--color-muted);
+      max-width: 68ch;
+      line-height: 1.5;
+      margin-bottom: 2rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1rem;
+    }
+    a.card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: #ffffff;
+      border: 1px solid var(--color-rule);
+      border-radius: 6px;
+      padding: 1.25rem;
+      transition: border-color 140ms ease;
+    }
+    a.card:hover { border-color: var(--color-accent); }
+    .tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--color-accent);
+      margin-bottom: 0.4rem;
+    }
+    .card h2 {
+      font-family: var(--font-sans);
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 0.45rem;
+    }
+    .card p {
+      font-size: 0.85rem;
+      color: var(--color-muted);
+      line-height: 1.45;
+    }
+    .meta {
+      margin-top: 2rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-soft);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p class="eyebrow">Nexus Service Marketing System · Editorial Diagram Suite</p>
+    <h1>Project Diagrams</h1>
+    <p class="lead">Self-contained HTML + SVG diagrams covering the 6-role user flow, Clean Architecture topology, core ER data model, PayPal Sandbox checkout sequence, Level-1 DFD, and 8-step order state machine.</p>
+
+    <div class="grid">
+      <a class="card" href="./01-user-flow-swimlane.html">
+        <p class="tag">01 · Swimlane User Flow</p>
+        <h2>Cross-Functional 8-Step &amp; Billing Flow</h2>
+        <p>End-to-end handoffs across Admin, Retail, Billing, Technical, Tech Lead, and Customer Portal.</p>
+      </a>
+      <a class="card" href="./02-system-architecture.html">
+        <p class="tag">02 · System Architecture</p>
+        <h2>Platform Topology</h2>
+        <p>React 19 + Astryx SPA, .NET 10 Clean Architecture, dual SQL Server / SQLite DBs, PayPal Sandbox v2, and FCM.</p>
+      </a>
+      <a class="card" href="./03-er-data-model.html">
+        <p class="tag">03 · ER / Data Model</p>
+        <h2>Core Entity Relationships</h2>
+        <p>Primary domain entities, cardinalities, filtered unique indexes, and concurrency tokens across 21 migrations.</p>
+      </a>
+      <a class="card" href="./04-paypal-sequence.html">
+        <p class="tag">04 · Sequence Diagram</p>
+        <h2>PayPal Sandbox Checkout</h2>
+        <p>Server-locked order creation, buyer popup approval, ALT stale-invoice protection, and idempotent capture.</p>
+      </a>
+      <a class="card" href="./05-data-flow-dfd.html">
+        <p class="tag">05 · Data Flow (DFD L1)</p>
+        <h2>Information &amp; Ledger Data Flow</h2>
+        <p>External entities, five core processes (P1–P5), and isolated persistent data stores (D1–D5).</p>
+      </a>
+      <a class="card" href="./06-order-state-machine.html">
+        <p class="tag">06 · State Machine</p>
+        <h2>Order &amp; Connection Lifecycles</h2>
+        <p>All 10 ServiceOrder statuses, Reject/Re-Survey/Rework loops, terminal refund paths, and Connection states.</p>
+      </a>
+    </div>
+
+    <p class="meta">Editorial default skin (#f5f5f5 paper · #2d3142 ink · #bf4520 accent · Instrument Serif / Geist / Geist Mono) · Print-ready SVG</p>
+  </div>
+</body>
+</html>

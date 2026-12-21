@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nexus Service — System Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5;
+      --color-ink: #2d3142;
+      --color-muted: #4f5d75;
+      --color-soft: #5a6580;
+      --color-accent: #bf4520;
+      --color-link: #2e5aa8;
+      --color-rule: rgba(45, 49, 66, 0.14);
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2.5rem 2rem;
+    }
+    .frame { max-width: 1120px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.45rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.6rem, 2.5vw + 0.75rem, 2.2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin-bottom: 0.5rem;
+    }
+    .subtitle {
+      font-size: 0.9rem;
+      color: var(--color-muted);
+      margin-bottom: 1.5rem;
+      max-width: 78ch;
+      line-height: 1.45;
+    }
+    svg { width: 100%; min-width: 1000px; display: block; border: 1px solid var(--color-rule); border-radius: 6px; }
+    .cards {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr 0.9fr;
+      gap: 1rem;
+      margin-top: 1.25rem;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid var(--color-rule);
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+    }
+    .card-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--color-soft);
+      margin-bottom: 0.35rem;
+    }
+    .card p { font-size: 0.82rem; color: var(--color-muted); line-height: 1.45; }
+    .card strong { color: var(--color-ink); font-weight: 600; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">System Architecture · Clean Architecture + Dual-DB</p>
+    <h1>Nexus Service Platform Topology</h1>
+    <p class="subtitle">React 19 SPA with Astryx Design System communicating over Cookie + CSRF + SSE to an ASP.NET Core .NET 10 Clean Architecture backend, backed by dual EF Core providers and external PayPal Sandbox &amp; FCM gateways.</p>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1040 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="nexus-arch-title nexus-arch-desc">
+        <title id="nexus-arch-title">Nexus Service System Architecture</title>
+        <desc id="nexus-arch-desc">Three-tier Clean Architecture diagram connecting the React 19 frontend, .NET 10 API and Application layers, SQL Server/SQLite persistence, local document storage, PayPal Sandbox REST v2, and Firebase FCM.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="1040" height="520" fill="#f5f5f5"/>
+
+        <!-- ZONES (3 flat zones, z-order behind arrows and nodes) -->
+        <!-- Zone 1: Client Tier -->
+        <rect x="24" y="32" width="212" height="416" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+        <rect x="36" y="36" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="84" y="45" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="7" font-weight="500" text-anchor="middle" letter-spacing="0.14em">CLIENT TIER</text>
+
+        <!-- Zone 2: .NET 10 Backend Container -->
+        <rect x="276" y="32" width="448" height="416" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.9"/>
+        <rect x="288" y="36" width="168" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="372" y="45" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="7" font-weight="500" text-anchor="middle" letter-spacing="0.14em">.NET 10 CLEAN ARCHITECTURE</text>
+
+        <!-- Zone 3: Persistence & External Gateways -->
+        <rect x="764" y="32" width="252" height="416" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+        <rect x="776" y="36" width="144" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="848" y="45" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="7" font-weight="500" text-anchor="middle" letter-spacing="0.14em">DATA &amp; EXTERNAL APIS</text>
+
+        <!-- CONNECTORS (orthogonal, drawn before nodes, zero box crossings) -->
+        <!-- Web SPA -> Nexus.Api (HTTP + CSRF) -->
+        <line x1="216" y1="128" x2="300" y2="128" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <!-- Nexus.Api -> Web SPA (SSE stream) -->
+        <line x1="300" y1="156" x2="216" y2="156" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+
+        <!-- Web SPA -> PayPal Smart Buttons (vertical) -->
+        <line x1="130" y1="188" x2="130" y2="216" stroke="#2e5aa8" stroke-width="1.1" marker-end="url(#arrow-link)"/>
+
+        <!-- PayPal Smart Buttons -> PayPal Sandbox v2 (routed cleanly below Backend zone at y=464) -->
+        <path d="M 130,276 V 456 Q 130,464 138,464 H 1004 Q 1012,464 1012,456 V 356 Q 1012,348 1004,348 H 996" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+
+        <!-- Nexus.Api (300..484, 96..184) -> Nexus.Application (520..704, 96..184) -->
+        <line x1="484" y1="140" x2="520" y2="140" stroke="#bf4520" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <!-- Nexus.Application -> Nexus.Infrastructure (520..704, 232..320) -->
+        <line x1="612" y1="184" x2="612" y2="232" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+        <!-- Nexus.Application -> Nexus.Domain (300..484, 232..320) via gap between rows -->
+        <path d="M 564,184 V 200 Q 564,208 556,208 H 400 Q 392,208 392,216 V 232" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Nexus.Infrastructure (right edge x=704, y=232..320) -> 4 Data/External targets with 16px separated channels -->
+        <!-- 1. -> SQL Server / SQLite (y=128, channel x=732) -->
+        <path d="M 704,248 H 724 Q 732,248 732,240 V 136 Q 732,128 740,128 H 788" fill="none" stroke="#bf4520" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <!-- 2. -> Document Vault (y=240, channel x=748) -->
+        <path d="M 704,268 H 740 Q 748,268 748,260 V 248 Q 748,240 756,240 H 788" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 3. -> PayPal Sandbox v2 (y=348, channel x=748) -->
+        <path d="M 704,288 H 740 Q 748,288 748,296 V 340 Q 748,348 756,348 H 788" fill="none" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <!-- 4. -> Firebase FCM (y=418, channel x=732) -->
+        <path d="M 704,308 H 724 Q 732,308 732,316 V 410 Q 732,418 740,418 H 788" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- Arrow Labels (clear of all boxes) -->
+        <rect x="224" y="108" width="68" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="258" y="118" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="7.5" text-anchor="middle">REST + CSRF</text>
+
+        <rect x="228" y="162" width="60" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="258" y="172" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="7.5" text-anchor="middle">SSE STREAM</text>
+
+        <rect x="720" y="106" width="64" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="752" y="116" fill="#bf4520" font-family="'Geist Mono', monospace" font-size="7.5" font-weight="600" text-anchor="middle">EF CORE 10</text>
+
+        <rect x="444" y="456" width="144" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="516" y="466" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="7.5" text-anchor="middle">SANDBOX POPUP APPROVAL</text>
+
+        <!-- NODES -->
+        <!-- Client 1: React 19 SPA -->
+        <rect x="44" y="88" width="172" height="100" rx="6" fill="#f5f5f5"/>
+        <rect x="44" y="88" width="172" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+        <rect x="56" y="98" width="64" height="12" rx="2" fill="#ececec"/>
+        <text x="88" y="107" fill="#4f5d75" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">FRONTEND</text>
+        <text x="56" y="128" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">React 19 + Vite 8</text>
+        <text x="56" y="144" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Astryx Design System</text>
+        <text x="56" y="158" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">6 Role Portals · TS 7</text>
+        <text x="56" y="172" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="8.5">localhost:5173 → /api</text>
+
+        <!-- Client 2: PayPal JS SDK -->
+        <rect x="44" y="216" width="172" height="60" rx="6" fill="#f5f5f5"/>
+        <rect x="44" y="216" width="172" height="60" rx="6" fill="#ffffff" stroke="#2e5aa8" stroke-width="1.1"/>
+        <rect x="56" y="224" width="60" height="12" rx="2" fill="#ececec"/>
+        <text x="86" y="233" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">CHECKOUT</text>
+        <text x="56" y="250" fill="#2d3142" font-family="'Geist', sans-serif" font-size="11.5" font-weight="600">PayPal Smart Buttons</text>
+        <text x="56" y="264" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Sandbox buyer popup</text>
+
+        <!-- Backend 1: Nexus.Api (FOCAL 1) -->
+        <rect x="300" y="96" width="184" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="96" width="184" height="88" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.5"/>
+        <rect x="312" y="106" width="56" height="12" rx="2" fill="#bf4520"/>
+        <text x="340" y="115" fill="#ffffff" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">HTTP API</text>
+        <text x="312" y="134" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">Nexus.Api</text>
+        <text x="312" y="150" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">13 Endpoint Groups</text>
+        <text x="312" y="164" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Cookie · SecurityStamp</text>
+        <text x="312" y="176" fill="#bf4520" font-family="'Geist Mono', monospace" font-size="8.5">RateLimit · CSRF · SSE</text>
+
+        <!-- Backend 2: Nexus.Application -->
+        <rect x="520" y="96" width="184" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="96" width="184" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+        <rect x="532" y="106" width="72" height="12" rx="2" fill="#ececec"/>
+        <text x="568" y="115" fill="#4f5d75" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">USE CASES</text>
+        <text x="532" y="134" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">Nexus.Application</text>
+        <text x="532" y="150" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">11 Services · DTOs</text>
+        <text x="532" y="164" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Billing · Deposits · PP</text>
+        <text x="532" y="176" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">OrderWorkflow · Notify</text>
+
+        <!-- Backend 3: Nexus.Domain (left bottom) -->
+        <rect x="300" y="232" width="184" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="232" width="184" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+        <rect x="312" y="242" width="52" height="12" rx="2" fill="#ececec"/>
+        <text x="338" y="251" fill="#4f5d75" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">DOMAIN</text>
+        <text x="312" y="270" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">Nexus.Domain</text>
+        <text x="312" y="286" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Entities &amp; Invariants</text>
+        <text x="312" y="300" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Order/Account ID Rules</text>
+        <text x="312" y="312" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Zero External Deps</text>
+
+        <!-- Backend 4: Nexus.Infrastructure (right bottom, direct facing Data/External) -->
+        <rect x="520" y="232" width="184" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="232" width="184" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+        <rect x="532" y="242" width="84" height="12" rx="2" fill="#ececec"/>
+        <text x="574" y="251" fill="#4f5d75" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">ADAPTERS</text>
+        <text x="532" y="270" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">Nexus.Infrastructure</text>
+        <text x="532" y="286" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">EfNexusStore (21 Mig.)</text>
+        <text x="532" y="300" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">PayPalHttpGateway</text>
+        <text x="532" y="312" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">FirebasePushPublisher</text>
+
+        <!-- Data 1: SQL Server / SQLite (FOCAL 2) -->
+        <rect x="788" y="88" width="208" height="84" rx="6" fill="#f5f5f5"/>
+        <rect x="788" y="88" width="208" height="84" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.5"/>
+        <rect x="800" y="98" width="68" height="12" rx="2" fill="#bf4520"/>
+        <text x="834" y="107" fill="#ffffff" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">DATABASE</text>
+        <text x="800" y="126" fill="#2d3142" font-family="'Geist', sans-serif" font-size="12" font-weight="600">SQL Server / SQLite</text>
+        <text x="800" y="142" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">SqlServerDb · DemoDb</text>
+        <text x="800" y="156" fill="#bf4520" font-family="'Geist Mono', monospace" font-size="8.5">21 synced migrations</text>
+
+        <!-- Data 2: Local Document Storage -->
+        <rect x="788" y="204" width="208" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="788" y="204" width="208" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.1"/>
+        <rect x="800" y="214" width="60" height="12" rx="2" fill="#ececec"/>
+        <text x="830" y="223" fill="#4f5d75" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">STORAGE</text>
+        <text x="800" y="242" fill="#2d3142" font-family="'Geist', sans-serif" font-size="11.5" font-weight="600">Document Vault</text>
+        <text x="800" y="258" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">Survey/Install PDFs ≤10MB</text>
+
+        <!-- External 1: PayPal Sandbox -->
+        <rect x="788" y="312" width="208" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="788" y="312" width="208" height="72" rx="6" fill="#ffffff" stroke="#2e5aa8" stroke-width="1.2"/>
+        <rect x="800" y="322" width="68" height="12" rx="2" fill="#ececec"/>
+        <text x="834" y="331" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="7" font-weight="600" text-anchor="middle" letter-spacing="0.12em">EXTERNAL</text>
+        <text x="800" y="350" fill="#2d3142" font-family="'Geist', sans-serif" font-size="11.5" font-weight="600">PayPal Sandbox v2</text>
+        <text x="800" y="366" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8.5">OAuth2 · Create · Capture</text>
+
+        <!-- External 2: Firebase FCM -->
+        <rect x="788" y="396" width="208" height="44" rx="6" fill="#f5f5f5"/>
+        <rect x="788" y="396" width="208" height="44" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="800" y="416" fill="#2d3142" font-family="'Geist', sans-serif" font-size="11" font-weight="600">Firebase Cloud Messaging</text>
+        <text x="800" y="430" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8">Optional unicast push</text>
+
+        <!-- Legend footer -->
+        <line x1="24" y1="484" x2="52" y2="484" stroke="#bf4520" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="60" y="487" fill="#bf4520" font-family="'Geist Mono', monospace" font-size="8">PRIMARY TRANSACTION PATH</text>
+
+        <line x1="252" y1="484" x2="280" y2="484" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <text x="288" y="487" fill="#2e5aa8" font-family="'Geist Mono', monospace" font-size="8">HTTP / REST / PAYPAL API</text>
+
+        <line x1="476" y1="484" x2="504" y2="484" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="512" y="487" fill="#5a6580" font-family="'Geist Mono', monospace" font-size="8">ASYNC / OPTIONAL (SSE, FCM)</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="card-kicker">Security Perimeter</p>
+        <p><strong>HttpOnly Cookie + X-CSRF-Token</strong> on all mutating routes, IP/actor rate limiting, and instant <code>SecurityStamp</code> revocation on password or role updates.</p>
+      </div>
+      <div class="card">
+        <p class="card-kicker">Dual-Database Parity</p>
+        <p>Identical EF Core 10 model across <strong>SQLite (<code>--demo</code>)</strong> and <strong>SQL Server 2022</strong> with 21 synchronized migrations and optimistic concurrency tokens.</p>
+      </div>
+      <div class="card">
+        <p class="card-kicker">Docker Ready</p>
+        <p><code>docker-compose.yml</code> orchestrates SQL Server, API, and demo profile with <code>/healthz</code> probes and <code>.env</code> secrets.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
