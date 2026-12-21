@@ -76,10 +76,10 @@ $null = Call $billing "/billing/accounts/$($active.accountId)" 'POST' @{includeD
 $serviceBill = Call $billing "/billing/accounts/$($active.accountId)" 'POST'
 Check ($serviceBill.totalAmount -eq 252.54 -and $serviceBill.depositAmount -eq 0) 'deposit D06 full receipt enables 8-step activation; service invoice never bills deposit again'
 $null = Call $technical '/technical/incidents' 'POST' @{accountId=$active.accountId;productId=$invProduct.id;description='Damage after activation';replacementFee=10} 201
-$null = Call $technical "/technical/connections/$($active.accountId)/suspend" 'POST' @{reason='Temporary break'}
+$null = Call $techLead "/technical/connections/$($active.accountId)/suspend" 'POST' @{reason='Temporary break'}
 $null = Call $billing "/deposits/$($fullOrder.code)/refunds" 'POST' (New-DepositMoney 500 'Premature refund') 409
-$null = Call $technical "/technical/connections/$($active.accountId)/reactivate" 'POST'
-$terminated = Call $technical "/technical/connections/$($active.accountId)/terminate" 'POST' @{note='Permanent withdrawal with unpaid bill and damage'}
+$null = Call $techLead "/technical/connections/$($active.accountId)/reactivate" 'POST'
+$terminated = Call $techLead "/technical/connections/$($active.accountId)/terminate" 'POST' @{note='Permanent withdrawal with unpaid bill and damage'}
 Check ($terminated.refundAmount -eq 500 -and $terminated.refundStatus -eq 'Pending') 'deposit D07 termination refunds full held balance; no automatic debt or damage offset'
 $fullRefundInput = New-DepositMoney 500 'Return held security deposit'
 $null = Call $billing "/deposits/$($fullOrder.code)/refunds" 'POST' $fullRefundInput
@@ -91,7 +91,7 @@ Check ($fullReplay.balance -eq 0 -and $fullReplay.transactions.Count -eq 2 -and 
 $waivedOrder = New-DepositOrder 51
 $waivedActive = Complete-WorkflowOrder $waivedOrder.code
 $waived = Call $billing "/deposits/$($waivedOrder.code)"
-$waivedClosed = Call $technical "/technical/connections/$($waivedActive.accountId)/terminate" 'POST' @{note='Waived deposit withdrawal'}
+$waivedClosed = Call $techLead "/technical/connections/$($waivedActive.accountId)/terminate" 'POST' @{note='Waived deposit withdrawal'}
 Check ($waived.status -eq 'Waived' -and $waived.transactions.Count -eq 0 -and $waivedClosed.refundAmount -eq 0) 'deposit D09 51-line waiver activates without fake receipt and has no refundable money'
 
 # D10-D12: Concurrent Stage 1 submits & concurrent deposit refunds
@@ -106,7 +106,7 @@ $null = Call $billing "/orders/$($raceOrder.code)/initial-payment/confirm" 'POST
 $null = Call $technical "/orders/$($raceOrder.code)/survey-report" 'POST' @{distanceMeters=80;distanceOk=$true;serverAvailable=$true;proposedEquipmentFee=0;proposedInstallationFee=0;siteNotes='OK'} 201
 $null = Call $techLead "/orders/$($raceOrder.code)/survey-report/review" 'POST' @{decision='Approved';approvedEquipmentFee=0;approvedInstallationFee=0;reviewNote='OK'}
 $raceActive = Complete-FromFinalBilling $raceOrder.code
-$null = Call $technical "/technical/connections/$($raceActive.accountId)/terminate" 'POST' @{note='Concurrency refund check'}
+$null = Call $techLead "/technical/connections/$($raceActive.accountId)/terminate" 'POST' @{note='Concurrency refund check'}
 $raceRefund1 = New-DepositMoney 500 'Concurrent refund A'
 $raceRefund2 = New-DepositMoney 500 'Concurrent refund B'
 $refundStatuses = @(Concurrent-DepositPosts $billing "/deposits/$($raceOrder.code)/refunds" $raceRefund1 $raceRefund2)

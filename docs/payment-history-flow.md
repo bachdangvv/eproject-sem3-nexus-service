@@ -54,9 +54,7 @@ Luôn sao chép Order ID/Account ID/Invoice Number được cấp, không nhập
 | 15 | Technical chấm dứt; Billing hoàn advance còn 50 và cọc 500 bằng luồng riêng | Payment cước vẫn năm bản ghi/tổng 125; nợ vẫn 632,62. Hai khoản hoàn không thành payment cước |
 | 16 | Đăng nhập một Customer khác | Không thấy Account/lịch sử này; route nhân viên trả 403; truy cập thanh toán thuê bao khác trả 404 |
 
-Ảnh các bước có năm bản ghi: [Billing](evidence/09-payment-history-billing.png), [Retail](evidence/10-payment-history-retail.png), [Customer](evidence/11-payment-history-customer.png).
-
-Nhánh phân trang chạy trước bước chấm dứt hoặc trên Account khác: ghi nhận thêm bảy khoản 1 USD trên kỳ ba với bảy ghi chú/chứng từ khác nhau. Tổng số payment thành 12, lịch sử tổng 132; riêng kỳ ba Paid 7, Due 625,62. Page size 10 phải xem được trang hai chứa hai bản ghi còn lại. Chọn lại bill đầu hoặc lọc kênh phải đưa về trang một, kể cả khi xóa bộ lọc quay lại All billing periods; không làm mất payment khỏi DB. Đã chạy UI nhánh này: [ảnh trang hai](evidence/12-payment-history-pagination.png).
+Nhánh phân trang chạy trước bước chấm dứt hoặc trên Account khác: khi lịch sử có hơn 10 payment qua nhiều kỳ, page size 10 phải xem được trang hai chứa các bản ghi còn lại. Chọn lại bill đầu hoặc lọc kênh phải đưa về trang một, kể cả khi xóa bộ lọc quay lại All billing periods; không làm mất payment khỏi DB.
 
 ## API và kiểm thử
 

@@ -14,7 +14,7 @@ Chính sách triển khai của nhóm:
 - Cọc nằm ngoài hóa đơn cước mới. Hóa đơn tính đầy đủ rental, usage, phí thiết bị và thuế dịch vụ theo chính sách hiện tại. `includeDeposit: true` trả 400 để chặn cộng cọc lần nữa.
 - Billing hoàn sau khi Order Cancelled/NotFeasible hoặc kết nối PermanentlyInactive. Tạm ngừng không mở quyền hoàn cọc.
 - Hoàn tối đa số dư thực giữ; không tự trừ nợ cước hoặc phí hỏng thiết bị. Các khoản đó tiếp tục nằm trong nghiệp vụ billing riêng.
-- Advance có [sổ và luồng riêng](advance-flow.md), chỉ tiền thực nhận mới dùng thanh toán hóa đơn; không thay thế cọc. Thuế trên cọc vẫn là điểm cần xác nhận; luồng hiện tại không tính thuế cọc.
+- Thuế trên cọc vẫn là điểm cần xác nhận; luồng hiện tại không tính thuế cọc. (Tính năng *Advance Payments* trước đây đã bị gỡ bỏ hoàn toàn.)
 
 ```text
 Retail xác nhận Order
@@ -86,30 +86,11 @@ Billing chọn cùng Order và hoàn 200. Kết quả: cọc phải thu lịch s
 
 Nhánh này đã được diễn tập bằng trình duyệt: Retail thu 200, hủy Order, Billing hoàn 200, tải lại vẫn thấy hai giao dịch và số dư 0.
 
-![Kết quả thu và hoàn cọc trên giao diện](evidence/06-deposit-refund.png)
-
 ## Nhánh miễn cọc theo bulk
 
 Với 10 đường BB Basic, sổ cọc hiển thị gốc 5.000, giảm 25% là 1.250, phải thu 3.750 USD. Sau khi thu đủ, kích hoạt rồi lập bill: rental 2.250, thuế 275,40, hóa đơn cước 2.525,40 USD. Tổng dự toán hai khoản là 6.275,40 USD nhưng được ghi thành khoản cọc và hóa đơn riêng.
 
 Với 51 đường BB Basic, sổ cọc là Waived, phải thu 0 và không tạo Collection giả. Có thể kích hoạt sau Feasible. Hóa đơn cước vẫn 12.879,54 USD; chấm dứt không tạo khoản hoàn cọc.
-
-## Đối soát dữ liệu cũ
-
-Migration chỉ thêm hai bảng sổ cọc/giao dịch. Khi API khởi động, backfill tạo hồ sơ cho Order cũ chưa có sổ; chạy lại không tạo thêm hồ sơ hay giao dịch trùng. Hóa đơn cũ giữ nguyên rental, deposit, discount, tax, total, paid, due, trạng thái và các khoản thanh toán.
-
-| Dữ liệu cũ | Xử lý |
-| --- | --- |
-| Đúng một hóa đơn chứa cọc, Paid, có thời điểm trả và tổng giao dịch thanh toán khớp toàn bộ bill | Ghi một phân bổ cọc từ hóa đơn cũ, có `sourceInvoiceId`. Đây là nhập bằng chứng cũ, không thu thêm tiền. |
-| Có đủ hồ sơ hoàn cũ và cọc đã được chứng minh | Nhập lịch sử hoàn, giữ số dư đúng, không mở quyền hoàn lại phần đã chi. |
-| Hóa đơn trả một phần, RolledOver, nhiều hóa đơn cùng chứa cọc, thiếu chứng từ hoặc không có bill | NeedsReconciliation. Không suy ra tiền cọc từ mức giá hay tổng tiền đã trả. Chặn thu mới, kích hoạt và hoàn cho tới khi Billing đối soát. |
-| Trạng thái chờ hoàn cũ có số tiền lý thuyết nhưng không có bằng chứng thu | Vẫn NeedsReconciliation; số được hoàn qua API bằng 0. |
-
-Billing vào Security Deposits, chọn **Reconcile legacy evidence**, nhập tổng cọc thực thu, tổng đã hoàn, mã chứng từ và lý do. Ví dụ bill cũ đã trả 300 nhưng chứng từ xác định chỉ 200 là cọc: nhập collected 200, refunded 0. Giao dịch Reconciliation ghi lại hai tổng đã xác minh; không nhận hoặc gửi tiền lần nữa.
-
-Không được giảm các tổng đã xác minh hoặc ghi đã hoàn nhiều hơn thực thu. Nếu chứng từ cũ chứng minh đã thu cọc thừa, đối soát được ghi đúng số tiền thực tế, kể cả vượt nghĩa vụ gốc; tiền thừa vẫn là tiền khách cần hoàn. Quy tắc thu cọc **mới** vẫn chặn thu vượt mức phải thu. Phải xem chứng từ độc lập, không tự cộng các hóa đơn trùng để tuyên bố đã nhận tiền.
-
-Các chứng từ bị thiếu không thể khôi phục bằng cách lấy giá danh mục hiện tại. Những dữ liệu từng bị mất bởi migration cũ cũng cần đối soát ngoài hệ thống.
 
 ## Chạy kiểm thử tự động
 

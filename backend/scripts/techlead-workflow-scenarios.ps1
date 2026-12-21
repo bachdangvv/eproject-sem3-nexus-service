@@ -146,7 +146,7 @@ $null = Call $otherCust3 '/customer/profile'
 Check $true 'TL17b POST /api/customer/password rejects invalid current/same/bounds/blank (400), updates password (204), invalidates old password and allows re-login'
 
 # Terminate activated connection -> Stage 2 installation fee refund must be rejected (409)
-$null = Call $technical "/technical/connections/$($st8.order.accountId)/terminate" 'POST' @{note='Terminate after activation'}
+$null = Call $techLead "/technical/connections/$($st8.order.accountId)/terminate" 'POST' @{note='Terminate after activation'}
 $null = Call $billing "/orders/$tlCode/final-payment/refund" 'POST' @{
     amount=50; operationId="tl-bad-ref-$([Guid]::NewGuid().ToString('N').Substring(0,12))";
     method='Cash'; reference='BAD-TERM-REF'; note='Should fail after activation'

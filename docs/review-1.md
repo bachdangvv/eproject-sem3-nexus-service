@@ -1,6 +1,6 @@
 # Kịch bản Review 1 Nexus
 
-Luồng hiện tại đã bổ sung thu cọc riêng trước kích hoạt và sổ advance tùy chọn liên kết hóa đơn. Xem [hướng dẫn thu và hoàn cọc](deposit-flow.md) và [thu, phân bổ, hoàn advance](advance-flow.md) để diễn tập đầy đủ; các kết quả ngày 16/11 bên dưới là bằng chứng lịch sử của phiên bản cũ. Gói seed BB Basic không tự có chính sách advance.
+Luồng hiện tại đã bổ sung thu cọc riêng trước kích hoạt. Xem [hướng dẫn thu và hoàn cọc](deposit-flow.md) để diễn tập đầy đủ; các kết quả ngày 16/11 bên dưới là bằng chứng lịch sử của phiên bản cũ.
 
 Dùng API mode mặc định. Chạy FE và BE theo [README](../README.md), rồi mở [trang đăng nhập](http://localhost:5173/login). Cả bốn tài khoản seed dùng mật khẩu demo cục bộ `Nexus-Demo-2026!`. Nút **Sign out** giúp đổi vai trò giữa các bước.
 
@@ -41,4 +41,4 @@ Mã trên là ví dụ khi đây là Order và Connection đầu tiên. Khi rehe
 
 Review 1 ghi nhận thanh toán toàn phần thủ công trên một billing record cho mỗi Connection. Cổng thanh toán, hóa đơn định kỳ, upload hồ sơ, cấp phát thiết bị và cổng khách hàng thuộc scope sau.
 
-Ảnh lịch sử từ prototype ngày 11/11/2026 nằm trong [evidence](evidence/).
+*(Ảnh lịch sử từ prototype ngày 11/11/2026 đã được dọn khỏi kho mã nguồn.)*

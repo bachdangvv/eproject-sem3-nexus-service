@@ -246,13 +246,13 @@ foreach ($item in $ordersToProcess) {
 
 # Step 5: Billing & Invoicing (Billing & Retail)
 
-# Account 0: Cust 1 (Broadband 1 line) -> Invoiced Unpaid, then Retail collects partial payment $100.00
+# Account 0: Cust 1 (Broadband 1 line) -> Invoiced, then Retail collects full balance at counter
 Write-Host "Generating bill for Account $($connectedAccounts[0].accountId)..."
 $inv0 = Call $bill "/billing/accounts/$($connectedAccounts[0].accountId)" 'POST' $null 200
-Write-Host "Recording partial retail payment on Account $($connectedAccounts[0].accountId)..."
+Write-Host "Recording full retail counter payment on Account $($connectedAccounts[0].accountId)..."
 Call $retail "/retail/billing/accounts/$($connectedAccounts[0].accountId)/payment" 'POST' @{
-    amount = 100.0
-    note = "Counter payment: Cash collected at Retail Outlet"
+    method = "Cash"
+    note = "Counter payment: Full cash balance collected at Retail Outlet"
 } 200 | Out-Null
 
 # Account 1: Cust 2 (Broadband 15 lines, 50% bulk discount tier) -> Invoiced Unpaid
@@ -264,17 +264,14 @@ Write-Host "Generating bill for Dial-Up Account $($connectedAccounts[2].accountI
 Call $bill "/billing/accounts/$($connectedAccounts[2].accountId)" 'POST' $null 200 | Out-Null
 Write-Host "Recording full payment via City Office on Account $($connectedAccounts[2].accountId)..."
 Call $bill "/billing/accounts/$($connectedAccounts[2].accountId)/payment" 'POST' @{
-    note = "Settled via City Office Bank Transfer #CHQ-9821"
+    method = "BankTransfer"
+    reference = "CHQ-9821"
+    note = "Settled in full via City Office Bank Transfer #CHQ-9821"
 } 200 | Out-Null
 
-# Account 3: Cust 4 (Landline 25 lines, 75% bulk discount tier) -> Invoiced, then record 2 installments
+# Account 3: Cust 4 (Landline 25 lines, 75% bulk discount tier) -> Invoiced Unpaid (ready for full settlement)
 Write-Host "Generating bill for Bulk Landline Account $($connectedAccounts[3].accountId) (25 lines)..."
 Call $bill "/billing/accounts/$($connectedAccounts[3].accountId)" 'POST' $null 200 | Out-Null
-Write-Host "Recording installment 1 ($200.00) at Retail Outlet..."
-Call $retail "/retail/billing/accounts/$($connectedAccounts[3].accountId)/payment" 'POST' @{
-    amount = 200.0
-    note = "Installment 1 of 2 via corporate credit card"
-} 200 | Out-Null
 
 # Account 4: Cust 5 (Landline with calls & damaged equipment fee)
 Write-Host "Generating detailed Landline bill with calls and equipment fee for $($connectedAccounts[4].accountId)..."
@@ -291,10 +288,10 @@ Write-Host "Account $($connectedAccounts[5].accountId) left as NotBilled (Ready 
 Write-Host ""
 Write-Host "=== SEEDING SUMMARY ==="
 Write-Host "Successfully created 6 billing accounts:"
-Write-Host "1. $($connectedAccounts[0].accountId): Broadband 1 line - Status: PartiallyPaid (Total invoiced, partial cash payment at Retail)"
+Write-Host "1. $($connectedAccounts[0].accountId): Broadband 1 line - Status: Paid (Full cash settlement at Retail Outlet)"
 Write-Host "2. $($connectedAccounts[1].accountId): Broadband 15 lines - Status: Unpaid (50% security deposit discount; full plan rental)"
 Write-Host "3. $($connectedAccounts[2].accountId): Dial-Up 1 line - Status: Paid (Fully settled via City Office)"
-Write-Host "4. $($connectedAccounts[3].accountId): Landline 25 lines - Status: PartiallyPaid (75% security deposit discount; full plan rental, installment 1 paid)"
-Write-Host "5. $($connectedAccounts[4].accountId): Landline 1 line - Status: Unpaid (Includes Local/STD/Mobile call charges + $25 equipment fee)"
+Write-Host "4. $($connectedAccounts[3].accountId): Landline 25 lines - Status: Unpaid (75% security deposit discount; full plan rental awaiting full payment)"
+Write-Host "5. $($connectedAccounts[4].accountId): Landline 1 line - Status: Unpaid (Includes Local/STD/Mobile call charges + `$25 equipment fee)"
 Write-Host "6. $($connectedAccounts[5].accountId): Broadband 1 line - Status: NotBilled (Connection active, ready for initial invoice)"
 Write-Host "All accounts are now live in the database!"

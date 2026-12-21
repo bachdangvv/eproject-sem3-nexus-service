@@ -234,12 +234,14 @@ try {
     $null = Call $guest '/public/track/order/B0000000001' 'GET' $null 404
     $null = Call $guest '/public/track/account/B101000000000001' 'GET' $null 404
     Check $true 'removed /public/track/* endpoints return 404'
-    $product = Call $technical '/products' 'POST' @{name='Temporary modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=40} 201
-    $product = Call $technical "/products/$($product.id)" 'PUT' @{name='Updated modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=45}
-    Check (@(Call $technical '/products' | Where-Object id -eq $product.id).Count -eq 1) 'technical can read/create/update products'
+    $null = Call $technical '/products' 'POST' @{name='Temporary modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=40} 403
+    $product = Call $admin '/products' 'POST' @{name='Temporary modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=40} 201
+    $null = Call $technical "/products/$($product.id)" 'PUT' @{name='Updated modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=45} 403
+    $product = Call $admin "/products/$($product.id)" 'PUT' @{name='Updated modem';description='Smoke';active=$true;quantityInStock=1;replacementPrice=45}
+    Check (@(Call $technical '/products' | Where-Object id -eq $product.id).Count -eq 1) 'technical can read products but cannot create or edit catalog'
     $null = Call $technical "/products/$($product.id)" 'DELETE' $null 403
     $null = Call $admin "/products/$($product.id)" 'DELETE' $null 204
-    Check ((Call $admin '/products' | Where-Object id -eq $product.id).active -eq $false) 'product create, edit and archive (admin-only delete)'
+    Check ((Call $admin '/products' | Where-Object id -eq $product.id).active -eq $false) 'product create, edit and archive are admin-only'
 
     $customerName = "$([char]0x004E)$([char]0x0067)$([char]0x0075)$([char]0x0079)$([char]0x1EC5)$([char]0x006E) $([char]0x0056)$([char]0x0103)$([char]0x006E) A"
     $customerPayload = @{name=$customerName;phone='0900000001';address='10 Nexus Street';cityCode='101';taxId='0101234567';email='a@example.vn';contactPerson='Nguyen Van A';customerType='Corporate'}
@@ -312,20 +314,18 @@ try {
     $retailLookup = Call $retail "/retail/billing/accounts/$($connected.accountId)"
     Check ($retailLookup.status -eq 'Unpaid' -and $retailLookup.totalAmount -eq $expectedTotal) 'Retail till-date billing view'
 
-    # Retail in-store partial payment collection
-    $partialInput = @{amount=100;note='Cash payment at outlet';operationId=[Guid]::NewGuid().ToString();invoiceId=$bill.invoiceId}
-    $partialPay = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $partialInput
-    Check ($partialPay.status -eq 'PartiallyPaid' -and $partialPay.paidAmount -eq 100 -and $partialPay.dueAmount -eq 152.54) 'Retail partial in-store payment collection'
-    $partialReplay = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $partialInput
-    Check ($partialReplay.paidAmount -eq 100 -and $partialReplay.payments.Count -eq 1 -and $partialReplay.payments[0].id -eq $partialPay.payments[0].id) 'B03 retail partial retry preserves one payment'
-    $null = Call $billing "$billingRoute/payment" 'POST' $partialInput 409
-    $changedPartial = $partialInput.Clone(); $changedPartial.amount = 101
-    $null = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $changedPartial 409
+    # Partial payments rejected across Retail and Billing; Retail settles invoice in full
+    $null = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' @{amount=100;note='Partial retail rejected';operationId=[Guid]::NewGuid().ToString();invoiceId=$bill.invoiceId} 400
+    $null = Call $billing "$billingRoute/payment" 'POST' @{amount=100;note='Partial billing rejected';operationId=[Guid]::NewGuid().ToString();invoiceId=$bill.invoiceId} 400
+    Check $true 'Retail and Billing reject partial invoice payments with 400'
 
-    # Settle remaining balance by Billing
-    $settlementInput = @{operationId=[Guid]::NewGuid().ToString();invoiceId=$bill.invoiceId}
-    $paid = Call $billing "$billingRoute/payment" 'POST' $settlementInput
-    $paidAgain = Call $billing "$billingRoute/payment" 'POST' $settlementInput
+    $settlementInput = @{amount=$expectedTotal;note='Cash full payment at outlet';operationId=[Guid]::NewGuid().ToString();invoiceId=$bill.invoiceId}
+    $paid = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $settlementInput
+    $paidAgain = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $settlementInput
+    Check ($paid.status -eq 'Paid' -and $paid.paidAmount -eq $expectedTotal -and $paid.dueAmount -eq 0 -and $paidAgain.payments.Count -eq 1 -and $paidAgain.payments[0].id -eq $paid.payments[0].id) 'B03 retail full payment retry preserves one payment'
+    $null = Call $billing "$billingRoute/payment" 'POST' $settlementInput 409
+    $changedSettlement = $settlementInput.Clone(); $changedSettlement.amount = 253.00
+    $null = Call $retail "/retail/billing/accounts/$($connected.accountId)/payment" 'POST' $changedSettlement 409
     $billAgain = Call $billing $billingRoute 'POST'
     $stored = Call $billing $billingRoute
     Check ($paid.status -eq 'Paid' -and $paid.paidAt -and $paidAgain.paidAt -eq $paid.paidAt -and
@@ -398,15 +398,16 @@ try {
     $null = Call $admin '/admin/vendor-payments' 'POST' @{purchaseOrderId=$po2.id;amount=10.00;method='Cash'} 409
     Check $true 'cancelled purchase order cannot be received or paid'
 
-    # 4. Vendor Payments
-    $paymentPayload = @{purchaseOrderId=$po.id;amount=700.00;method='BankTransfer';reference='VCB-SMOKE-01';note='Partial payment for PO'}
+    # 4. Vendor Payments (Full-Balance Only)
+    $null = Call $admin '/admin/vendor-payments' 'POST' @{purchaseOrderId=$po.id;amount=700.00;method='BankTransfer';reference='VCB-PARTIAL';note='Partial rejected'} 400
+    $null = Call $admin '/admin/vendor-payments' 'POST' @{purchaseOrderId=$po.id;amount=1300.00;method='Cash';note='Overpayment rejected'} 400
+    $paymentPayload = @{purchaseOrderId=$po.id;amount=1200.00;method='BankTransfer';reference='VCB-SMOKE-01';note='Full payment for PO'}
     $payment = Call $admin '/admin/vendor-payments' 'POST' $paymentPayload 201
-    Check ($payment.paymentNumber -like 'VP-*' -and $payment.amount -eq 700.00 -and $payment.method -eq 'BankTransfer') 'vendor payment recorded'
+    Check ($payment.paymentNumber -like 'VP-*' -and $payment.amount -eq 1200.00 -and $payment.method -eq 'BankTransfer') 'vendor full payment recorded (partial & overpayment rejected with 400)'
     $poAfterPay = (Call $admin '/admin/purchases' | Where-Object id -eq $po.id)
-    Check ($poAfterPay.paidAmount -eq 700.00 -and $poAfterPay.paymentStatus -eq 'PartiallyPaid') 'purchase order paidAmount and PartiallyPaid status updated'
-    # Payment exceeding remaining balance rejected
-    $null = Call $admin '/admin/vendor-payments' 'POST' @{purchaseOrderId=$po.id;amount=600.00;method='Cash'} 400
-    Check $true 'payment exceeding remaining balance ($500) rejected'
+    Check ($poAfterPay.paidAmount -eq 1200.00 -and $poAfterPay.paymentStatus -eq 'Paid') 'purchase order paidAmount and Paid status updated'
+    $null = Call $admin '/admin/vendor-payments' 'POST' @{purchaseOrderId=$po.id;amount=100.00;method='Cash'} 409
+    Check $true 'duplicate payment on already-paid purchase order rejected with 409'
 
     # 5. Technical Equipment Allocation & Stock Decrement
     $equipStock = Call $technical '/technical/equipment'
@@ -426,13 +427,13 @@ try {
     Check ($productAfterAllocation.quantityInStock -eq 29) 'product stock automatically decremented on connection allocation (30 - 1 = 29)'
 
     # Verify ConnectionCount > 1 stock check and multi-unit decrement
-    $bulkEquipProd = Call $technical '/products' 'POST' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=1;replacementPrice=50} 201
+    $bulkEquipProd = Call $admin '/products' 'POST' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=1;replacementPrice=50} 201
     $bulkReq = Call $retail '/requests' 'POST' @{customerId=$customer.id;planId=$bb.id;hasNexusLandline=$false;connectionCount=2} 201
     $bulkOrder = Call $retail "/requests/$($bulkReq.id)/confirm" 'POST' $null 201
     $null = Advance-ToSurveyApproved $bulkOrder.code
     $null = Call $billing "/orders/$($bulkOrder.code)/final-payment/confirm" 'POST' @{note='Confirm $0 Stage 2'}
     $null = Call $technical "/orders/$($bulkOrder.code)/installation-report" 'POST' @{assignedProductId=$bulkEquipProd.id;signalTestPassed=$true;customerRepresentative='Bulk Rep';customerAccepted=$true} 400
-    $null = Call $technical "/products/$($bulkEquipProd.id)" 'PUT' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=5;replacementPrice=50}
+    $null = Call $admin "/products/$($bulkEquipProd.id)" 'PUT' @{name='Smoke Bulk ONT';description='Multi-unit stock test';active=$true;quantityInStock=5;replacementPrice=50}
     $null = Call $technical "/orders/$($bulkOrder.code)/installation-report" 'POST' @{assignedProductId=$bulkEquipProd.id;signalTestPassed=$true;customerRepresentative='Bulk Rep';customerAccepted=$true} 201
     $bulkConn = (Call $techLead "/orders/$($bulkOrder.code)/installation-report/review" 'POST' @{decision='Approved';reviewNote='Bulk ONT approved'}).order
     Check ($bulkConn.status -eq 'Connected' -and ((Call $technical '/products' | Where-Object id -eq $bulkEquipProd.id).quantityInStock -eq 3)) '8-step activation enforces and decrements stock by ConnectionCount (5 - 2 = 3)'
@@ -469,11 +470,34 @@ try {
     $connDetail = Call $retail "/connections/$($equipConnected.accountId)"
     Check ($connDetail.accountId -eq $equipConnected.accountId -and $connDetail.status -eq 'Active') 'connection detail retrieval'
 
-    $suspendedConn = Call $technical "/technical/connections/$($equipConnected.accountId)/suspend" 'POST' @{reason='Scheduled fiber line maintenance'}
-    Check ($suspendedConn.status -eq 'TemporarilyInactive' -and $suspendedConn.suspendReason -eq 'Scheduled fiber line maintenance' -and $suspendedConn.suspendedAt) 'connection suspended to TemporarilyInactive'
+    # Direct lifecycle mutations are TechLead-only (Technical gets 403 and must submit a request)
+    $null = Call $technical "/technical/connections/$($equipConnected.accountId)/suspend" 'POST' @{reason='Unauthorized direct suspend'} 403
+    $suspendedConn = Call $techLead "/technical/connections/$($equipConnected.accountId)/suspend" 'POST' @{reason='Scheduled fiber line maintenance'}
+    Check ($suspendedConn.status -eq 'TemporarilyInactive' -and $suspendedConn.suspendReason -eq 'Scheduled fiber line maintenance' -and $suspendedConn.suspendedAt) 'TechLead direct suspend transitions connection to TemporarilyInactive (Technical 403)'
 
-    $reactivatedConn = Call $technical "/technical/connections/$($equipConnected.accountId)/reactivate" 'POST'
-    Check ($reactivatedConn.status -eq 'Active' -and !$reactivatedConn.suspendReason) 'connection reactivated to Active'
+    $null = Call $technical "/technical/connections/$($equipConnected.accountId)/reactivate" 'POST' $null 403
+    $reactivatedConn = Call $techLead "/technical/connections/$($equipConnected.accountId)/reactivate" 'POST'
+    Check ($reactivatedConn.status -eq 'Active' -and !$reactivatedConn.suspendReason) 'TechLead direct reactivate restores connection to Active (Technical 403)'
+
+    # 7b. Connection Lifecycle Change Request Workflow (Retail & Technical submit -> TechLead & Admin approve/reject)
+    $null = Call $retail '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Suspend';reason=''} 400
+    $retailSuspendReq = Call $retail '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Suspend';reason='Customer counter request for travel hold'} 201
+    Check ($retailSuspendReq.status -eq 'Pending' -and $retailSuspendReq.action -eq 'Suspend' -and $retailSuspendReq.requestedById -gt 0) 'retail submits Suspend lifecycle request'
+    $null = Call $technical '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Terminate';reason='Duplicate pending conflict'} 409
+    $null = Call $technical "/lifecycle-requests/$($retailSuspendReq.id)/approve" 'POST' $null 403
+    $null = Call $retail "/lifecycle-requests/$($retailSuspendReq.id)/approve" 'POST' $null 403
+    $approvedSuspendReq = Call $techLead "/lifecycle-requests/$($retailSuspendReq.id)/approve" 'POST' @{note='Approved travel hold'}
+    Check ($approvedSuspendReq.status -eq 'Approved' -and $approvedSuspendReq.currentConnectionStatus -eq 'TemporarilyInactive') 'techLead approves retail Suspend request and updates connection'
+
+    $techReactivateReq = Call $technical '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Reactivate';reason='Line check complete'} 201
+    Check ($techReactivateReq.status -eq 'Pending' -and $techReactivateReq.action -eq 'Reactivate') 'technical submits Reactivate lifecycle request'
+    $null = Call $technical "/lifecycle-requests/$($techReactivateReq.id)/reject" 'POST' @{note='Forbidden self-reject'} 403
+    $approvedReactivateReq = Call $admin "/lifecycle-requests/$($techReactivateReq.id)/approve" 'POST' @{note='Restored by Admin'}
+    Check ($approvedReactivateReq.status -eq 'Approved' -and $approvedReactivateReq.currentConnectionStatus -eq 'Active') 'admin approves technical Reactivate request and restores connection'
+
+    $retailTermRejectReq = Call $retail '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Terminate';reason='Accidental cancellation request'} 201
+    $rejectedTermReq = Call $techLead "/lifecycle-requests/$($retailTermRejectReq.id)/reject" 'POST' @{note='Customer decided to keep service'}
+    Check ($rejectedTermReq.status -eq 'Rejected' -and $rejectedTermReq.currentConnectionStatus -eq 'Active') 'techLead rejects Terminate request without closing connection'
 
     # 8. 5-Criteria Advanced Search (Orders & Connections)
     $escapedCustomerTerm = [uri]::EscapeDataString($searchTerm)
@@ -506,15 +530,28 @@ try {
     $planChangeReq = Call $retail '/plan-changes' 'POST' @{connectionId=$connDetail.id;targetPlanId=$newBbPlan.id;note='Customer requested speed upgrade'} 201
     Check ($planChangeReq.status -eq 'Pending' -and $planChangeReq.targetPlanId -eq $newBbPlan.id -and $planChangeReq.requestedById -gt 0) 'plan change request submitted with requestedById'
     $null = Call $retail '/plan-changes' 'POST' @{connectionId=$connDetail.id;targetPlanId=$newBbPlan.id;note='Duplicate pending check'} 409
-    $approvedPlanChange = Call $technical "/plan-changes/$($planChangeReq.id)/approve" 'POST'
-    Check ($approvedPlanChange.status -eq 'Approved' -and $approvedPlanChange.reviewedAt) 'plan change request approved by Technical'
+    $null = Call $technical "/plan-changes/$($planChangeReq.id)/approve" 'POST' $null 403
+    $null = Call $technical "/plan-changes/$($planChangeReq.id)/reject" 'POST' @{note='Forbidden check'} 403
+    $approvedPlanChange = Call $techLead "/plan-changes/$($planChangeReq.id)/approve" 'POST'
+    Check ($approvedPlanChange.status -eq 'Approved' -and $approvedPlanChange.reviewedAt) 'plan change request approval restricted to TechLead/Admin (Technical 403)'
+    $techPlanChangeReq = Call $technical '/plan-changes' 'POST' @{connectionId=$connDetail.id;targetPlanId=$bb.id;note='Technical requested plan migration for review'} 201
+    Check ($techPlanChangeReq.status -eq 'Pending' -and $techPlanChangeReq.targetPlanId -eq $bb.id) 'technical can submit plan change request for TechLead/Admin review'
+    $null = Call $technical "/plan-changes/$($techPlanChangeReq.id)/approve" 'POST' $null 403
+    $null = Call $technical "/plan-changes/$($techPlanChangeReq.id)/reject" 'POST' @{note='Self-reject forbidden'} 403
+    $rejectedTechPlanChange = Call $techLead "/plan-changes/$($techPlanChangeReq.id)/reject" 'POST' @{note='Keep upgraded plan active'}
+    Check ($rejectedTechPlanChange.status -eq 'Rejected' -and $rejectedTechPlanChange.reviewedAt) 'techLead can reject technical-submitted plan change request'
 
-    # Terminate connection and verify security deposit refund calculation and disbursement
-    $terminatedConn = Call $technical "/technical/connections/$($equipConnected.accountId)/terminate" 'POST' @{note='Subscriber relocated outside coverage'}
+    # Terminate connection via lifecycle request approval and verify security deposit refund calculation & disbursement
+    $null = Call $technical "/technical/connections/$($equipConnected.accountId)/terminate" 'POST' @{note='Direct terminate forbidden for Technical'} 403
+    $techTermReq = Call $technical '/lifecycle-requests' 'POST' @{connectionId=$connDetail.id;action='Terminate';reason='Subscriber relocated outside coverage'} 201
+    $approvedTermReq = Call $techLead "/lifecycle-requests/$($techTermReq.id)/approve" 'POST' @{note='Confirmed relocation closure'}
+    Check ($approvedTermReq.status -eq 'Approved' -and $approvedTermReq.currentConnectionStatus -eq 'PermanentlyInactive') 'techLead approves Terminate request and closes connection'
+    $terminatedConn = Call $retail "/connections/$($equipConnected.accountId)"
     Check ($terminatedConn.status -eq 'PermanentlyInactive' -and $terminatedConn.refundStatus -eq 'Pending' -and $terminatedConn.refundAmount -eq 500.00) 'connection permanently terminated with security deposit refund calculated'
     $refundedView = Call $billing "/deposits/$($equipOrder.code)/refunds" 'POST' @{amount=500;operationId=[Guid]::NewGuid().ToString();method='Cheque';reference='CHEQUE-1001';note='Withdrawal refund'}
     Check ($refundedView.status -eq 'Refunded' -and $refundedView.refundedAmount -eq 500.00 -and $refundedView.balance -eq 0) 'security deposit refund disbursed'
-    $null = Call $billing "/billing/accounts/$($equipConnected.accountId)/refund" 'POST' @{note='Duplicate refund'} 409
+    $null = Call $billing "/deposits/$($equipOrder.code)/refunds" 'POST' @{amount=1;operationId=[Guid]::NewGuid().ToString();method='Cheque';reference='CHEQUE-1002';note='Duplicate refund over balance'} 409
+    $null = Call $billing "/billing/accounts/$($equipConnected.accountId)/refund" 'POST' @{note='Legacy refund route removed'} 404
 
     # 11. Customer Queries & Dynamic FAQ Catalog
     $queryPayload = @{
@@ -547,7 +584,7 @@ try {
     Check ($demoSession.role -eq 'Customer' -and $demoSession.customerId -eq 1 -and $demoSession.customerCode -eq 'CUS-000001') 'customer.demo session exposes customerId and customerCode'
     foreach ($staffRoute in @(
         '/retail-shops', '/employees', '/customers', '/requests', '/orders',
-        '/connections', '/documents', '/plan-changes', '/queries',
+        '/connections', '/documents', '/plan-changes', '/lifecycle-requests', '/queries',
         '/billing/accounts', "/billing/accounts/$($connected.accountId)",
         '/retail/billing/accounts', '/technical/equipment'
     )) {
@@ -669,25 +706,26 @@ try {
     $null = Call $regClient '/customer/plan-changes' 'POST' @{connectionId=1;targetPlanId=$newBbPlan.id;note='IDOR check'} 404
     Check $true 'IDOR cross-customer access returns 404'
 
-    # Billing & online payment (Channel = CustomerPortal)
+    # Billing & PayPal Sandbox full-balance online payment (Channel = CustomerPortal, Method = PayPal)
     $null = Call $billing "/billing/accounts/$custAccountId" 'POST'
     $custBillsBefore = @(Call $regClient '/customer/billing')
     $custBill = ($custBillsBefore | Where-Object accountId -eq $custAccountId)[0]
     Check ($custBill.status -eq 'Unpaid' -and $custBill.dueAmount -gt 0) 'customer billing view shows unpaid invoice'
-    $onlineInput = @{invoiceId=$custBill.invoiceId;amount=100.00;note='Online partial payment';operationId=[Guid]::NewGuid().ToString()}
-    $onlinePartial = Call $regClient "/customer/billing/$custAccountId/payments" 'POST' $onlineInput 201
+    $null = Call $regClient "/customer/billing/$custAccountId/payments" 'POST' @{invoiceId=$custBill.invoiceId;amount=100.00;note='Partial rejected';operationId=[Guid]::NewGuid().ToString()} 400
+    Check $true 'customer online PayPal checkout rejects partial payment amounts with 400'
+    $onlineInput = @{invoiceId=$custBill.invoiceId;note='Online PayPal full settlement';operationId=[Guid]::NewGuid().ToString()}
+    $onlineFull = Call $regClient "/customer/billing/$custAccountId/payments" 'POST' $onlineInput 201
     $onlineReplay = Call $regClient "/customer/billing/$custAccountId/payments" 'POST' $onlineInput 201
-    Check ($onlineReplay.paidAmount -eq 100 -and $onlineReplay.payments.Count -eq 1) 'B03 customer payment retry shares the original receipt'
-    Check ($onlinePartial.status -eq 'PartiallyPaid' -and (@($onlinePartial.payments | Where-Object channel -eq 'CustomerPortal').Count -eq 1)) 'customer online partial payment uses CustomerPortal channel'
-    $onlineFull = Call $regClient "/customer/billing/$custAccountId/payments" 'POST' @{note='Online full settlement'} 201
-    Check ($onlineFull.status -eq 'Paid' -and $onlineFull.dueAmount -eq 0) 'customer online full settlement marks invoice Paid'
+    $paypalReceipt = @($onlineFull.payments | Where-Object channel -eq 'CustomerPortal')[0]
+    Check ($onlineReplay.paidAmount -eq $custBill.dueAmount -and $onlineReplay.payments.Count -eq 1) 'B03 customer PayPal payment retry shares the original receipt'
+    Check ($onlineFull.status -eq 'Paid' -and $onlineFull.dueAmount -eq 0 -and $null -ne $paypalReceipt -and $paypalReceipt.method -eq 'PayPal' -and $paypalReceipt.reference -match '^PP-[A-F0-9]{8,}$') 'customer online PayPal full settlement marks invoice Paid with PayPal method and PP- reference'
 
     # Self-service plan change + Technical approval
     $custPlanChange = Call $regClient '/customer/plan-changes' 'POST' @{connectionId=$custConn.id;targetPlanId=$newBbPlan.id;note='Upgrade via portal'} 201
     $null = Call $regClient '/customer/plan-changes' 'POST' @{connectionId=$custConn.id;targetPlanId=$newBbPlan.id;note='Dup'} 409
     $custPlanChanges = @(Call $regClient '/customer/plan-changes')
     Check (@($custPlanChanges | Where-Object id -eq $custPlanChange.id).Count -eq 1) 'customer plan change created and listed'
-    $approvedCustPc = Call $technical "/plan-changes/$($custPlanChange.id)/approve" 'POST'
+    $approvedCustPc = Call $admin "/plan-changes/$($custPlanChange.id)/approve" 'POST'
     Check ($approvedCustPc.status -eq 'Approved') 'staff approved customer-submitted plan change'
 
     # Self-service query + Retail answer
@@ -767,8 +805,12 @@ try {
         $usageBulkBill.previousDueBalance -eq 7155.30 -and $usageBulkBill.totalAmount -eq 14338.38 -and
         $usageBulkBill.discountAmount -eq 0) 'bulk never discounts usage, equipment or carried debt; prior debt is not taxed twice'
 
+    # Advance Payments feature completely removed -> /advances and /customer/advances return 404
+    $null = Call $billing '/advances' 'GET' $null 404
+    $null = Call $regClient '/customer/advances' 'GET' $null 404
+    Check $true 'removed /advances and /customer/advances endpoints return 404'
+
     . (Join-Path $PSScriptRoot 'deposit-scenarios.ps1')
-    . (Join-Path $PSScriptRoot 'advance-scenarios.ps1')
     . (Join-Path $PSScriptRoot 'payment-history-scenarios.ps1')
 
     # 16. Isolated server2 ($Port + 1): Reserved/Duplicate Register, SUSPENDED Customer & Deactivated Employee Blocking + Reactivation

@@ -118,4 +118,4 @@ dotnet run --project backend/Nexus.DepositChecks --no-build --no-restore -- --sq
 
 Smoke và EF/service tạo database test riêng, có các ca hồi quy B01–B04 như phần E. SQL Server runtime cần chạy thêm ở máy có LocalDB. Để chạy A–D bằng UI, ghi lại ngày/người chạy, Order/Account/bill thực tế, số tiền quan sát, PASS/FAIL và ảnh; đây là luồng hướng dẫn, không phải biên bản xác nhận đã chạy UI.
 
-Tài liệu sâu hơn: [cọc](deposit-flow.md), [advance](advance-flow.md), [payment history](payment-history-flow.md).
+Tài liệu sâu hơn: [cọc](deposit-flow.md), [payment history](payment-history-flow.md).
