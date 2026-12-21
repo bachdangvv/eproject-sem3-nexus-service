@@ -22,6 +22,7 @@ import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -53,6 +54,63 @@ export interface BillingConfirmationsSectionProps {
 
 type ConfirmationRow = OrderWorkflowView & Record<string, unknown> & { code: string };
 
+function pendingReceipt(wf: OrderWorkflowView) {
+  const stage = wf.order.status === 'PendingInitialBilling' ? 'InitialDeposit' : 'InstallationAdjustment';
+  return wf.stagePayments.findLast((p) => p.stage === stage && p.status === 'PendingBilling');
+}
+
+function PaymentReview({ workflow }: { workflow: OrderWorkflowView }): JSX.Element {
+  const { order, additionalChargeSubtotal, additionalChargeTax } = workflow;
+  const initial = order.status === 'PendingInitialBilling';
+  const receipt = pendingReceipt(workflow);
+  const lines = order.request.connectionCount ?? 1;
+  return (
+    <VStack gap={4}>
+      <Card variant="muted" padding={4}>
+        <VStack gap={2}>
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+            <Text weight="medium">{initial ? 'Stage 1 Deposit' : 'Stage 2 Charges'}</Text>
+            <Text weight="bold" hasTabularNumbers>{formatUsd(receipt?.amount ?? 0)}</Text>
+          </HStack>
+          {!initial && additionalChargeSubtotal > 0 && (
+            <Text type="supporting" hasTabularNumbers>
+              {formatUsd(additionalChargeSubtotal)} subtotal + {formatUsd(additionalChargeTax)} tax
+            </Text>
+          )}
+          {!receipt && <Text type="supporting">No additional payment is required.</Text>}
+        </VStack>
+      </Card>
+      <MetadataList columns={1}>
+        <MetadataListItem label="Order">
+          <CopyableId value={order.code} label="Order Code" />
+        </MetadataListItem>
+        <MetadataListItem label="Customer">{order.request.customerName}</MetadataListItem>
+        <MetadataListItem label="Plan">
+          {order.request.planName} · {lines} {lines === 1 ? 'line' : 'lines'}
+        </MetadataListItem>
+        {receipt && (
+          <MetadataListItem label="Payment Method">
+            {receipt.method === 'BankTransfer' ? 'Bank Transfer' : receipt.method}
+          </MetadataListItem>
+        )}
+        {receipt && <MetadataListItem label="Reference">{receipt.reference}</MetadataListItem>}
+        {receipt && <MetadataListItem label="Submitted By">{receipt.submittedBy}</MetadataListItem>}
+        {receipt && (
+          <MetadataListItem label="Submitted At">
+            <Timestamp value={receipt.submittedAt} format="date_time" />
+          </MetadataListItem>
+        )}
+        {receipt?.note && <MetadataListItem label="Note">{receipt.note}</MetadataListItem>}
+      </MetadataList>
+      <Text type="supporting">
+        {initial
+          ? 'Confirming sends this order to Technical for a field survey.'
+          : 'Confirming sends this order to Technical for installation.'}
+      </Text>
+    </VStack>
+  );
+}
+
 export function BillingConfirmationsSection({
   refreshTrigger,
   onCountChange,
@@ -70,6 +128,7 @@ export function BillingConfirmationsSection({
 
   const [confirmTarget, setConfirmTarget] = useState<OrderWorkflowView | null>(null);
   const [confirmNote, setConfirmNote] = useState('');
+  const confirmingRef = useRef(false);
 
   const [rejectTarget, setRejectTarget] = useState<{ code: string; stage: 'initial' | 'final' } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -138,10 +197,18 @@ export function BillingConfirmationsSection({
     }
   };
 
-  const handleConfirmSubmit = async () => {
-    if (!confirmTarget) return;
+  const closeConfirmation = () => {
+    if (confirmingRef.current) return;
+    setConfirmTarget(null);
+    setConfirmNote('');
+    setDialogError(null);
+  };
+
+  const handleConfirm = async () => {
     const wf = confirmTarget;
+    if (!wf || busyCode || confirmingRef.current) return;
     const note = confirmNote.trim() || undefined;
+    confirmingRef.current = true;
     setBusyCode(wf.order.code);
     setDialogError(null);
     setError(null);
@@ -156,11 +223,12 @@ export function BillingConfirmationsSection({
       }
       setConfirmTarget(null);
       setConfirmNote('');
-      setDialogError(null);
+      setItems((prev) => prev.filter((item) => item.order.code !== wf.order.code));
       await refreshQueue();
     } catch (err) {
       setDialogError(err instanceof Error ? err.message : 'Confirmation failed.');
     } finally {
+      confirmingRef.current = false;
       setBusyCode(null);
     }
   };
@@ -275,13 +343,7 @@ export function BillingConfirmationsSection({
       width: proportional(1.8, { minWidth: 250 }),
       renderCell: (wf) => {
         const isStage1 = wf.order.status === 'PendingInitialBilling';
-        const pendingPayment = wf.stagePayments
-          .filter(
-            (p) =>
-              p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
-              p.status === 'PendingBilling',
-          )
-          .slice(-1)[0];
+        const pendingPayment = pendingReceipt(wf);
 
         if (isStage1) {
           return (
@@ -323,13 +385,7 @@ export function BillingConfirmationsSection({
       align: 'end',
       renderCell: (wf) => {
         const isStage1 = wf.order.status === 'PendingInitialBilling';
-        const pendingPayment = wf.stagePayments
-          .filter(
-            (p) =>
-              p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
-              p.status === 'PendingBilling',
-          )
-          .slice(-1)[0];
+        const pendingPayment = pendingReceipt(wf);
         const needsStage2Receipt = !isStage1 && wf.additionalChargeRemaining > 0 && !pendingPayment;
         const isBusy = busyCode === wf.order.code;
 
@@ -376,11 +432,12 @@ export function BillingConfirmationsSection({
                 size="sm"
                 variant="primary"
                 label="Confirm"
-                isDisabled={isBusy}
+                isLoading={isBusy}
+                isDisabled={isBusy || (isStage1 && !pendingPayment)}
                 onClick={() => {
-                  setConfirmTarget(wf);
-                  setConfirmNote('');
                   setDialogError(null);
+                  setConfirmNote('');
+                  setConfirmTarget(wf);
                 }}
               />
             )}
@@ -459,6 +516,74 @@ export function BillingConfirmationsSection({
           </VStack>
         </Card>
       )}
+
+      {/* Confirm Stage 1 / Stage 2 Payment Dialog */}
+      <Dialog
+        isOpen={Boolean(confirmTarget)}
+        onOpenChange={(open) => {
+          if (!open) closeConfirmation();
+        }}
+        purpose="form"
+        width={520}
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title={
+                confirmTarget?.order.status === 'PendingInitialBilling'
+                  ? `Confirm Stage 1 Deposit · ${confirmTarget.order.code}`
+                  : `Confirm Stage 2 Payment · ${confirmTarget?.order.code ?? ''}`
+              }
+              onOpenChange={(open) => {
+                if (!open) closeConfirmation();
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={3}>
+                <ApiErrorBanner
+                  title="Confirmation failed"
+                  error={dialogError}
+                  onDismiss={() => setDialogError(null)}
+                />
+                {confirmTarget && <PaymentReview workflow={confirmTarget} />}
+                <FormLayout>
+                  <TextArea
+                    label="Billing Confirmation Note (optional)"
+                    value={confirmNote}
+                    isDisabled={Boolean(busyCode)}
+                    onChange={setConfirmNote}
+                    placeholder="e.g. Receipt verified against bank statement"
+                    maxLength={250}
+                    rows={2}
+                    isOptional
+                  />
+                </FormLayout>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="secondary"
+                  label="Cancel"
+                  isDisabled={Boolean(busyCode)}
+                  onClick={closeConfirmation}
+                />
+                <Button
+                  variant="primary"
+                  label="Confirm & Dispatch"
+                  isLoading={Boolean(busyCode)}
+                  isDisabled={Boolean(busyCode)}
+                  onClick={() => void handleConfirm()}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
 
       {/* Reject Dialog */}
       <Dialog
@@ -615,134 +740,6 @@ export function BillingConfirmationsSection({
                   isLoading={Boolean(busyCode)}
                   isDisabled={!payReference.trim() || Boolean(busyCode)}
                   onClick={() => void handleCollectAndConfirmStage2()}
-                />
-              </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
-
-      {/* Confirm Stage 1 / Stage 2 Payment Dialog */}
-      <Dialog
-        isOpen={Boolean(confirmTarget)}
-        onOpenChange={(open) => {
-          if (!open && !busyCode) {
-            setConfirmTarget(null);
-            setConfirmNote('');
-            setDialogError(null);
-          }
-        }}
-        purpose="form"
-        width={480}
-      >
-        <Layout
-          header={
-            <DialogHeader
-              title={
-                confirmTarget?.order.status === 'PendingInitialBilling'
-                  ? `Confirm Stage 1 Deposit · ${confirmTarget.order.code}`
-                  : `Confirm Stage 2 Payment · ${confirmTarget?.order.code ?? ''}`
-              }
-              subtitle={
-                confirmTarget
-                  ? `${confirmTarget.order.request.customerName} · ${confirmTarget.order.request.planName}`
-                  : undefined
-              }
-              onOpenChange={(open) => {
-                if (!open && !busyCode) {
-                  setConfirmTarget(null);
-                  setConfirmNote('');
-                  setDialogError(null);
-                }
-              }}
-            />
-          }
-          content={
-            <LayoutContent>
-              {confirmTarget && (() => {
-                const isStage1 = confirmTarget.order.status === 'PendingInitialBilling';
-                const pendingPayment = confirmTarget.stagePayments
-                  .filter(
-                    (p) =>
-                      p.stage === (isStage1 ? 'InitialDeposit' : 'InstallationAdjustment') &&
-                      p.status === 'PendingBilling',
-                  )
-                  .slice(-1)[0];
-                return (
-                  <VStack gap={3}>
-                    <ApiErrorBanner
-                      title="Confirmation failed"
-                      error={dialogError}
-                      onDismiss={() => setDialogError(null)}
-                    />
-                    <Banner
-                      status="info"
-                      container="card"
-                      collapsible={false}
-                      title={
-                        isStage1
-                          ? 'Dispatch to Technical Survey'
-                          : 'Dispatch to Technical Installation'
-                      }
-                      description={
-                        isStage1
-                          ? 'Confirming records this security deposit in SecurityDeposits and unlocks field survey for Technical.'
-                          : 'Confirming marks post-survey charges settled and moves this order to ReadyForInstallation.'
-                      }
-                    />
-                    <MetadataList>
-                      <MetadataListItem label="Stage">
-                        {isStage1 ? 'Stage 1 — Initial Security Deposit' : 'Stage 2 — Post-Survey Charges'}
-                      </MetadataListItem>
-                      <MetadataListItem label="Amount">
-                        {pendingPayment
-                          ? `${formatUsd(pendingPayment.amount)} (${pendingPayment.method})`
-                          : isStage1
-                            ? formatUsd(confirmTarget.depositRequired)
-                            : '$0.00 (No additional charge)'}
-                      </MetadataListItem>
-                      {pendingPayment && (
-                        <MetadataListItem label="Receipt Reference">
-                          {`${pendingPayment.reference} · submitted by ${pendingPayment.submittedBy}`}
-                        </MetadataListItem>
-                      )}
-                    </MetadataList>
-                    <FormLayout>
-                      <TextArea
-                        label="Billing Confirmation Note (optional)"
-                        value={confirmNote}
-                        isDisabled={Boolean(busyCode)}
-                        onChange={setConfirmNote}
-                        placeholder="e.g. Receipt verified against bank statement"
-                        maxLength={250}
-                        rows={2}
-                        isOptional
-                      />
-                    </FormLayout>
-                  </VStack>
-                );
-              })()}
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
-                <Button
-                  variant="secondary"
-                  label="Cancel"
-                  isDisabled={Boolean(busyCode)}
-                  onClick={() => {
-                    setConfirmTarget(null);
-                    setConfirmNote('');
-                    setDialogError(null);
-                  }}
-                />
-                <Button
-                  variant="primary"
-                  label="Confirm & Dispatch"
-                  isLoading={Boolean(busyCode)}
-                  isDisabled={Boolean(busyCode)}
-                  onClick={() => void handleConfirmSubmit()}
                 />
               </HStack>
             </LayoutFooter>

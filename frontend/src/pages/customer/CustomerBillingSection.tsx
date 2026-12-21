@@ -76,6 +76,12 @@ interface PendingPayPalCapture {
   invoiceId: number | null;
 }
 
+function withCapturedAccount(accounts: BillingView[], captured: BillingView): BillingView[] {
+  const index = accounts.findIndex((account) => account.accountId === captured.accountId);
+  if (index === -1) return [captured, ...accounts];
+  return accounts.map((account, i) => (i === index ? captured : account));
+}
+
 interface PayPalReceiptState {
   captureId: string;
   paypalOrderId: string;
@@ -172,7 +178,7 @@ export function CustomerBillingSection({
 
   const isMountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
-  const seqRef = useRef(0);
+  const activeLoad = useRef<{ captured?: BillingView } | null>(null);
   const submittingRef = useRef(false);
   const returnHandledRef = useRef(false);
 
@@ -180,12 +186,14 @@ export function CustomerBillingSection({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      activeLoad.current = null;
     };
   }, []);
 
   const loadData = useCallback(
     async (silent = false) => {
-      const seq = ++seqRef.current;
+      const load: { captured?: BillingView } = {};
+      activeLoad.current = load;
       if (silent) {
         onRefreshingChange(true);
       } else {
@@ -200,18 +208,24 @@ export function CustomerBillingSection({
           getPublicCities(),
           getProfile(),
         ]);
-        if (!isMountedRef.current || seq !== seqRef.current) return;
+        if (activeLoad.current !== load) return;
+        // A capture may have settled while this earlier billing snapshot was in flight.
+        const accounts = load.captured ? withCapturedAccount(billList, load.captured) : billList;
         setConnections(connList);
-        setBillingAccounts(billList);
+        setBillingAccounts(accounts);
+        setDrawerRecord((prev) =>
+          prev ? accounts.find((account) => account.accountId === prev.accountId) ?? null : null,
+        );
         setDeposits(depositList);
         setCities(cityList);
         setProfile(profileData);
-        onCountChange(billList.length);
+        onCountChange(accounts.length);
       } catch (err) {
-        if (!isMountedRef.current || seq !== seqRef.current) return;
+        if (activeLoad.current !== load) return;
         setLoadError(extractErrorMessage(err, 'Failed to load connections and billing accounts.'));
       } finally {
-        if (isMountedRef.current && seq === seqRef.current) {
+        if (activeLoad.current === load) {
+          activeLoad.current = null;
           setLoading(false);
           onRefreshingChange(false);
         }
@@ -309,12 +323,8 @@ export function CustomerBillingSection({
           ) ??
           null;
 
-        setBillingAccounts((prev) => {
-          const exists = prev.some((b) => b.accountId === updated.accountId);
-          return exists
-            ? prev.map((b) => (b.accountId === updated.accountId ? updated : b))
-            : [updated, ...prev];
-        });
+        if (activeLoad.current) activeLoad.current.captured = updated;
+        setBillingAccounts((prev) => withCapturedAccount(prev, updated));
         setDrawerRecord((prev) => (prev?.accountId === updated.accountId ? updated : prev));
         setPayReceipt({
           captureId: result.captureId,
@@ -337,6 +347,8 @@ export function CustomerBillingSection({
       } catch (err) {
         if (!isMountedRef.current) return;
         setPayError(extractErrorMessage(err, 'Could not capture PayPal Sandbox payment.'));
+        // The response may have been lost after settlement. Keep the original ID for retry.
+        void loadData(true);
       } finally {
         submittingRef.current = false;
         if (isMountedRef.current) {
@@ -344,7 +356,7 @@ export function CustomerBillingSection({
         }
       }
     },
-    [toast],
+    [loadData, toast],
   );
 
   useEffect(() => {
