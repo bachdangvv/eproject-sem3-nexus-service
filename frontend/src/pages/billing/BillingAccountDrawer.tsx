@@ -3,7 +3,6 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
 import { Card } from '@astryxdesign/core/Card';
-import { Code } from '@astryxdesign/core/Code';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
@@ -17,7 +16,7 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Step, Stepper } from '@astryxdesign/core/Stepper';
-import { pixel, Table, type TableColumn } from '@astryxdesign/core/Table';
+import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
@@ -47,7 +46,6 @@ import {
   parseAccountIdMetadata,
   validateNonNegativeCurrency,
   validateNonNegativeInt,
-  validatePositiveCurrency,
 } from './billingTypes';
 
 export interface BillingAccountDrawerProps {
@@ -60,7 +58,7 @@ export interface BillingAccountDrawerProps {
   error?: string | null;
   onDismissError?: () => void;
   onRefresh?: (accountId: string) => void;
-  onCreateBill?: (accountId: string, input?: CreateInvoiceInput) => Promise<void> | void;
+  onCreateBill?: (accountId: string, input?: CreateInvoiceInput) => Promise<boolean>;
   onRecordPayment?: (accountId: string, input?: RecordPaymentInput) => Promise<boolean>;
 }
 
@@ -87,12 +85,7 @@ function getRefundTokenColor(status?: string): TokenColor {
 }
 
 function renderInvoiceStatusPill(status: string): JSX.Element {
-  if (
-    status === 'Paid' ||
-    status === 'PartiallyPaid' ||
-    status === 'Unpaid' ||
-    status === 'NotBilled'
-  ) {
+  if (status === 'Paid' || status === 'Unpaid' || status === 'NotBilled') {
     return <BillingStatusPill status={status as BillingStatus} />;
   }
   if (status === 'RolledOver') {
@@ -120,7 +113,7 @@ export function BillingAccountDrawer({
   const activeStep =
     record?.status === 'Paid'
       ? 2
-      : record?.status === 'Unpaid' || record?.status === 'PartiallyPaid'
+      : record?.status === 'Unpaid'
         ? 1
         : 0;
 
@@ -136,8 +129,6 @@ export function BillingAccountDrawer({
 
   // Payment recording form state
   const [showPaymentForm, setShowPaymentForm] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentAmountError, setPaymentAmountError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
@@ -156,8 +147,6 @@ export function BillingAccountDrawer({
     setPeriodEnd(undefined);
     setInvoiceErrors({});
     setShowPaymentForm(false);
-    setPaymentAmount('');
-    setPaymentAmountError(null);
     setPaymentMethod('Cash');
     setPaymentReference('');
     setPaymentNote('');
@@ -222,22 +211,23 @@ export function BillingAccountDrawer({
       periodStart: periodStart ? `${periodStart}T00:00:00Z` : undefined,
       periodEnd: periodEnd ? `${periodEnd}T00:00:00Z` : undefined,
     };
-    await onCreateBill(record.accountId, input);
+    if (!(await onCreateBill(record.accountId, input))) return;
     setShowInvoiceForm(false);
+    setLocalMins('0');
+    setStdMins('0');
+    setMobileMins('0');
+    setEquipFee('0');
+    setPeriodStart(undefined);
+    setPeriodEnd(undefined);
+    setInvoiceErrors({});
   };
 
   const handleRecordPaymentSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!record || !onRecordPayment) return;
-    const { value, error: validationError } = validatePositiveCurrency(paymentAmount);
-    if (validationError || value === null) {
-      setPaymentAmountError(validationError ?? 'Enter a valid positive payment amount.');
-      return;
-    }
-    setPaymentAmountError(null);
+    if (!record || !onRecordPayment || effectiveDue <= 0) return;
     const input: RecordPaymentInput = {
       invoiceId: record.invoiceId,
-      amount: value,
+      amount: effectiveDue,
       channel: 'CityOffice',
       method: paymentMethod,
       reference: paymentReference.trim() || undefined,
@@ -245,7 +235,6 @@ export function BillingAccountDrawer({
     };
     if (!await onRecordPayment(record.accountId, input)) return;
     setShowPaymentForm(false);
-    setPaymentAmount('');
     setPaymentMethod('Cash');
     setPaymentReference('');
     setPaymentNote('');
@@ -254,26 +243,23 @@ export function BillingAccountDrawer({
   const invoiceColumns: TableColumn<InvoiceItemView & Record<string, unknown>>[] = [
     {
       key: 'invoiceNumber',
-      header: 'Invoice #',
-      width: pixel(155),
-      renderCell: (inv) => <Code>{inv.invoiceNumber}</Code>,
-    },
-    {
-      key: 'period',
-      header: 'Billing Period',
-      width: pixel(180),
+      header: 'Invoice & Period',
+      width: proportional(1.8, { minWidth: 220 }),
       renderCell: (inv) => (
-        <Text type="supporting">
-          <Timestamp value={inv.billingPeriodStart} format="date" />
-          {' — '}
-          <Timestamp value={inv.billingPeriodEnd} format="date" />
-        </Text>
+        <VStack gap={0.5} hAlign="start">
+          <CopyableId value={inv.invoiceNumber} label="Invoice Number" />
+          <Text type="supporting" size="sm">
+            <Timestamp value={inv.billingPeriodStart} format="date" />
+            {' — '}
+            <Timestamp value={inv.billingPeriodEnd} format="date" />
+          </Text>
+        </VStack>
       ),
     },
     {
       key: 'totalAmount',
       header: 'Total',
-      width: pixel(95),
+      width: pixel(88),
       align: 'end',
       renderCell: (inv) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -282,20 +268,9 @@ export function BillingAccountDrawer({
       ),
     },
     {
-      key: 'paidAmount',
-      header: 'Paid',
-      width: pixel(90),
-      align: 'end',
-      renderCell: (inv) => (
-        <Text type="supporting" hasTabularNumbers>
-          {formatUsd(inv.paidAmount)}
-        </Text>
-      ),
-    },
-    {
       key: 'dueAmount',
       header: 'Due',
-      width: pixel(90),
+      width: pixel(88),
       align: 'end',
       renderCell: (inv) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -306,7 +281,7 @@ export function BillingAccountDrawer({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
+      width: pixel(118),
       renderCell: (inv) => renderInvoiceStatusPill(inv.status),
     },
   ];
@@ -316,6 +291,7 @@ export function BillingAccountDrawer({
     <Drawer
       isOpen={isOpen}
       onOpenChange={onOpenChange}
+      purpose={showInvoiceForm || showPaymentForm ? 'form' : 'info'}
       label={record ? `Account ${record.accountId}` : 'Billing Account Details'}
       width={600}
     >
@@ -667,12 +643,12 @@ export function BillingAccountDrawer({
                 ) : null}
 
                 {/* Form to Record Payment */}
-                {(record.status === 'Unpaid' || record.status === 'PartiallyPaid') && showPaymentForm ? (
+                {record.status === 'Unpaid' && showPaymentForm ? (
                   <Card padding={4}>
                     <form onSubmit={(e) => void handleRecordPaymentSubmit(e)}>
                       <VStack gap={3}>
                         <HStack hAlign="between" vAlign="center">
-                          <Heading level={4}>Record Payment Collection</Heading>
+                          <Heading level={4}>Record Full Payment Collection</Heading>
                           <Button
                             size="sm"
                             variant="ghost"
@@ -681,25 +657,13 @@ export function BillingAccountDrawer({
                           />
                         </HStack>
 
+                        <Card variant="muted" padding={3}>
+                          <Text weight="bold" hasTabularNumbers>
+                            {formatUsd(effectiveDue)}
+                          </Text>
+                        </Card>
+
                         <FormLayout>
-                          <TextInput
-                            label="Payment Amount ($)"
-                            placeholder={String(effectiveDue)}
-                            inputMode="decimal"
-                            hasClear
-                            value={paymentAmount}
-                            onChange={(val) => {
-                              setPaymentAmount(val);
-                              if (paymentAmountError) setPaymentAmountError(null);
-                            }}
-                            status={
-                              paymentAmountError
-                                ? { type: 'error', message: paymentAmountError }
-                                : undefined
-                            }
-                            description={`Total balance due is ${formatUsd(effectiveDue)}. Supports partial payment.`}
-                            isRequired
-                          />
                           <Selector
                             label="Payment Method"
                             value={paymentMethod}
@@ -731,12 +695,12 @@ export function BillingAccountDrawer({
                           <Button
                             type="submit"
                             variant="primary"
-                            label="Confirm Payment Collection"
+                            label={`Confirm Full Payment (${formatUsd(effectiveDue)})`}
                             isLoading={actionLoading}
                             isDisabled={actionLoading}
                           />
                         </HStack>
-              </VStack>
+                      </VStack>
                     </form>
                   </Card>
                 ) : null}
@@ -794,15 +758,7 @@ export function BillingAccountDrawer({
                     container="section"
                     collapsible={false}
                     title="Payment Pending"
-                    description={`Outstanding balance of ${formatUsd(effectiveDue)}. Record manual payment once funds are collected.`}
-                  />
-                ) : record.status === 'PartiallyPaid' ? (
-                  <Banner
-                    status="warning"
-                    container="section"
-                    collapsible={false}
-                    title="Partially Paid"
-                    description={`Remaining balance of ${formatUsd(effectiveDue)}. Additional payments can be recorded.`}
+                    description={`Outstanding balance of ${formatUsd(effectiveDue)}. Record full payment once funds are collected.`}
                   />
                 ) : (
                   <Banner
@@ -883,17 +839,13 @@ export function BillingAccountDrawer({
                     }}
                   />
                 ) : null}
-                {record && (record.status === 'Unpaid' || record.status === 'PartiallyPaid') && onRecordPayment && !showPaymentForm ? (
+                {record && record.status === 'Unpaid' && onRecordPayment && !showPaymentForm ? (
                   <Button
                     variant="primary"
-                    label="Record Payment"
+                    label="Record Full Payment"
                     isLoading={actionLoading}
                     isDisabled={actionLoading || isLoading}
-                    onClick={() => {
-                      setPaymentAmount(String(effectiveDue));
-                      setPaymentAmountError(null);
-                      setShowPaymentForm(true);
-                    }}
+                    onClick={() => setShowPaymentForm(true)}
                   />
                 ) : null}
                 <Button

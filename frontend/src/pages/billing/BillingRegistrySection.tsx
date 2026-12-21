@@ -2,7 +2,6 @@
  * Billing connected accounts registry, financial KPI overview, and batch invoice inspection section.
  */
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,16 +9,11 @@ import {
   useState,
   type JSX,
 } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -62,11 +56,8 @@ import {
 export function BillingRegistrySection({
   records,
   citiesByCode,
-  refreshTrigger,
   onRecordUpsert,
-  onBatchRefresh,
   onCountChange,
-  onRefreshingChange,
   initialStatusFilter = 'ALL',
 }: BillingSectionProps & { initialStatusFilter?: BillingStatusFilter }): JSX.Element {
   const toast = useToast();
@@ -82,11 +73,9 @@ export function BillingRegistrySection({
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
   const isMountedRef = useRef(true);
-  const requestSeqRef = useRef(0);
   const drawerSeqRef = useRef(0);
   const generatingBillRef = useRef(false);
   const processingPaymentRef = useRef(false);
-  const hasMountedRefreshRef = useRef(false);
   const recordsRef = useRef(records);
 
   useLayoutEffect(() => {
@@ -104,97 +93,10 @@ export function BillingRegistrySection({
     onCountChange(records.length);
   }, [onCountChange, records.length]);
 
-  const refreshAllRecords = useCallback(async () => {
-    const current = recordsRef.current;
-    if (current.length === 0) {
-      onRefreshingChange(false);
-      return;
-    }
-    const seq = ++requestSeqRef.current;
-    onRefreshingChange(true);
-    setActionError(null);
-    try {
-      const settled = await Promise.allSettled(
-        current.map((rec) => getBillingAccount(rec.accountId)),
-      );
-      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      const updated: BillingView[] = [];
-      const failures: Array<{ accountId: string; reason: unknown }> = [];
-      settled.forEach((item, index) => {
-        if (item.status === 'fulfilled') {
-          updated.push(item.value);
-        } else {
-          failures.push({
-            accountId: current[index]?.accountId ?? 'session accounts',
-            reason: item.reason,
-          });
-        }
-      });
-      if (updated.length > 0) {
-        onBatchRefresh(updated);
-        setDrawerRecord((prev) => {
-          if (!prev) return prev;
-          return updated.find((item) => item.accountId === prev.accountId) ?? prev;
-        });
-      }
-      if (failures.length > 0) {
-        const first = failures[0];
-        const detail = formatBillingError(
-          first.reason,
-          first.accountId,
-          'Failed to refresh account status.',
-        );
-        setActionError(
-          failures.length === current.length
-            ? `Failed to refresh billing registry (${failures.length} of ${current.length} failed): ${detail}`
-            : `Refreshed ${updated.length} of ${current.length} accounts; ${failures.length} failed (${first.accountId}): ${detail}`,
-        );
-      }
-    } catch (err) {
-      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setActionError(
-        formatBillingError(err, 'registry accounts', 'Failed to refresh billing registry.'),
-      );
-    } finally {
-      if (isMountedRef.current) {
-        onRefreshingChange(false);
-      }
-    }
-  }, [onBatchRefresh, onRefreshingChange]);
-
-  useEffect(() => {
-    if (!hasMountedRefreshRef.current) {
-      hasMountedRefreshRef.current = true;
-      return;
-    }
-    if (refreshTrigger <= 0) return;
-
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled && isMountedRef.current) {
-        return refreshAllRecords();
-      }
-      return undefined;
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshAllRecords, refreshTrigger]);
-
-  const summary = useMemo(() => {
-    let notBilled = 0;
-    let unpaid = 0;
-    let partiallyPaid = 0;
-    let paid = 0;
-    for (const rec of records) {
-      if (rec.status === 'NotBilled') notBilled += 1;
-      else if (rec.status === 'Unpaid') unpaid += 1;
-      else if (rec.status === 'PartiallyPaid') partiallyPaid += 1;
-      else paid += 1;
-    }
-    return { total: records.length, notBilled, unpaid, partiallyPaid, paid };
-  }, [records]);
+  const syncedDrawerRecord = useMemo(() => {
+    if (!drawerRecord) return null;
+    return records.find((item) => item.accountId === drawerRecord.accountId) ?? drawerRecord;
+  }, [drawerRecord, records]);
 
   const filteredRows = useMemo<BillingRow[]>(() => {
     const needle = searchInput.trim().toLowerCase();
@@ -218,10 +120,10 @@ export function BillingRegistrySection({
     resetKey: `${statusFilter}::${searchInput.trim().toLowerCase()}`,
   });
 
-  const handleCreateBill = async (accountId: string, input?: CreateInvoiceInput) => {
+  const handleCreateBill = async (accountId: string, input?: CreateInvoiceInput): Promise<boolean> => {
     const normalized = normalizeAccountId(accountId);
     if (!normalized || generatingBillRef.current || processingPaymentRef.current) {
-      return;
+      return false;
     }
     generatingBillRef.current = true;
     setBusyAccountId(normalized);
@@ -230,7 +132,7 @@ export function BillingRegistrySection({
 
     try {
       const updated = await createBillingRecord(normalized, input);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) return false;
       onRecordUpsert(updated);
       setDrawerRecord((prev) =>
         prev && prev.accountId === updated.accountId ? updated : prev,
@@ -238,8 +140,9 @@ export function BillingRegistrySection({
       toast({
         body: `Created billing record for ${updated.accountId} (${formatUsd(updated.amount)}, Unpaid).`,
       });
+      return true;
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) return false;
       const msg = formatBillingError(
         err,
         normalized,
@@ -249,6 +152,7 @@ export function BillingRegistrySection({
       if (drawerOpen) {
         setDrawerError(msg);
       }
+      return false;
     } finally {
       generatingBillRef.current = false;
       if (isMountedRef.current) {
@@ -283,11 +187,7 @@ export function BillingRegistrySection({
       );
       const collectedAmount = computeCollectedAmount(prevRecord, updated, input?.amount);
       toast({
-        body: `Recorded payment of ${formatUsd(collectedAmount)} for ${updated.accountId}${
-          updated.status === 'PartiallyPaid'
-            ? ` (${formatUsd(updated.dueAmount ?? 0)} remaining)`
-            : ''
-        }.`,
+        body: `Recorded full payment of ${formatUsd(collectedAmount)} for ${updated.accountId}.`,
       });
       return true;
     } catch (err) {
@@ -363,30 +263,31 @@ export function BillingRegistrySection({
   const columns: TableColumn<BillingRow>[] = [
     {
       key: 'accountId',
-      header: 'Account ID',
+      header: 'Account / Order',
       width: pixel(215),
-      renderCell: (row) => <CopyableId value={row.accountId} label="Account ID" />,
-    },
-    {
-      key: 'orderId',
-      header: 'Order ID',
-      width: pixel(190),
-      renderCell: (row) => <CopyableId value={row.orderId} label="Order ID" />,
+      renderCell: (row) => (
+        <VStack gap={0.5} hAlign="start">
+          <CopyableId value={row.accountId} label="Account ID" />
+          <Text type="supporting" size="sm">
+            {row.orderId}
+          </Text>
+        </VStack>
+      ),
     },
     {
       key: 'customerName',
       header: 'Customer',
-      width: proportional(1.4, { minWidth: 150 }),
+      width: proportional(1.2, { minWidth: 135 }),
       renderCell: (row) => <Text weight="semibold">{row.customerName}</Text>,
     },
     {
       key: 'planName',
       header: 'Service Plan',
-      width: proportional(1.4, { minWidth: 155 }),
+      width: proportional(1.3, { minWidth: 150 }),
       renderCell: (row) => {
         const meta = parseAccountIdMetadata(row.accountId);
         return (
-          <VStack gap={1}>
+          <VStack gap={0.5} hAlign="start">
             <Text type="body">{row.planName}</Text>
             {meta ? <ServiceTypeToken type={meta.serviceType} /> : null}
           </VStack>
@@ -396,20 +297,24 @@ export function BillingRegistrySection({
     {
       key: 'amount',
       header: 'Amount',
-      width: pixel(110),
+      width: pixel(105),
       align: 'end',
-      renderCell: (row) => <Text weight="semibold">{formatUsd(row.amount)}</Text>,
+      renderCell: (row) => (
+        <Text weight="semibold" hasTabularNumbers>
+          {formatUsd(row.amount)}
+        </Text>
+      ),
     },
     {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
+      width: pixel(110),
       renderCell: (row) => <BillingStatusPill status={row.status} />,
     },
     {
       key: 'paidAt',
       header: 'Paid (UTC)',
-      width: pixel(185),
+      width: pixel(160),
       renderCell: (row) =>
         row.paidAt ? (
           <Timestamp value={row.paidAt} format="date_time" timezoneID="UTC" isTimezoneShown />
@@ -420,125 +325,40 @@ export function BillingRegistrySection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(185),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        const isNotBilled = row.status === 'NotBilled';
-        const isPayable = row.status === 'Unpaid' || row.status === 'PartiallyPaid';
-
-        if (!isNotBilled && !isPayable) {
-          return (
-            <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-              <Button
-                size="sm"
-                variant="secondary"
-                label="View"
-                onClick={() => handleOpenDrawer(row)}
-              />
-            </HStack>
-          );
-        }
-
-        const menuItems: DropdownMenuOption[] = [
-          {
-            id: 'view',
-            label: 'View Account',
-            onClick: () => handleOpenDrawer(row),
-          },
-        ];
-
-        return (
-          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-            {isNotBilled ? (
-              <Button
-                size="sm"
-                variant="primary"
-                label="Create Bill"
-                isLoading={busyAccountId === row.accountId}
-                isDisabled={busyAccountId !== null}
-                onClick={() => void handleCreateBill(row.accountId)}
-              />
-            ) : (
-              <Button
-                size="sm"
-                variant="primary"
-                label="Record Payment"
-                isLoading={busyAccountId === row.accountId}
-                isDisabled={busyAccountId !== null}
-                onClick={() => void handleRecordPayment(row.accountId)}
-              >
-                Record Pay
-              </Button>
-            )}
-            <MoreMenu
-              size="sm"
-              variant="ghost"
-              alignment="end"
-              label="More actions"
-              items={menuItems}
-            />
-          </HStack>
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => handleOpenDrawer(row)}
+        />
+      ),
     },
   ];
 
   return (
-    <VStack gap={5}>
-      <Grid columns={{ minWidth: 160, max: 5 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Tracked Accounts</Text>
-            <Heading level={2}>{summary.total}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Not Billed</Text>
-            <Heading level={2}>{summary.notBilled}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Unpaid</Text>
-            <Heading level={2}>{summary.unpaid}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Partially Paid</Text>
-            <Heading level={2}>{summary.partiallyPaid}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Paid</Text>
-            <Heading level={2}>{summary.paid}</Heading>
-          </VStack>
-        </Card>
-      </Grid>
-
-      <Card padding={6}>
-        <VStack gap={5}>
+    <Card padding={6}>
+      <VStack gap={5}>
           <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-            <HStack gap={3} vAlign="end" wrap="wrap">
-              <Selector
-                label="Billing Status"
-                options={BILLING_STATUS_FILTER_ITEMS}
-                value={statusFilter}
-                onChange={(val) => setStatusFilter(val as BillingStatusFilter)}
-                width={200}
-              />
-              <Badge variant="neutral" label={`${filteredRows.length} total`} />
-            </HStack>
+            <Selector
+              label="Billing Status"
+              isLabelHidden
+              options={BILLING_STATUS_FILTER_ITEMS}
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val as BillingStatusFilter)}
+              width={180}
+            />
 
             <TextInput
               type="search"
               label="Filter Billing Registry"
+              isLabelHidden
               placeholder="Account ID, order, customer, or plan..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={300}
+              width={290}
               value={searchInput}
               onChange={setSearchInput}
             />
@@ -597,10 +417,9 @@ export function BillingRegistrySection({
             label="Billing accounts registry pagination"
           />
         </VStack>
-      </Card>
 
       <BillingAccountDrawer
-        record={drawerRecord}
+        record={syncedDrawerRecord}
         citiesByCode={citiesByCode}
         isOpen={drawerOpen}
         onOpenChange={handleDrawerOpenChange}
@@ -609,9 +428,9 @@ export function BillingRegistrySection({
         error={drawerError}
         onDismissError={() => setDrawerError(null)}
         onRefresh={(id) => void handleRefreshDrawer(id)}
-        onCreateBill={(id, input) => void handleCreateBill(id, input)}
+        onCreateBill={handleCreateBill}
         onRecordPayment={handleRecordPayment}
       />
-    </VStack>
+    </Card>
   );
 }

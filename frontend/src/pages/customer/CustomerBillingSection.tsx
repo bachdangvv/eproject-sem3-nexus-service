@@ -1,7 +1,7 @@
 /**
  * Customer connections lifecycle, itemized invoices, and online invoice payment (/customer/billing).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -13,7 +13,6 @@ import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -25,7 +24,6 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
-import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -44,7 +42,14 @@ import {
 import { PaymentHistory } from '../shared/PaymentHistory';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { getBilling, getConnections, getProfile, payBillingOnline } from '../../services/customerApi';
+import { apiRequest } from '../../services/apiClient';
+import {
+  capturePayPalOrder,
+  createPayPalOrder,
+  getBilling,
+  getConnections,
+  getProfile,
+} from '../../services/customerApi';
 import { getPublicCities } from '../../services/publicApi';
 import type {
   BillingStatus,
@@ -52,24 +57,47 @@ import type {
   CityView,
   ConnectionLifecycleView,
   CustomerProfileView,
+  DepositView,
 } from '../../types/nexus';
 import {
   extractErrorMessage,
   formatCityDisplay,
-  validatePositiveCurrency,
   type BillingRow,
   type CustomerSectionProps,
   type InvoiceRow,
 } from './customerTypes';
 
 type BillingFilter = 'ALL' | BillingStatus;
+type PayPalDialogMode = 'confirm' | 'capturing' | 'receipt';
+
+interface PendingPayPalCapture {
+  accountId: string;
+  paypalOrderId: string;
+  invoiceId: number | null;
+}
+
+interface PayPalReceiptState {
+  captureId: string;
+  paypalOrderId: string;
+  payerEmail: string | null;
+  accountId: string;
+  invoiceNumber: string;
+  amountPaid: number;
+  status: string;
+  receiptCode: string | null;
+}
 
 function getRefundColor(status?: string | null): TokenColor {
   switch (status) {
+    case 'Collected':
+    case 'Waived':
     case 'Refunded':
     case 'Processed':
       return 'green';
     case 'Pending':
+    case 'RefundPending':
+    case 'PartiallyCollected':
+    case 'Uncollected':
       return 'yellow';
     case 'Forfeited':
       return 'red';
@@ -78,13 +106,21 @@ function getRefundColor(status?: string | null): TokenColor {
   }
 }
 
+function formatDepositStatusLabel(status?: string | null): string {
+  switch (status) {
+    case 'RefundPending':
+      return 'Refund Pending';
+    case 'PartiallyCollected':
+      return 'Partially Collected';
+    case 'Uncollected':
+      return 'Awaiting Deposit';
+    default:
+      return status || 'None';
+  }
+}
+
 function renderInvoiceStatus(status: string): JSX.Element {
-  if (
-    status === 'Paid' ||
-    status === 'PartiallyPaid' ||
-    status === 'Unpaid' ||
-    status === 'NotBilled'
-  ) {
+  if (status === 'Paid' || status === 'Unpaid' || status === 'NotBilled') {
     return <BillingStatusPill status={status as BillingStatus} />;
   }
   if (status === 'RolledOver') {
@@ -102,6 +138,7 @@ export function CustomerBillingSection({
 
   const [connections, setConnections] = useState<ConnectionLifecycleView[]>([]);
   const [billingAccounts, setBillingAccounts] = useState<BillingView[]>([]);
+  const [deposits, setDeposits] = useState<DepositView[]>([]);
   const [cities, setCities] = useState<CityView[]>([]);
   const [profile, setProfile] = useState<CustomerProfileView | null>(null);
 
@@ -113,18 +150,31 @@ export function CustomerBillingSection({
 
   // Billing Account Drawer state
   const [drawerRecord, setDrawerRecord] = useState<BillingView | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'overview' | 'invoices' | 'payments'>('overview');
 
-  // Online Payment Dialog state
+  // Real PayPal Sandbox Checkout Dialog state
+  const [payDialogOpen, setPayDialogOpen] = useState(false);
+  const [payMode, setPayMode] = useState<PayPalDialogMode>('confirm');
   const [payTarget, setPayTarget] = useState<BillingView | null>(null);
-  const [payAmount, setPayAmount] = useState('');
-  const [payAmountError, setPayAmountError] = useState<string | null>(null);
-  const [payNote, setPayNote] = useState('');
+  const [pendingCapture, setPendingCapture] = useState<PendingPayPalCapture | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  const [payReceipt, setPayReceipt] = useState<PayPalReceiptState | null>(null);
+  const [paypalCancelBanner, setPaypalCancelBanner] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('paypalCancelled') !== '1') return null;
+    const paypalAccount = params.get('paypalAccount');
+    return paypalAccount
+      ? `PayPal Sandbox checkout for account ${paypalAccount} was cancelled. Your invoice remains unpaid.`
+      : 'PayPal Sandbox checkout was cancelled. Your invoice remains unpaid.';
+  });
 
   const isMountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
   const seqRef = useRef(0);
+  const submittingRef = useRef(false);
+  const returnHandledRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -143,15 +193,17 @@ export function CustomerBillingSection({
       }
       setLoadError(null);
       try {
-        const [connList, billList, cityList, profileData] = await Promise.all([
+        const [connList, billList, depositList, cityList, profileData] = await Promise.all([
           getConnections(),
           getBilling(),
+          apiRequest<DepositView[]>('/customer/deposits').catch(() => [] as DepositView[]),
           getPublicCities(),
           getProfile(),
         ]);
         if (!isMountedRef.current || seq !== seqRef.current) return;
         setConnections(connList);
         setBillingAccounts(billList);
+        setDeposits(depositList);
         setCities(cityList);
         setProfile(profileData);
         onCountChange(billList.length);
@@ -176,24 +228,25 @@ export function CustomerBillingSection({
 
   const isSuspended = profile?.status === 'SUSPENDED';
 
-  const summary = useMemo(() => {
-    const activeCount = connections.filter((c) => c.status === 'Active').length;
-    const inactiveCount = connections.filter((c) => c.status !== 'Active').length;
-    const totalDue = billingAccounts.reduce(
-      (acc, b) => acc + (b.status === 'NotBilled' ? 0 : (b.dueAmount ?? 0)),
-      0,
-    );
-    const settledCount = billingAccounts.filter((b) => b.status === 'Paid').length;
-    return { activeCount, inactiveCount, totalDue, settledCount };
-  }, [billingAccounts, connections]);
-
   const connectionsByAccountId = useMemo(
     () => new Map(connections.map((c) => [c.accountId, c])),
     [connections],
   );
+  const depositsByOrderId = useMemo(
+    () => new Map(deposits.map((d) => [d.orderId, d])),
+    [deposits],
+  );
   const drawerConnection = drawerRecord
     ? connectionsByAccountId.get(drawerRecord.accountId) ?? null
     : null;
+  const drawerDeposit = drawerRecord
+    ? depositsByOrderId.get(drawerRecord.orderId) ?? null
+    : null;
+
+  const openDrawer = useCallback((record: BillingView) => {
+    setDrawerTab('overview');
+    setDrawerRecord(record);
+  }, []);
 
   const filteredBilling = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -226,54 +279,138 @@ export function CustomerBillingSection({
     resetKey: drawerRecord?.accountId ?? '',
   });
 
-  const openPayDialog = (record: BillingView) => {
-    const due = record.dueAmount ?? (record.status === 'Paid' ? 0 : record.amount);
-    setPayTarget(record);
-    setPayAmount(due > 0 ? due.toFixed(2) : '');
-    setPayAmountError(null);
-    setPayNote('');
-    setPayError(null);
-  };
+  const executePayPalCapture = useCallback(
+    async (captureArgs: PendingPayPalCapture) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setPayDialogOpen(true);
+      setPayMode('capturing');
+      setPendingCapture(captureArgs);
+      setPayError(null);
+      setPaying(true);
+      try {
+        const result = await capturePayPalOrder(
+          captureArgs.accountId,
+          captureArgs.paypalOrderId,
+          captureArgs.invoiceId,
+        );
+        if (!isMountedRef.current) return;
 
-  const handlePaySubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!payTarget || paying) return;
-    setPayError(null);
+        const updated = result.billing;
+        const matchedPayment =
+          (updated.payments ?? []).find(
+            (p) => !p.isReversed && p.reference === result.captureId,
+          ) ??
+          (updated.payments ?? []).find(
+            (p) =>
+              !p.isReversed &&
+              p.channel === 'CustomerPortal' &&
+              (captureArgs.invoiceId == null || p.invoiceId === captureArgs.invoiceId),
+          ) ??
+          null;
 
-    const { value: parsedAmount, error: validationError } = validatePositiveCurrency(payAmount);
-    if (validationError || parsedAmount === null) {
-      setPayAmountError(validationError ?? 'Enter a valid positive payment amount.');
+        setBillingAccounts((prev) => {
+          const exists = prev.some((b) => b.accountId === updated.accountId);
+          return exists
+            ? prev.map((b) => (b.accountId === updated.accountId ? updated : b))
+            : [updated, ...prev];
+        });
+        setDrawerRecord((prev) => (prev?.accountId === updated.accountId ? updated : prev));
+        setPayReceipt({
+          captureId: result.captureId,
+          paypalOrderId: result.payPalOrderId,
+          payerEmail: result.payerEmail ?? null,
+          accountId: updated.accountId,
+          invoiceNumber:
+            matchedPayment?.invoiceNumber ||
+            updated.invoiceNumber ||
+            (captureArgs.invoiceId ? `INV-${captureArgs.invoiceId}` : 'Current Invoice'),
+          amountPaid: result.amountPaid,
+          status: updated.status === 'Paid' ? 'Paid' : updated.status,
+          receiptCode: matchedPayment?.receiptCode ?? null,
+        });
+        setPendingCapture(null);
+        setPayMode('receipt');
+        toast({
+          body: `PayPal payment of ${formatUsd(result.amountPaid)} (${result.captureId}) confirmed for account ${updated.accountId}.`,
+        });
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        setPayError(extractErrorMessage(err, 'Could not capture PayPal Sandbox payment.'));
+      } finally {
+        submittingRef.current = false;
+        if (isMountedRef.current) {
+          setPaying(false);
+        }
+      }
+    },
+    [toast],
+  );
+
+  useEffect(() => {
+    if (returnHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cancelled = params.get('paypalCancelled');
+    const paypalAccount = params.get('paypalAccount');
+    const token = params.get('token');
+    const invoiceParam = params.get('paypalInvoice');
+
+    if (!cancelled && !(paypalAccount && token)) return;
+    returnHandledRef.current = true;
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (cancelled === '1') {
       return;
     }
-    setPayAmountError(null);
+
+    if (paypalAccount && token) {
+      const parsedInvoice = invoiceParam ? Number(invoiceParam) : NaN;
+      const invoiceId = Number.isInteger(parsedInvoice) && parsedInvoice > 0 ? parsedInvoice : null;
+      queueMicrotask(() => {
+        if (!isMountedRef.current) return;
+        void executePayPalCapture({
+          accountId: paypalAccount,
+          paypalOrderId: token,
+          invoiceId,
+        });
+      });
+    }
+  }, [executePayPalCapture]);
+
+  const openPayDialog = (record: BillingView) => {
+    setPaypalCancelBanner(null);
+    setPayTarget(record);
+    setPendingCapture(null);
+    setPayReceipt(null);
+    setPayError(null);
+    setPayMode('confirm');
+    setPayDialogOpen(true);
+  };
+
+  const closePayDialog = () => {
+    if (paying || submittingRef.current) return;
+    setPayDialogOpen(false);
+    setPayTarget(null);
+    setPendingCapture(null);
+    setPayError(null);
+    setPayReceipt(null);
+    setPayMode('confirm');
+  };
+
+  const handleProceedToPayPal = async () => {
+    if (!payTarget || submittingRef.current || paying) return;
+    setPayError(null);
+    submittingRef.current = true;
     setPaying(true);
     try {
-      const updated = await payBillingOnline(payTarget.accountId, {
-        invoiceId: payTarget.invoiceId ?? null,
-        amount: parsedAmount,
-        note: payNote.trim() || null,
-      });
+      const order = await createPayPalOrder(payTarget.accountId, payTarget.invoiceId ?? null);
       if (!isMountedRef.current) return;
-      const prevDue = payTarget.dueAmount ?? 0;
-      const nextDue = updated.dueAmount ?? 0;
-      const collected = Math.max(0, prevDue - nextDue) || parsedAmount;
-      setBillingAccounts((prev) =>
-        prev.map((b) => (b.accountId === updated.accountId ? updated : b)),
-      );
-      if (drawerRecord?.accountId === updated.accountId) {
-        setDrawerRecord(updated);
-      }
-      setPayTarget(null);
-      toast({
-        body: `Online payment of ${formatUsd(collected)} recorded for account ${updated.accountId}.`,
-      });
+      window.location.assign(order.approveUrl);
     } catch (err) {
+      submittingRef.current = false;
       if (!isMountedRef.current) return;
-      setPayError(extractErrorMessage(err, 'Online payment could not be processed.'));
-    } finally {
-      if (isMountedRef.current) {
-        setPaying(false);
-      }
+      setPaying(false);
+      setPayError(extractErrorMessage(err, 'Could not start PayPal Sandbox checkout.'));
     }
   };
 
@@ -281,13 +418,13 @@ export function CustomerBillingSection({
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(215),
+      width: pixel(198),
       renderCell: (b) => <CopyableId value={b.accountId} label="Account ID" />,
     },
     {
       key: 'plan',
       header: 'Plan & Service',
-      width: proportional(1.5, { minWidth: 195 }),
+      width: proportional(1.5, { minWidth: 185 }),
       renderCell: (b) => {
         const conn = connectionsByAccountId.get(b.accountId);
         return (
@@ -299,8 +436,8 @@ export function CustomerBillingSection({
             <Text type="supporting">
               Order {b.orderId} ·{' '}
               {b.connectionCount && b.connectionCount > 1
-                ? `${b.connectionCount} lines (Bulk)`
-                : '1 line'}
+                ? `${b.connectionCount} connections (Bulk)`
+                : '1 connection'}
             </Text>
           </VStack>
         );
@@ -309,7 +446,7 @@ export function CustomerBillingSection({
     {
       key: 'connection',
       header: 'Connection',
-      width: pixel(155),
+      width: pixel(138),
       renderCell: (b) => {
         const conn = connectionsByAccountId.get(b.accountId);
         return conn ? <OrderStatusPill status={conn.status} /> : <Text type="supporting">—</Text>;
@@ -318,13 +455,13 @@ export function CustomerBillingSection({
     {
       key: 'status',
       header: 'Billing Status',
-      width: pixel(135),
+      width: pixel(118),
       renderCell: (b) => <BillingStatusPill status={b.status} />,
     },
     {
       key: 'due',
       header: 'Balance Due',
-      width: pixel(115),
+      width: pixel(104),
       align: 'end',
       renderCell: (b) =>
         b.status === 'NotBilled' ? (
@@ -338,7 +475,7 @@ export function CustomerBillingSection({
     {
       key: 'paidAt',
       header: 'Last Payment',
-      width: pixel(125),
+      width: pixel(114),
       renderCell: (b) => {
         const at = lastPaymentAt(b);
         return at ? (
@@ -351,10 +488,10 @@ export function CustomerBillingSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(160),
+      width: pixel(180),
       align: 'end',
       renderCell: (b) => {
-        const canPay = b.status === 'Unpaid' || b.status === 'PartiallyPaid';
+        const canPay = b.status === 'Unpaid';
         if (!canPay) {
           return (
             <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
@@ -362,7 +499,7 @@ export function CustomerBillingSection({
                 size="sm"
                 variant="secondary"
                 label="View"
-                onClick={() => setDrawerRecord(b)}
+                onClick={() => openDrawer(b)}
               />
             </HStack>
           );
@@ -372,7 +509,7 @@ export function CustomerBillingSection({
           {
             id: 'details',
             label: 'View Details',
-            onClick: () => setDrawerRecord(b),
+            onClick: () => openDrawer(b),
           },
         ];
 
@@ -381,7 +518,7 @@ export function CustomerBillingSection({
             <Button
               size="sm"
               variant="primary"
-              label="Pay Now"
+              label="Pay with PayPal"
               isDisabled={isSuspended}
               onClick={() => openPayDialog(b)}
             />
@@ -401,26 +538,23 @@ export function CustomerBillingSection({
   const invoiceColumns: TableColumn<InvoiceRow>[] = [
     {
       key: 'invoiceNumber',
-      header: 'Invoice #',
-      width: pixel(145),
-      renderCell: (inv) => <Code>{inv.invoiceNumber}</Code>,
-    },
-    {
-      key: 'period',
-      header: 'Period',
-      width: pixel(175),
+      header: 'Invoice & Period',
+      width: proportional(1.8, { minWidth: 230 }),
       renderCell: (inv) => (
-        <Text type="supporting">
-          <Timestamp value={inv.billingPeriodStart} format="date" />
-          {' - '}
-          <Timestamp value={inv.billingPeriodEnd} format="date" />
-        </Text>
+        <VStack gap={0.5}>
+          <CopyableId value={inv.invoiceNumber} label="Invoice Number" />
+          <Text type="supporting">
+            <Timestamp value={inv.billingPeriodStart} format="date" />
+            {' – '}
+            <Timestamp value={inv.billingPeriodEnd} format="date" />
+          </Text>
+        </VStack>
       ),
     },
     {
       key: 'total',
       header: 'Total',
-      width: pixel(95),
+      width: pixel(90),
       align: 'end',
       renderCell: (inv) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -431,7 +565,7 @@ export function CustomerBillingSection({
     {
       key: 'due',
       header: 'Due',
-      width: pixel(95),
+      width: pixel(90),
       align: 'end',
       renderCell: (inv) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -442,7 +576,7 @@ export function CustomerBillingSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
+      width: pixel(120),
       renderCell: (inv) => renderInvoiceStatus(inv.status),
     },
   ];
@@ -466,32 +600,17 @@ export function CustomerBillingSection({
         />
       )}
 
-      <Grid columns={{ minWidth: 200, max: 4 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="eyebrow">Active Connections</Text>
-            <Heading level={2}>{summary.activeCount}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="eyebrow">Suspended / Terminated</Text>
-            <Heading level={2}>{summary.inactiveCount}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="eyebrow">Outstanding Balance Due</Text>
-            <Heading level={2}>{formatUsd(summary.totalDue)}</Heading>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="eyebrow">Settled Accounts</Text>
-            <Heading level={2}>{summary.settledCount}</Heading>
-          </VStack>
-        </Card>
-      </Grid>
+      {paypalCancelBanner && (
+        <Banner
+          status="warning"
+          container="card"
+          collapsible={false}
+          isDismissable
+          onDismiss={() => setPaypalCancelBanner(null)}
+          title="PayPal Checkout Cancelled"
+          description={paypalCancelBanner}
+        />
+      )}
 
       <Card padding={5}>
         <VStack gap={4}>
@@ -510,7 +629,6 @@ export function CustomerBillingSection({
               >
                 <SegmentedControlItem value="ALL" label="All" />
                 <SegmentedControlItem value="Unpaid" label="Unpaid" />
-                <SegmentedControlItem value="PartiallyPaid" label="Partially Paid" />
                 <SegmentedControlItem value="Paid" label="Paid" />
                 <SegmentedControlItem value="NotBilled" label="Not Billed" />
               </SegmentedControl>
@@ -574,14 +692,14 @@ export function CustomerBillingSection({
         onOpenChange={(open) => {
           if (!open) setDrawerRecord(null);
         }}
-        label={drawerRecord ? `Account ${drawerRecord.accountId}` : 'Account Invoices'}
-        width={600}
+        label={drawerRecord ? `Account ${drawerRecord.accountId}` : 'Account Details'}
+        width={640}
       >
         <Layout
           header={
             <DrawerHeader
-              title={drawerRecord ? `Account ${drawerRecord.accountId}` : 'Account Invoices'}
-              subtitle={drawerRecord ? `${drawerRecord.planName} · Order ${drawerRecord.orderId}` : undefined}
+              title={drawerRecord ? drawerRecord.planName : 'Account Details'}
+              subtitle={drawerRecord ? `${drawerRecord.accountId} · Order ${drawerRecord.orderId}` : undefined}
               endContent={drawerRecord ? <BillingStatusPill status={drawerRecord.status} /> : undefined}
               onOpenChange={(open) => {
                 if (!open) setDrawerRecord(null);
@@ -591,124 +709,193 @@ export function CustomerBillingSection({
           content={
             <LayoutContent>
               {drawerRecord && (
-                <VStack gap={5}>
-                  <MetadataList columns={2} title={<Heading level={4}>Account & Financial Summary</Heading>}>
-                    <MetadataListItem label="Account ID">
-                      <CopyableId value={drawerRecord.accountId} label="Account ID" />
-                    </MetadataListItem>
-                    <MetadataListItem label="Order ID">
-                      <CopyableId value={drawerRecord.orderId} label="Order ID" />
-                    </MetadataListItem>
-                    {drawerConnection && (
-                      <>
-                        <MetadataListItem label="Connection Status">
-                          <OrderStatusPill status={drawerConnection.status} />
+                <VStack gap={4}>
+                  <Card variant="muted" padding={4}>
+                    <Grid columns={3} gap={3}>
+                      <VStack gap={0.5}>
+                        <Text type="supporting">Current Invoice</Text>
+                        <Text weight="semibold" hasTabularNumbers>
+                          {drawerRecord.status === 'NotBilled'
+                            ? 'Not Billed'
+                            : formatUsd(drawerRecord.totalAmount ?? drawerRecord.amount)}
+                        </Text>
+                      </VStack>
+                      <VStack gap={0.5}>
+                        <Text type="supporting">Paid (Current)</Text>
+                        <Text weight="semibold" hasTabularNumbers>
+                          {formatUsd(drawerRecord.paidAmount ?? 0)}
+                        </Text>
+                      </VStack>
+                      <VStack gap={0.5}>
+                        <Text type="supporting">Balance Due</Text>
+                        <Text weight="bold" hasTabularNumbers>
+                          {formatUsd(
+                            drawerRecord.status === 'NotBilled'
+                              ? 0
+                              : (drawerRecord.dueAmount ??
+                                  (drawerRecord.status === 'Paid' ? 0 : drawerRecord.amount)),
+                          )}
+                        </Text>
+                      </VStack>
+                    </Grid>
+                  </Card>
+
+                  <SegmentedControl
+                    label="Account details section"
+                    value={drawerTab}
+                    onChange={(val) =>
+                      setDrawerTab(val as 'overview' | 'invoices' | 'payments')
+                    }
+                  >
+                    <SegmentedControlItem value="overview" label="Overview" />
+                    <SegmentedControlItem
+                      value="invoices"
+                      label={`Invoices (${drawerRecord.invoices?.length ?? 0})`}
+                    />
+                    <SegmentedControlItem
+                      value="payments"
+                      label={`Payments (${drawerRecord.payments?.length ?? 0})`}
+                    />
+                  </SegmentedControl>
+
+                  {drawerTab === 'overview' && (
+                    <VStack gap={4}>
+                      <MetadataList columns={2} title={<Heading level={4}>Connection Details</Heading>}>
+                        <MetadataListItem label="Account ID">
+                          <CopyableId value={drawerRecord.accountId} label="Account ID" />
                         </MetadataListItem>
-                        <MetadataListItem label="City">
-                          {formatCityDisplay(drawerConnection.cityCode, cities)}
+                        <MetadataListItem label="Order ID">
+                          <CopyableId value={drawerRecord.orderId} label="Order ID" />
                         </MetadataListItem>
-                        <MetadataListItem label="Lifecycle Note">
-                          {drawerConnection.status === 'TemporarilyInactive'
-                            ? drawerConnection.suspendReason || 'Temporarily suspended'
-                            : drawerConnection.status === 'PermanentlyInactive'
-                              ? `Terminated ${drawerConnection.terminatedAt ? drawerConnection.terminatedAt.slice(0, 10) : ''}`
-                              : (
-                                  <HStack gap={1} vAlign="center">
-                                    <Text>Activated</Text>
-                                    <Timestamp value={drawerConnection.activatedAt} format="date" />
-                                  </HStack>
-                                )}
-                        </MetadataListItem>
-                        <MetadataListItem label="Deposit Refund">
-                          <HStack gap={1.5} vAlign="center" wrap="wrap">
-                            <Token
-                              size="sm"
-                              color={getRefundColor(drawerConnection.refundStatus)}
-                              label={drawerConnection.refundStatus || 'None'}
-                            />
-                            {(drawerConnection.refundAmount ?? 0) > 0 && (
-                              <Text weight="semibold" hasTabularNumbers>
-                                {formatUsd(drawerConnection.refundAmount ?? 0)}
-                              </Text>
-                            )}
-                          </HStack>
-                        </MetadataListItem>
-                      </>
-                    )}
-                    <MetadataListItem label="Plan Rental">
-                      {formatUsd(drawerRecord.rentalAmount ?? drawerRecord.amount)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Call Usage Charges">
-                      {formatUsd(drawerRecord.callUsageAmount ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Equipment Fee">
-                      {formatUsd(drawerRecord.equipmentFee ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Recorded Discount">
-                      {drawerRecord.discountPercent && drawerRecord.discountPercent > 0
-                        ? `${drawerRecord.discountPercent}% (-${formatUsd(drawerRecord.discountAmount ?? 0)})`
-                        : '$0.00 (0%)'}
-                    </MetadataListItem>
-                    <MetadataListItem label="Service Tax (12.24%)">
-                      {formatUsd(drawerRecord.taxAmount ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Security Deposit">
-                      {formatUsd(drawerRecord.depositAmount ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Previous Arrears">
-                      {formatUsd(drawerRecord.previousDueBalance ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Total Invoiced">
-                      <Text weight="semibold">{formatUsd(drawerRecord.totalAmount ?? drawerRecord.amount)}</Text>
-                    </MetadataListItem>
-                    <MetadataListItem label="Total Paid">
-                      {formatUsd(drawerRecord.paidAmount ?? 0)}
-                    </MetadataListItem>
-                    <MetadataListItem label="Balance Due">
-                      <Text weight="bold">
-                        {formatUsd(
-                          drawerRecord.status === 'NotBilled'
-                            ? 0
-                            : (drawerRecord.dueAmount ?? (drawerRecord.status === 'Paid' ? 0 : drawerRecord.amount)),
+                        {drawerConnection && (
+                          <>
+                            <MetadataListItem label="Connection Status">
+                              <OrderStatusPill status={drawerConnection.status} />
+                            </MetadataListItem>
+                            <MetadataListItem label="Territory City">
+                              {formatCityDisplay(drawerConnection.cityCode, cities)}
+                            </MetadataListItem>
+                            <MetadataListItem label="Lifecycle">
+                              {drawerConnection.status === 'TemporarilyInactive'
+                                ? drawerConnection.suspendReason || 'Temporarily suspended'
+                                : drawerConnection.status === 'PermanentlyInactive'
+                                  ? `Terminated ${drawerConnection.terminatedAt ? drawerConnection.terminatedAt.slice(0, 10) : ''}`
+                                  : (
+                                      <HStack gap={1} vAlign="center">
+                                        <Text>Activated</Text>
+                                        <Timestamp value={drawerConnection.activatedAt} format="date" />
+                                      </HStack>
+                                    )}
+                            </MetadataListItem>
+                          </>
                         )}
-                      </Text>
-                    </MetadataListItem>
-                  </MetadataList>
+                      </MetadataList>
 
-                  <Divider />
+                      <Divider />
 
-                  <VStack gap={3}>
-                    <Heading level={4}>Invoice History</Heading>
-                    <Table<InvoiceRow>
-                      aria-label="Customer Invoice History"
-                      density="compact"
-                      columns={invoiceColumns}
-                      data={invoicePagination.paginatedItems}
-                      rowIndexStart={invoicePagination.rowIndexStart}
-                      rowCount={invoicePagination.totalItems}
-                      idKey="id"
-                      emptyState={
-                        <EmptyState
-                          title="No invoices issued yet"
-                          description="Invoices will appear here once generated by Billing."
-                          icon={<Icon icon="info" />}
-                          isCompact
-                        />
-                      }
-                    />
-                    <TablePaginationFooter
-                      page={invoicePagination.page}
-                      pageSize={invoicePagination.pageSize}
-                      totalItems={invoicePagination.totalItems}
-                      onPageChange={invoicePagination.setPage}
-                      onPageSizeChange={invoicePagination.setPageSize}
-                      label="Customer invoice history pagination"
-                    />
-                  </VStack>
+                      <MetadataList columns={2} title={<Heading level={4}>Current Bill Breakdown</Heading>}>
+                        <MetadataListItem label="Plan Rental">
+                          {formatUsd(drawerRecord.rentalAmount ?? drawerRecord.amount)}
+                        </MetadataListItem>
+                        <MetadataListItem label="Service Tax (12.24%)">
+                          {formatUsd(drawerRecord.taxAmount ?? 0)}
+                        </MetadataListItem>
+                        {(drawerRecord.callUsageAmount ?? 0) > 0 && (
+                          <MetadataListItem label="Call Usage">
+                            {formatUsd(drawerRecord.callUsageAmount ?? 0)}
+                          </MetadataListItem>
+                        )}
+                        {(drawerRecord.equipmentFee ?? 0) > 0 && (
+                          <MetadataListItem label="Equipment Fee">
+                            {formatUsd(drawerRecord.equipmentFee ?? 0)}
+                          </MetadataListItem>
+                        )}
+                        {(drawerRecord.previousDueBalance ?? 0) > 0 && (
+                          <MetadataListItem label="Previous Arrears">
+                            {formatUsd(drawerRecord.previousDueBalance ?? 0)}
+                          </MetadataListItem>
+                        )}
+                        {(drawerRecord.discountAmount ?? 0) > 0 && (
+                          <MetadataListItem label="Recorded Discount">
+                            {`${drawerRecord.discountPercent ?? 0}% (-${formatUsd(drawerRecord.discountAmount ?? 0)})`}
+                          </MetadataListItem>
+                        )}
+                      </MetadataList>
 
-                  <Divider />
+                      <Divider />
 
-                  <PaymentHistory key={drawerRecord.accountId} record={drawerRecord} />
+                      <MetadataList columns={2} title={<Heading level={4}>Security Deposit</Heading>}>
+                        <MetadataListItem label="Deposit Status">
+                          <Token
+                            size="sm"
+                            color={getRefundColor(
+                              drawerDeposit?.status ?? drawerConnection?.refundStatus,
+                            )}
+                            label={formatDepositStatusLabel(
+                              drawerDeposit?.status ?? drawerConnection?.refundStatus,
+                            )}
+                          />
+                        </MetadataListItem>
+                        <MetadataListItem label="Held / Refundable">
+                          <Text weight="semibold" hasTabularNumbers>
+                            {drawerDeposit
+                              ? drawerDeposit.refundableAmount > 0
+                                ? `${formatUsd(drawerDeposit.refundableAmount)} refundable`
+                                : drawerDeposit.balance > 0
+                                  ? `${formatUsd(drawerDeposit.balance)} held`
+                                  : drawerDeposit.refundedAmount > 0
+                                    ? `${formatUsd(drawerDeposit.refundedAmount)} refunded`
+                                    : formatUsd(0)
+                              : formatUsd(drawerConnection?.refundAmount ?? 0)}
+                          </Text>
+                        </MetadataListItem>
+                        {drawerDeposit && (
+                          <>
+                            <MetadataListItem label="Required Deposit">
+                              {formatUsd(drawerDeposit.requiredAmount)}
+                            </MetadataListItem>
+                            <MetadataListItem label="Collected">
+                              {formatUsd(drawerDeposit.collectedAmount)}
+                            </MetadataListItem>
+                          </>
+                        )}
+                      </MetadataList>
+                    </VStack>
+                  )}
+
+                  {drawerTab === 'invoices' && (
+                    <VStack gap={3}>
+                      <Table<InvoiceRow>
+                        aria-label="Customer Invoice History"
+                        density="compact"
+                        columns={invoiceColumns}
+                        data={invoicePagination.paginatedItems}
+                        rowIndexStart={invoicePagination.rowIndexStart}
+                        rowCount={invoicePagination.totalItems}
+                        idKey="id"
+                        emptyState={
+                          <EmptyState
+                            title="No invoices issued yet"
+                            description="Invoices will appear here once generated by Billing."
+                            icon={<Icon icon="info" />}
+                            isCompact
+                          />
+                        }
+                      />
+                      <TablePaginationFooter
+                        page={invoicePagination.page}
+                        pageSize={invoicePagination.pageSize}
+                        totalItems={invoicePagination.totalItems}
+                        onPageChange={invoicePagination.setPage}
+                        onPageSizeChange={invoicePagination.setPageSize}
+                        label="Customer invoice history pagination"
+                      />
+                    </VStack>
+                  )}
+
+                  {drawerTab === 'payments' && (
+                    <PaymentHistory key={drawerRecord.accountId} record={drawerRecord} hideHeading />
+                  )}
                 </VStack>
               )}
             </LayoutContent>
@@ -716,16 +903,18 @@ export function CustomerBillingSection({
           footer={
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
-                {drawerRecord &&
-                  (drawerRecord.status === 'Unpaid' ||
-                    drawerRecord.status === 'PartiallyPaid') && (
-                    <Button
-                      variant="primary"
-                      label="Pay Online"
-                      isDisabled={isSuspended}
-                      onClick={() => openPayDialog(drawerRecord)}
-                    />
-                  )}
+                {drawerRecord && drawerRecord.status === 'Unpaid' && (
+                  <Button
+                    variant="primary"
+                    label="Pay with PayPal"
+                    isDisabled={isSuspended}
+                    onClick={() => {
+                      const target = drawerRecord;
+                      setDrawerRecord(null);
+                      openPayDialog(target);
+                    }}
+                  />
+                )}
                 <Button
                   variant="secondary"
                   label="Close"
@@ -738,24 +927,35 @@ export function CustomerBillingSection({
       </Drawer>
 
       <Dialog
-        isOpen={payTarget !== null}
+        isOpen={payDialogOpen}
         onOpenChange={(open) => {
-          if (!open && !paying) setPayTarget(null);
+          if (!open) closePayDialog();
         }}
-        purpose="form"
-        width={480}
+        purpose={payMode === 'confirm' ? 'form' : 'info'}
+        width={600}
       >
         <Layout
           header={
             <DialogHeader
-              title="Online Invoice Payment"
-              subtitle={
-                payTarget
-                  ? `Account ${payTarget.accountId}${payTarget.invoiceNumber ? ` · Invoice #${payTarget.invoiceNumber}` : ''}`
-                  : undefined
+              title={
+                payMode === 'confirm'
+                  ? 'Pay with PayPal Sandbox'
+                  : payMode === 'capturing'
+                    ? 'Confirming PayPal Payment'
+                    : 'PayPal Payment Confirmed'
               }
+              subtitle={
+                payMode === 'confirm' && payTarget
+                  ? `Account ${payTarget.accountId}`
+                  : payMode === 'capturing' && pendingCapture
+                    ? `Account ${pendingCapture.accountId}`
+                    : payReceipt
+                      ? `Account ${payReceipt.accountId}`
+                      : undefined
+              }
+              endContent={<Token size="sm" color="blue" label="PayPal Sandbox" />}
               onOpenChange={(open) => {
-                if (!open && !paying) setPayTarget(null);
+                if (!open) closePayDialog();
               }}
             />
           }
@@ -763,65 +963,200 @@ export function CustomerBillingSection({
             <LayoutContent>
               <VStack gap={4}>
                 <ApiErrorBanner
-                  title="Payment could not be completed"
+                  title="PayPal payment could not be completed"
                   error={payError}
                   onDismiss={() => setPayError(null)}
                 />
-                <form id="customer-online-pay-form" onSubmit={(e) => void handlePaySubmit(e)}>
-                  <FormLayout>
-                    <TextInput
-                      label="Payment Amount ($)"
-                      inputMode="decimal"
-                      hasClear
-                      isRequired
-                      value={payAmount}
-                      onChange={(val) => {
-                        setPayAmount(val);
-                        setPayAmountError(null);
-                      }}
-                      description={
-                        payTarget
-                          ? `Current balance due: ${formatUsd(payTarget.dueAmount ?? payTarget.amount)}. Partial payments are accepted.`
-                          : undefined
-                      }
-                      status={
-                        payAmountError
-                          ? { type: 'error', message: payAmountError }
-                          : undefined
-                      }
+
+                {payMode === 'confirm' && payTarget && (
+                  <>
+                    <Card variant="muted" padding={4}>
+                      <VStack gap={3}>
+                        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                          <Text type="eyebrow">INVOICE CHECKOUT SUMMARY</Text>
+                          <Token size="sm" color="blue" label="Full Balance Only" />
+                        </HStack>
+
+                        <VStack gap={1}>
+                          <Text type="supporting">Invoice #</Text>
+                          {payTarget.invoiceNumber ? (
+                            <CopyableId value={payTarget.invoiceNumber} label="Invoice Number" />
+                          ) : (
+                            <Text weight="medium">Current Invoice</Text>
+                          )}
+                        </VStack>
+
+                        <Divider />
+
+                        <MetadataList columns={2}>
+                          <MetadataListItem label="Merchant">
+                            Nexus Communication System
+                          </MetadataListItem>
+                          <MetadataListItem label="Account ID">
+                            <Code>{payTarget.accountId}</Code>
+                          </MetadataListItem>
+                          <MetadataListItem label="Service Plan">
+                            {payTarget.planName}
+                          </MetadataListItem>
+                          <MetadataListItem label="Full Balance Due">
+                            <Text weight="bold" hasTabularNumbers>
+                              {`${formatUsd(payTarget.dueAmount ?? payTarget.amount)} USD`}
+                            </Text>
+                          </MetadataListItem>
+                        </MetadataList>
+                      </VStack>
+                    </Card>
+
+                    <Text type="supporting">
+                      You will be redirected to PayPal Sandbox (sandbox.paypal.com) to sign in with
+                      a PayPal Sandbox buyer account and approve the full invoice balance. Once
+                      approved, PayPal returns you here to capture and settle the invoice.
+                    </Text>
+
+                    {paying && (
+                      <Card variant="muted" padding={3}>
+                        <HStack gap={3} vAlign="center">
+                          <Spinner size="sm" label="Connecting to PayPal Sandbox..." />
+                          <Text type="supporting">
+                            Creating PayPal Sandbox checkout session and redirecting...
+                          </Text>
+                        </HStack>
+                      </Card>
+                    )}
+                  </>
+                )}
+
+                {payMode === 'capturing' && (
+                  <Card variant="muted" padding={5}>
+                    <Center padding={3}>
+                      <VStack gap={3} hAlign="center">
+                        {paying ? (
+                          <>
+                            <Spinner size="lg" label="Capturing PayPal Sandbox payment..." />
+                            <Text weight="semibold">Verifying PayPal Sandbox Authorization</Text>
+                            <Text type="supporting">
+                              Capturing funds through PayPal Orders v2 API and updating your Nexus
+                              invoice...
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <Text weight="semibold">Capture Interrupted</Text>
+                            <Text type="supporting">
+                              Review the error above and click Retry Capture to finalize your
+                              approved PayPal order.
+                            </Text>
+                          </>
+                        )}
+                      </VStack>
+                    </Center>
+                  </Card>
+                )}
+
+                {payMode === 'receipt' && payReceipt && (
+                  <>
+                    <Banner
+                      status="success"
+                      container="card"
+                      collapsible={false}
+                      title="PayPal Payment Confirmed"
+                      description="Your full invoice balance has been captured through PayPal Sandbox and recorded in Nexus Billing."
                     />
-                    <TextArea
-                      label="Payment Note (Optional)"
-                      placeholder="e.g. Online payment"
-                      rows={2}
-                      maxLength={250}
-                      isOptional
-                      value={payNote}
-                      onChange={setPayNote}
-                    />
-                  </FormLayout>
-                </form>
+                    <Card variant="muted" padding={4}>
+                      <VStack gap={3}>
+                        <VStack gap={1}>
+                          <Text type="supporting">Invoice #</Text>
+                          <CopyableId value={payReceipt.invoiceNumber} label="Invoice Number" />
+                        </VStack>
+
+                        <Divider />
+
+                        <MetadataList columns={2}>
+                          <MetadataListItem label="PayPal Capture ID">
+                            <CopyableId
+                              value={payReceipt.captureId}
+                              label="PayPal Capture ID"
+                            />
+                          </MetadataListItem>
+                          <MetadataListItem label="Method">
+                            <Token size="sm" color="blue" label="PayPal" />
+                          </MetadataListItem>
+                          <MetadataListItem label="Amount Paid">
+                            <Text weight="bold" hasTabularNumbers>
+                              {`${formatUsd(payReceipt.amountPaid)} USD`}
+                            </Text>
+                          </MetadataListItem>
+                          <MetadataListItem label="Status">
+                            <StatusLabel variant="success" label={payReceipt.status} />
+                          </MetadataListItem>
+                          <MetadataListItem label="Account ID">
+                            <Code>{payReceipt.accountId}</Code>
+                          </MetadataListItem>
+                          {payReceipt.receiptCode && (
+                            <MetadataListItem label="Nexus Receipt">
+                              <CopyableId
+                                value={payReceipt.receiptCode}
+                                label="Nexus Receipt"
+                              />
+                            </MetadataListItem>
+                          )}
+                          <MetadataListItem label="PayPal Order ID">
+                            <Code>{payReceipt.paypalOrderId}</Code>
+                          </MetadataListItem>
+                          {payReceipt.payerEmail && (
+                            <MetadataListItem label="PayPal Account">
+                              {payReceipt.payerEmail}
+                            </MetadataListItem>
+                          )}
+                        </MetadataList>
+                      </VStack>
+                    </Card>
+                  </>
+                )}
               </VStack>
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
-                <Button
-                  variant="ghost"
-                  label="Cancel"
-                  isDisabled={paying}
-                  onClick={() => setPayTarget(null)}
-                />
-                <Button
-                  type="submit"
-                  form="customer-online-pay-form"
-                  variant="primary"
-                  label="Submit Payment"
-                  isLoading={paying}
-                  isDisabled={paying || isSuspended}
-                />
-              </HStack>
+              {payMode === 'confirm' && (
+                <HStack hAlign="end" gap={2}>
+                  <Button
+                    variant="ghost"
+                    label="Cancel"
+                    isDisabled={paying}
+                    onClick={closePayDialog}
+                  />
+                  <Button
+                    variant="primary"
+                    label="Continue to PayPal"
+                    isLoading={paying}
+                    isDisabled={paying || isSuspended}
+                    onClick={() => void handleProceedToPayPal()}
+                  />
+                </HStack>
+              )}
+              {payMode === 'capturing' && (
+                <HStack hAlign="end" gap={2}>
+                  <Button
+                    variant="ghost"
+                    label="Close"
+                    isDisabled={paying}
+                    onClick={closePayDialog}
+                  />
+                  {pendingCapture && !paying && (
+                    <Button
+                      variant="primary"
+                      label="Retry Capture"
+                      onClick={() => void executePayPalCapture(pendingCapture)}
+                    />
+                  )}
+                </HStack>
+              )}
+              {payMode === 'receipt' && (
+                <HStack hAlign="end" gap={2}>
+                  <Button variant="primary" label="Done" onClick={closePayDialog} />
+                </HStack>
+              )}
             </LayoutFooter>
           }
         />

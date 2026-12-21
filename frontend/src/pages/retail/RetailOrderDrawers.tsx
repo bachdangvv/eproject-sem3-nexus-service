@@ -301,7 +301,6 @@ export function CreateServiceOrderDrawer({
     return computeBillAmounts({
       connectionType: selectedPlan.type,
       planRentalUsd: selectedPlan.price,
-      advancePerConnection: selectedPlan.advancePerConnection,
       connectionCount: parsedCount,
       includeSecurityDeposit: true,
       usageChargesUsd: 0,
@@ -987,19 +986,10 @@ export function CreateServiceOrderDrawer({
                       <MetadataListItem label="Estimated service invoice">
                         {formatUsd(liveEstimate.serviceInvoiceTotalUsd)}
                       </MetadataListItem>
-                      <MetadataListItem label="Optional advance quote (prepayment)">
-                        {liveEstimate.advanceQuote.configured
-                          ? formatUsd(liveEstimate.advanceQuote.quotedAmount)
-                          : 'Policy not configured'}
-                      </MetadataListItem>
-                      <MetadataListItem label="Combined estimate across separate charges">
+                      <MetadataListItem label="Combined estimate (deposit + first invoice)">
                         <Text weight="bold">{formatUsd(liveEstimate.totalEstimatedUsd)}</Text>
                       </MetadataListItem>
                     </MetadataList>
-                    <Text type="supporting">
-                      Advance changes payment timing. Only money actually received can settle a
-                      service invoice; the quoted advance is not an extra charge in this total.
-                    </Text>
                   </VStack>
                 </Card>
               ) : null}

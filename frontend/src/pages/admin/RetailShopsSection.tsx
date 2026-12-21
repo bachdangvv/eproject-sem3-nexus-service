@@ -3,7 +3,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -11,9 +10,7 @@ import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
@@ -231,9 +228,6 @@ export function RetailShopsSection({
   const pagination = useClientPagination(filteredShops, {
     resetKey: `${cityFilter}:${searchQuery.trim().toLowerCase()}`,
   });
-
-  const activeCount = useMemo(() => shops.filter((s) => s.active).length, [shops]);
-  const coveredCityCount = useMemo(() => new Set(shops.map((s) => s.cityCode)).size, [shops]);
 
   const openCreateDialog = () => {
     setCreateForm({
@@ -492,79 +486,31 @@ export function RetailShopsSection({
   ];
 
   return (
-    <VStack gap={5}>
-      <Grid columns={{ minWidth: 200, max: 3 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Total Outlets
-            </Text>
-            <Heading level={2} type="display-3">
-              {shops.length}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Retail branches across regions
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Active Walk-in Centers
-            </Text>
-            <Heading level={2} type="display-3">
-              {activeCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Currently accepting customer requests
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Territory Cities Covered
-            </Text>
-            <Heading level={2} type="display-3">
-              {coveredCityCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Of {cities.length} total registered cities
-            </Text>
-          </VStack>
-        </Card>
-      </Grid>
-
-      <Card padding={6}>
-        <VStack gap={5}>
-          <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Retail Outlets Directory</Heading>
-              <Badge variant="neutral" label={`${filteredShops.length} outlets`} />
-            </HStack>
-
-            <HStack gap={2} vAlign="end" wrap="wrap">
-              <Selector
-                label="City Filter"
-                isLabelHidden
-                options={cityOptions}
-                value={cityFilter}
-                onChange={setCityFilter}
-              />
-              <TextInput
-                type="search"
-                label="Filter Shops"
-                isLabelHidden
-                placeholder="Search code, name, phone..."
-                startIcon={<Icon icon="search" />}
-                hasClear
-                width={240}
-                value={searchQuery}
-                onChange={setSearchQuery}
-              />
-              <Button variant="primary" label="Create Outlet" onClick={openCreateDialog} />
-            </HStack>
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Selector
+              label="City Filter"
+              isLabelHidden
+              options={cityOptions}
+              value={cityFilter}
+              onChange={setCityFilter}
+            />
+            <TextInput
+              type="search"
+              label="Filter Shops"
+              isLabelHidden
+              placeholder="Search outlets..."
+              startIcon={<Icon icon="search" />}
+              hasClear
+              width={260}
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
           </HStack>
+          <Button variant="primary" label="Create Outlet" onClick={openCreateDialog} />
+        </HStack>
 
           <ApiErrorBanner
             title="Retail shops error"
@@ -929,7 +875,6 @@ export function RetailShopsSection({
           isActionLoading={deleting}
           onAction={() => void handleConfirmDelete()}
         />
-      </Card>
-    </VStack>
+    </Card>
   );
 }

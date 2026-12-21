@@ -6,7 +6,6 @@ import {
   type CityView,
   type CustomerView,
   type EmployeeView,
-  type EquipmentStockView,
   type PlanView,
   type ProductView,
   type PurchaseOrderView,
@@ -27,9 +26,9 @@ export type AdminSection =
   | 'retail-shops'
   | 'vendors'
   | 'purchases'
-  | 'vendor-payments'
   | 'documents'
   | 'plan-changes'
+  | 'lifecycle-requests'
   | 'queries';
 
 export type PlanRow = PlanView & Record<string, unknown>;
@@ -41,7 +40,6 @@ export type RetailShopRow = RetailShopView & Record<string, unknown>;
 export type VendorRow = VendorView & Record<string, unknown>;
 export type PurchaseOrderRow = PurchaseOrderView & Record<string, unknown>;
 export type VendorPaymentRow = VendorPaymentView & Record<string, unknown>;
-export type EquipmentStockRow = EquipmentStockView & Record<string, unknown>;
 
 export interface AdminSectionMeta {
   title: string;
@@ -88,22 +86,16 @@ export const ADMIN_SECTION_META: Record<AdminSection, AdminSectionMeta> = {
     countLabel: 'outlets',
   },
   vendors: {
-    title: 'Equipment Manufacturing Vendors',
+    title: 'Equipment Vendors',
     tokenLabel: 'Vendors',
-    subtitle: 'Manage telecom hardware suppliers, contact representatives, and vendor procurement accounts.',
+    subtitle: 'Manage telecom hardware suppliers, contact representatives, and vendor accounts.',
     countLabel: 'vendors',
   },
   purchases: {
-    title: 'Hardware Purchase Orders',
+    title: 'Equipment Purchase Orders',
     tokenLabel: 'Purchases',
-    subtitle: 'Procure modems, routers, and installation hardware from vendors and manage inventory receiving.',
-    countLabel: 'purchases',
-  },
-  'vendor-payments': {
-    title: 'Vendor Payments & Settlements',
-    tokenLabel: 'Payments',
-    subtitle: 'Record and track disbursements, bank transfers, cheques, and cash payments for purchase orders.',
-    countLabel: 'payments',
+    subtitle: 'Procure hardware from vendors, receive stock, and record supplier payments.',
+    countLabel: 'orders',
   },
   documents: {
     title: 'Customer Document Archival',
@@ -115,6 +107,12 @@ export const ADMIN_SECTION_META: Record<AdminSection, AdminSectionMeta> = {
     title: 'Plan Change Requests',
     tokenLabel: 'Plan Changes',
     subtitle: 'Review subscriber tariff upgrade or migration requests and approve or reject pending transitions.',
+    countLabel: 'requests',
+  },
+  'lifecycle-requests': {
+    title: 'Connection Lifecycle Requests',
+    tokenLabel: 'Lifecycle Requests',
+    subtitle: 'Review Suspend, Reactivate, and Terminate requests submitted by Retail and Technical teams.',
     countLabel: 'requests',
   },
   queries: {

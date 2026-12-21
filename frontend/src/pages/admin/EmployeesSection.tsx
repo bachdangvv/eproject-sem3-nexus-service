@@ -2,18 +2,15 @@
  * Admin staff accounts roster and provisioning section (GET/POST/PUT/DELETE /api/employees).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
@@ -53,6 +50,8 @@ const ROLE_TOKEN_COLOR: Record<UserRole, TokenColor> = {
   Customer: 'orange',
 };
 
+const ROLE_FILTER_OPTIONS = [{ value: 'ALL', label: 'All Roles' }, ...STAFF_ROLE_OPTIONS];
+
 function RoleToken({ role }: { role: UserRole }): JSX.Element {
   return <Token size="sm" color={ROLE_TOKEN_COLOR[role] ?? 'default'} label={role} />;
 }
@@ -64,9 +63,13 @@ export function EmployeesSection({
 }: AdminSectionProps): JSX.Element {
   const toast = useToast();
   const [employees, setEmployees] = useState<EmployeeView[]>([]);
+  const [registeredUsernames, setRegisteredUsernames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
 
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<StaffRole>('Retail');
@@ -117,8 +120,10 @@ export function EmployeesSection({
       try {
         const data = await getEmployees();
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-        setEmployees(data);
-        onCountChange(data.length);
+        const staffOnly = data.filter((emp) => emp.role !== 'Customer');
+        setRegisteredUsernames(data.map((emp) => emp.username.toLowerCase()));
+        setEmployees(staffOnly);
+        onCountChange(staffOnly.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setLoadError(extractErrorMessage(err, 'Failed to load staff roster.'));
@@ -144,9 +149,8 @@ export function EmployeesSection({
   const isUsernameFormatValid = USERNAME_REGEX.test(trimmedUsername);
   const isDuplicateUsername = useMemo(
     () =>
-      isUsernameFormatValid &&
-      employees.some((emp) => emp.username.toLowerCase() === trimmedUsername.toLowerCase()),
-    [employees, isUsernameFormatValid, trimmedUsername],
+      isUsernameFormatValid && registeredUsernames.includes(trimmedUsername.toLowerCase()),
+    [registeredUsernames, isUsernameFormatValid, trimmedUsername],
   );
   const isDisplayNameValid = trimmedDisplayName.length >= 1 && trimmedDisplayName.length <= 100;
   const isPasswordValid =
@@ -233,11 +237,39 @@ export function EmployeesSection({
     };
   }, [password, passwordTouched, serverFieldErrors.password]);
 
-  const employeeRows = useMemo<EmployeeRow[]>(
-    () => employees.map((emp) => ({ ...emp })),
-    [employees],
-  );
-  const pagination = useClientPagination(employeeRows);
+  const filteredEmployees = useMemo<EmployeeRow[]>(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return employees
+      .filter((emp) => {
+        if (roleFilter !== 'ALL' && emp.role !== roleFilter) {
+          return false;
+        }
+        if (!needle) return true;
+        return (
+          emp.username.toLowerCase().includes(needle) ||
+          emp.displayName.toLowerCase().includes(needle) ||
+          emp.role.toLowerCase().includes(needle)
+        );
+      })
+      .map((emp) => ({ ...emp }));
+  }, [employees, roleFilter, searchQuery]);
+
+  const pagination = useClientPagination(filteredEmployees, {
+    resetKey: `${roleFilter}:${searchQuery.trim().toLowerCase()}`,
+  });
+
+  const openCreateDrawer = () => {
+    setUsername('');
+    setDisplayName('');
+    setRole('Retail');
+    setPassword('');
+    setUsernameTouched(false);
+    setDisplayNameTouched(false);
+    setPasswordTouched(false);
+    setServerFieldErrors({});
+    setSubmitError(null);
+    setIsCreateOpen(true);
+  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -261,13 +293,7 @@ export function EmployeesSection({
         password,
       });
       if (!isMountedRef.current) return;
-      setUsername('');
-      setDisplayName('');
-      setPassword('');
-      setRole('Retail');
-      setUsernameTouched(false);
-      setDisplayNameTouched(false);
-      setPasswordTouched(false);
+      setIsCreateOpen(false);
       toast({ body: `Registered staff account "${created.username}" (${created.role}).` });
       pagination.focusItem((item) => item.id === created.id);
       await loadEmployees(true);
@@ -342,8 +368,8 @@ export function EmployeesSection({
       if (!isMountedRef.current) return;
       toast({
         body: isCurrentlyActive
-          ? `Deactivated staff account "${updated.username}".`
-          : `Reactivated staff account "${updated.username}".`,
+          ? `Deactivated account "${updated.username}".`
+          : `Reactivated account "${updated.username}".`,
       });
       await loadEmployees(true);
     } catch (err) {
@@ -352,8 +378,8 @@ export function EmployeesSection({
         extractErrorMessage(
           err,
           isCurrentlyActive
-            ? `Could not deactivate staff account "${emp.username}".`
-            : `Could not reactivate staff account "${emp.username}".`,
+            ? `Could not deactivate account "${emp.username}".`
+            : `Could not reactivate account "${emp.username}".`,
         ),
       );
     } finally {
@@ -367,25 +393,25 @@ export function EmployeesSection({
     {
       key: 'username',
       header: 'Username',
-      width: proportional(1, { minWidth: 115 }),
+      width: proportional(1, { minWidth: 140 }),
       renderCell: (row) => <Code>{row.username}</Code>,
     },
     {
       key: 'displayName',
       header: 'Display Name',
-      width: proportional(1.3, { minWidth: 130 }),
+      width: proportional(1.4, { minWidth: 160 }),
       renderCell: (row) => <Text weight="semibold">{row.displayName}</Text>,
     },
     {
       key: 'role',
       header: 'Role',
-      width: pixel(105),
+      width: pixel(120),
       renderCell: (row) => <RoleToken role={row.role} />,
     },
     {
       key: 'active',
       header: 'Status',
-      width: pixel(105),
+      width: pixel(115),
       renderCell: (row) => (
         <StatusLabel
           variant={row.active !== false ? 'success' : 'neutral'}
@@ -396,7 +422,7 @@ export function EmployeesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(140),
+      width: pixel(145),
       align: 'end',
       renderCell: (row) => {
         const isActive = row.active !== false;
@@ -447,164 +473,225 @@ export function EmployeesSection({
   ];
 
   return (
-    <Grid columns={{ minWidth: 340, max: 2 }} gap={6} align="start">
-      <Card padding={6}>
-        <VStack gap={4}>
-          <VStack gap={1}>
-            <Heading level={2}>Register Staff Account</Heading>
-            <Text type="supporting">
-              Provision a new department login. Usernames are normalized to lowercase on creation.
-            </Text>
-          </VStack>
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Selector
+              label="Filter by Role"
+              isLabelHidden
+              options={ROLE_FILTER_OPTIONS}
+              value={roleFilter}
+              onChange={setRoleFilter}
+            />
+            <TextInput
+              type="search"
+              label="Filter Staff"
+              isLabelHidden
+              placeholder="Search username or name..."
+              startIcon={<Icon icon="search" />}
+              hasClear
+              width={260}
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
+          </HStack>
+          <Button variant="primary" label="Register Staff" onClick={openCreateDrawer} />
+        </HStack>
 
-          <ApiErrorBanner
-            title="Could not register employee"
-            error={submitError}
-            onDismiss={() => setSubmitError(null)}
-          />
+        <ApiErrorBanner
+          title="Failed to load staff roster"
+          error={loadError}
+          onDismiss={() => setLoadError(null)}
+        />
 
-          <form onSubmit={(e) => void handleSubmit(e)}>
-            <FormLayout>
-              <TextInput
-                label="Username"
-                placeholder="e.g. retail.alice"
-                autoComplete="off"
-                description="3–40 characters: letters, numbers, '.', '_', or '-'."
-                isRequired
-                value={username}
-                onChange={(value) => {
-                  setUsername(value);
-                  setUsernameTouched(true);
-                  setServerFieldErrors((prev) => ({ ...prev, username: undefined }));
-                  setSubmitError(null);
-                }}
-                status={usernameStatus}
-              />
-              <TextInput
-                label="Display Name"
-                placeholder="e.g. Alice Nguyen"
-                isRequired
-                value={displayName}
-                onChange={(value) => {
-                  setDisplayName(value);
-                  setDisplayNameTouched(true);
-                  setServerFieldErrors((prev) => ({ ...prev, displayName: undefined }));
-                  setSubmitError(null);
-                }}
-                status={displayNameStatus}
-              />
-              <Selector
-                label="Department Role"
-                isRequired
-                options={STAFF_ROLE_OPTIONS}
-                value={role}
-                onChange={(value) => {
-                  setRole(value as StaffRole);
-                  setServerFieldErrors((prev) => ({ ...prev, role: undefined }));
-                }}
-                status={
-                  serverFieldErrors.role
-                    ? { type: 'error', message: serverFieldErrors.role }
-                    : undefined
-                }
-              />
-              <TextInput
-                type="password"
-                label="Password"
-                placeholder="Minimum 12 characters"
-                autoComplete="new-password"
-                description="Must be between 12 and 128 characters."
-                isRequired
-                value={password}
-                onChange={(value) => {
-                  setPassword(value);
-                  setPasswordTouched(true);
-                  setServerFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  setSubmitError(null);
-                }}
-                status={passwordStatus}
-              />
-              <HStack gap={2} vAlign="center">
+        {loading && employees.length === 0 ? (
+          <Center padding={8}>
+            <VStack gap={3} hAlign="center">
+              <Spinner size="lg" label="Loading staff accounts..." />
+              <Text type="supporting">Loading staff accounts...</Text>
+            </VStack>
+          </Center>
+        ) : (
+          <>
+            <Table<EmployeeRow>
+              aria-label="Staff Roster"
+              density="compact"
+              dividers="rows"
+              hasHover
+              idKey="id"
+              columns={columns}
+              data={pagination.paginatedItems}
+              rowIndexStart={pagination.rowIndexStart}
+              rowCount={pagination.totalItems}
+              emptyState={
+                <EmptyState
+                  title="No accounts found"
+                  description={
+                    searchQuery.trim() || roleFilter !== 'ALL'
+                      ? 'No accounts match your current search or role filter.'
+                      : 'Register a department staff account to grant workspace access.'
+                  }
+                  icon={<Icon icon="info" />}
+                  actions={
+                    searchQuery.trim() || roleFilter !== 'ALL' ? (
+                      <Button
+                        variant="secondary"
+                        label="Reset Filters"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setRoleFilter('ALL');
+                        }}
+                      />
+                    ) : (
+                      <Button variant="primary" label="Register Staff" onClick={openCreateDrawer} />
+                    )
+                  }
+                />
+              }
+            />
+            <TablePaginationFooter
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              label="Staff roster pagination"
+            />
+          </>
+        )}
+      </VStack>
+
+      <Drawer
+        isOpen={isCreateOpen}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setIsCreateOpen(false);
+        }}
+        purpose="form"
+        side="end"
+        width={480}
+        label="Register Staff Account"
+      >
+        <Layout
+          header={
+            <DrawerHeader
+              title="Register Staff Account"
+              subtitle="Provision a new department login. Usernames are normalized to lowercase."
+              onOpenChange={(open) => {
+                if (!open && !submitting) setIsCreateOpen(false);
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Could not register employee"
+                  error={submitError}
+                  onDismiss={() => setSubmitError(null)}
+                />
+                <form id="create-employee-form" onSubmit={(e) => void handleSubmit(e)}>
+                  <FormLayout>
+                    <TextInput
+                      label="Username"
+                      placeholder="e.g. retail.alice"
+                      autoComplete="off"
+                      description="3–40 characters: letters, numbers, '.', '_', or '-'."
+                      isRequired
+                      value={username}
+                      onChange={(value) => {
+                        setUsername(value);
+                        setUsernameTouched(true);
+                        setServerFieldErrors((prev) => ({ ...prev, username: undefined }));
+                        setSubmitError(null);
+                      }}
+                      status={usernameStatus}
+                    />
+                    <TextInput
+                      label="Display Name"
+                      placeholder="e.g. Alice Nguyen"
+                      isRequired
+                      value={displayName}
+                      onChange={(value) => {
+                        setDisplayName(value);
+                        setDisplayNameTouched(true);
+                        setServerFieldErrors((prev) => ({ ...prev, displayName: undefined }));
+                        setSubmitError(null);
+                      }}
+                      status={displayNameStatus}
+                    />
+                    <Selector
+                      label="Department Role"
+                      isRequired
+                      options={STAFF_ROLE_OPTIONS}
+                      value={role}
+                      onChange={(value) => {
+                        setRole(value as StaffRole);
+                        setServerFieldErrors((prev) => ({ ...prev, role: undefined }));
+                      }}
+                      status={
+                        serverFieldErrors.role
+                          ? { type: 'error', message: serverFieldErrors.role }
+                          : undefined
+                      }
+                    />
+                    <TextInput
+                      type="password"
+                      label="Password"
+                      placeholder="Minimum 12 characters"
+                      autoComplete="new-password"
+                      description="Must be between 12 and 128 characters."
+                      isRequired
+                      value={password}
+                      onChange={(value) => {
+                        setPassword(value);
+                        setPasswordTouched(true);
+                        setServerFieldErrors((prev) => ({ ...prev, password: undefined }));
+                        setSubmitError(null);
+                      }}
+                      status={passwordStatus}
+                    />
+                  </FormLayout>
+                </form>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={submitting}
+                  onClick={() => setIsCreateOpen(false)}
+                />
                 <Button
                   type="submit"
+                  form="create-employee-form"
                   variant="primary"
                   label="Register Staff"
                   isLoading={submitting}
                   isDisabled={!isFormValid || submitting}
                 />
               </HStack>
-            </FormLayout>
-          </form>
-        </VStack>
-      </Card>
+            </LayoutFooter>
+          }
+        />
+      </Drawer>
 
-      <Card padding={6}>
-        <VStack gap={4}>
-          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Staff Roster</Heading>
-              <Badge variant="neutral" label={employees.length} />
-            </HStack>
-          </HStack>
-
-          <ApiErrorBanner
-            title="Failed to load staff roster"
-            error={loadError}
-            onDismiss={() => setLoadError(null)}
-          />
-
-          {loading && employees.length === 0 ? (
-            <Center padding={8}>
-              <VStack gap={3} hAlign="center">
-                <Spinner size="lg" label="Loading staff accounts..." />
-                <Text type="supporting">Loading staff accounts...</Text>
-              </VStack>
-            </Center>
-          ) : (
-            <>
-              <Table<EmployeeRow>
-                aria-label="Staff Roster"
-                density="compact"
-                dividers="rows"
-                hasHover
-                idKey="id"
-                columns={columns}
-                data={pagination.paginatedItems}
-                rowIndexStart={pagination.rowIndexStart}
-                rowCount={pagination.totalItems}
-                emptyState={
-                  <EmptyState
-                    title="No staff accounts found"
-                    description="Use the form to register a department employee."
-                    icon={<Icon icon="info" />}
-                    isCompact
-                  />
-                }
-              />
-              <TablePaginationFooter
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                totalItems={pagination.totalItems}
-                onPageChange={pagination.setPage}
-                onPageSizeChange={pagination.setPageSize}
-                label="Staff roster pagination"
-              />
-            </>
-          )}
-        </VStack>
-      </Card>
-
-      <Dialog
+      <Drawer
         isOpen={editingEmployee !== null}
         onOpenChange={(open) => {
           if (!open && !savingEdit) setEditingEmployee(null);
         }}
         purpose="form"
+        side="end"
         width={480}
+        label="Edit Account"
       >
         <Layout
           header={
-            <DialogHeader
+            <DrawerHeader
               title={editingEmployee ? `Edit Account: ${editingEmployee.username}` : 'Edit Account'}
               subtitle={
                 editingEmployee?.role === 'Customer'
@@ -689,7 +776,7 @@ export function EmployeesSection({
             </LayoutFooter>
           }
         />
-      </Dialog>
-    </Grid>
+      </Drawer>
+    </Card>
   );
 }

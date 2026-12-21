@@ -3,8 +3,10 @@
  */
 import {
   ApiError,
+  type ChangeCustomerPasswordInput,
   type LoginInput,
   type SessionResponse,
+  type StaffProfileView,
 } from '../types/nexus';
 import { apiRequest, clearCsrfToken, getCsrfToken } from './apiClient';
 
@@ -66,4 +68,25 @@ export async function logout(): Promise<SessionResponse> {
   }
   clearCsrfToken();
   return getSession();
+}
+
+export function getStaffProfile(): Promise<StaffProfileView> {
+  return apiRequest<StaffProfileView>('/me');
+}
+
+export function updateStaffProfile(displayName: string): Promise<StaffProfileView> {
+  return apiRequest<StaffProfileView>('/me', {
+    method: 'PUT',
+    body: JSON.stringify({ displayName: displayName.trim() }),
+  });
+}
+
+export function changeStaffPassword(input: ChangeCustomerPasswordInput): Promise<void> {
+  return apiRequest<void>('/me/password', {
+    method: 'POST',
+    body: JSON.stringify({
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+    }),
+  });
 }

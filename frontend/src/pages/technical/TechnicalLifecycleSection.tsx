@@ -9,6 +9,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -16,16 +17,17 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   ApiErrorBanner,
   CopyableId,
@@ -38,15 +40,23 @@ import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { getCollectionTotalCount } from '../../services/apiClient';
 import {
+  approveLifecycleRequest,
   getConnections,
+  getLifecycleRequests,
   reactivateConnection,
+  rejectLifecycleRequest,
   suspendConnection,
   terminateConnection,
 } from '../../services/operationsApi';
 import type {
+  ConnectionLifecycleRequestView,
   ConnectionLifecycleView,
+  LifecycleRequestAction,
   ServiceTypeCode,
 } from '../../types/nexus';
+import { LifecycleRequestsPanel } from '../shared/LifecycleRequestsPanel';
+import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import { SubmitLifecycleRequestDialog } from '../shared/SubmitLifecycleRequestDialog';
 import { extractErrorMessage, type TechnicalSectionProps } from './technicalTypes';
 
 type ConnectionRow = ConnectionLifecycleView & Record<string, unknown>;
@@ -65,15 +75,24 @@ const SERVICE_TYPE_FILTER_OPTIONS = [
   { value: 'T', label: 'Landline (T)' },
 ];
 
+export interface TechnicalLifecycleSectionProps extends TechnicalSectionProps {
+  roleMode?: 'technical' | 'techlead';
+}
+
 export function TechnicalLifecycleSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
   hidePricing = false,
-}: TechnicalSectionProps): JSX.Element {
+  roleMode = 'technical',
+}: TechnicalLifecycleSectionProps): JSX.Element {
   const toast = useToast();
+  const canExecuteDirect = roleMode === 'techlead';
 
+  const [subView, setSubView] = useState<'connections' | 'requests'>('connections');
+  const [localRefresh, setLocalRefresh] = useState(0);
   const [connections, setConnections] = useState<ConnectionLifecycleView[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<ConnectionLifecycleRequestView[]>([]);
   const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [serviceFilter, setServiceFilter] = useState<string>('ALL');
@@ -86,6 +105,21 @@ export function TechnicalLifecycleSection({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Inspection Drawer state
+  const [inspectTarget, setInspectTarget] = useState<ConnectionLifecycleView | null>(null);
+  const [reportOrderCode, setReportOrderCode] = useState<string | null>(null);
+
+  // Technical Submit Request Modal state
+  const [requestConn, setRequestConn] = useState<ConnectionLifecycleView | null>(null);
+  const [requestAction, setRequestAction] = useState<LifecycleRequestAction | null>(null);
+
+  // TechLead Inline Pending Request Review Dialog state
+  const [inlineReviewTarget, setInlineReviewTarget] = useState<ConnectionLifecycleRequestView | null>(null);
+  const [inlineReviewMode, setInlineReviewMode] = useState<'approve' | 'reject' | null>(null);
+  const [inlineReviewNote, setInlineReviewNote] = useState('');
+  const [inlineReviewSubmitting, setInlineReviewSubmitting] = useState(false);
+  const [inlineReviewError, setInlineReviewError] = useState<string | null>(null);
 
   // Suspend Modal state
   const [suspendTarget, setSuspendTarget] = useState<ConnectionLifecycleView | null>(null);
@@ -107,6 +141,8 @@ export function TechnicalLifecycleSection({
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
+  const lastRefreshTriggerRef = useRef(refreshTrigger);
+  const lastLocalRefreshRef = useRef(localRefresh);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -138,18 +174,22 @@ export function TechnicalLifecycleSection({
       setLoadError(null);
 
       try {
-        const data = await getConnections({
-          q: params.q.trim() || undefined,
-          status: params.status === 'ALL' ? undefined : params.status,
-          serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
-          fromDate: params.fromDate.trim() || undefined,
-          toDate: params.toDate.trim() || undefined,
-          overdueOnly: params.overdueOnly || undefined,
-          pageSize: 500,
-        });
+        const [data, pendingData] = await Promise.all([
+          getConnections({
+            q: params.q.trim() || undefined,
+            status: params.status === 'ALL' ? undefined : params.status,
+            serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
+            fromDate: params.fromDate.trim() || undefined,
+            toDate: params.toDate.trim() || undefined,
+            overdueOnly: params.overdueOnly || undefined,
+            pageSize: 500,
+          }),
+          getLifecycleRequests({ status: 'Pending' }).catch(() => [] as ConnectionLifecycleRequestView[]),
+        ]);
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         const total = getCollectionTotalCount(data);
         setConnections(data);
+        setPendingRequests(pendingData);
         setServerTotal(total);
         onCountChange(total ?? data.length);
       } catch (err) {
@@ -166,7 +206,12 @@ export function TechnicalLifecycleSection({
   );
 
   useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
+    const isSilent =
+      hasLoadedOnceRef.current &&
+      (refreshTrigger !== lastRefreshTriggerRef.current ||
+        localRefresh !== lastLocalRefreshRef.current);
+    lastRefreshTriggerRef.current = refreshTrigger;
+    lastLocalRefreshRef.current = localRefresh;
     hasLoadedOnceRef.current = true;
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -181,7 +226,46 @@ export function TechnicalLifecycleSection({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, fetchConnections, fromDate, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
+  }, [debouncedSearch, fetchConnections, fromDate, localRefresh, overdueOnly, refreshTrigger, serviceFilter, statusFilter, toDate]);
+
+  const pendingByConnId = useMemo(
+    () => new Map(pendingRequests.map((req) => [req.connectionId, req])),
+    [pendingRequests],
+  );
+
+  const inspectPending = inspectTarget ? pendingByConnId.get(inspectTarget.id) ?? null : null;
+
+  const handleConfirmInlineReview = async () => {
+    if (!inlineReviewTarget || !inlineReviewMode || inlineReviewSubmitting) return;
+    setInlineReviewSubmitting(true);
+    setInlineReviewError(null);
+    try {
+      if (inlineReviewMode === 'approve') {
+        const updated = await approveLifecycleRequest(inlineReviewTarget.id, {
+          note: inlineReviewNote.trim() || null,
+        });
+        if (!isMountedRef.current) return;
+        toast({
+          body: `Approved ${updated.action.toLowerCase()} request #${updated.id} for ${updated.accountId || `CONN-${updated.connectionId}`}.`,
+        });
+      } else {
+        const updated = await rejectLifecycleRequest(inlineReviewTarget.id, {
+          note: inlineReviewNote.trim() || null,
+        });
+        if (!isMountedRef.current) return;
+        toast({ body: `Rejected ${updated.action.toLowerCase()} request #${updated.id}.` });
+      }
+      setInlineReviewTarget(null);
+      setInlineReviewMode(null);
+      setInlineReviewNote('');
+      setLocalRefresh((v) => v + 1);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setInlineReviewError(extractErrorMessage(err, 'Failed to process lifecycle request.'));
+    } finally {
+      if (isMountedRef.current) setInlineReviewSubmitting(false);
+    }
+  };
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
     return connections
@@ -314,25 +398,31 @@ export function TechnicalLifecycleSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(135),
-      renderCell: (row) => (
-        <VStack gap={0.5}>
-          {row.status === 'Active' ? (
-            <StatusLabel variant="success" label="Active" />
-          ) : row.status === 'TemporarilyInactive' ? (
-            <StatusLabel variant="warning" label="Suspended" />
-          ) : (
-            <StatusLabel variant="error" label="Terminated" />
-          )}
-          {row.isOverdue && (
-            <Token
-              size="sm"
-              color="red"
-              label={hidePricing ? 'Overdue' : `Overdue ${formatUsd(row.overdueAmount ?? 0)}`}
-            />
-          )}
-        </VStack>
-      ),
+      width: pixel(145),
+      renderCell: (row) => {
+        const pending = pendingByConnId.get(row.id);
+        return (
+          <VStack gap={0.5} hAlign="start">
+            {row.status === 'Active' ? (
+              <StatusLabel variant="success" label="Active" />
+            ) : row.status === 'TemporarilyInactive' ? (
+              <StatusLabel variant="warning" label="Suspended" />
+            ) : (
+              <StatusLabel variant="error" label="Terminated" />
+            )}
+            {pending && (
+              <Token size="sm" color="orange" label={`Pending ${pending.action}`} />
+            )}
+            {row.isOverdue && (
+              <Token
+                size="sm"
+                color="red"
+                label={hidePricing ? 'Overdue' : `Overdue ${formatUsd(row.overdueAmount ?? 0)}`}
+              />
+            )}
+          </VStack>
+        );
+      },
     },
     {
       key: 'auditReason',
@@ -380,46 +470,16 @@ export function TechnicalLifecycleSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(105),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        if (row.status === 'Active') {
-          return (
-            <HStack gap={1.5} hAlign="end" wrap="nowrap">
-              <ActionIconButton
-                action="suspend"
-                label="Suspend Connection"
-                onClick={() => handleOpenSuspend(row)}
-              />
-              <ActionIconButton
-                action="terminate"
-                variant="destructive"
-                label="Terminate Connection"
-                onClick={() => handleOpenTerminate(row)}
-              />
-            </HStack>
-          );
-        }
-        if (row.status === 'TemporarilyInactive') {
-          return (
-            <HStack gap={1.5} hAlign="end" wrap="nowrap">
-              <ActionIconButton
-                action="powerOn"
-                variant="primary"
-                label="Reactivate Connection"
-                onClick={() => handleOpenReactivate(row)}
-              />
-              <ActionIconButton
-                action="terminate"
-                variant="destructive"
-                label="Terminate Connection"
-                onClick={() => handleOpenTerminate(row)}
-              />
-            </HStack>
-          );
-        }
-        return <Token size="sm" color="gray" label="Closed" />;
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => setInspectTarget(row)}
+        />
+      ),
     },
   ];
 
@@ -433,6 +493,33 @@ export function TechnicalLifecycleSection({
   return (
     <Card padding={5}>
       <VStack gap={4}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Connections workspace view"
+            value={subView}
+            onChange={(val) => setSubView(val === 'requests' ? 'requests' : 'connections')}
+          >
+            <SegmentedControlItem value="connections" label="Connections" />
+            <SegmentedControlItem
+              value="requests"
+              label={
+                pendingRequests.length > 0
+                  ? `Requests (${pendingRequests.length})`
+                  : 'Requests'
+              }
+            />
+          </SegmentedControl>
+        </HStack>
+
+        {subView === 'requests' ? (
+          <LifecycleRequestsPanel
+            embedded
+            roleMode={roleMode}
+            refreshTrigger={refreshTrigger}
+            onMutated={() => setLocalRefresh((v) => v + 1)}
+          />
+        ) : (
+          <>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <HStack gap={2} vAlign="center" wrap="wrap">
             <TextInput
@@ -578,7 +665,411 @@ export function TechnicalLifecycleSection({
             />
           </VStack>
         )}
+          </>
+        )}
       </VStack>
+
+      {/* Connection Inspection Drawer */}
+      <Drawer
+        isOpen={Boolean(inspectTarget)}
+        onOpenChange={(open) => {
+          if (!open) setInspectTarget(null);
+        }}
+        purpose="info"
+        label={inspectTarget ? `Connection ${inspectTarget.accountId}` : 'Connection Details'}
+        width={520}
+      >
+        <Layout
+          header={
+            <DrawerHeader
+              title={inspectTarget ? inspectTarget.accountId : 'Connection Details'}
+              subtitle={inspectTarget ? inspectTarget.customerName : undefined}
+              endContent={
+                inspectTarget ? (
+                  inspectTarget.status === 'Active' ? (
+                    <StatusLabel variant="success" label="Active" />
+                  ) : inspectTarget.status === 'TemporarilyInactive' ? (
+                    <StatusLabel variant="warning" label="Suspended" />
+                  ) : (
+                    <StatusLabel variant="error" label="Terminated" />
+                  )
+                ) : undefined
+              }
+              onOpenChange={(open) => {
+                if (!open) setInspectTarget(null);
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              {inspectTarget && (
+                <VStack gap={4}>
+                  {inspectPending && (
+                    <Banner
+                      status="warning"
+                      container="card"
+                      collapsible={false}
+                      title={`Pending ${inspectPending.action} Request #${inspectPending.id}`}
+                      description={`Requested by ${inspectPending.requestedByName || 'Staff'}${inspectPending.requestedByRole ? ` (${inspectPending.requestedByRole})` : ''}${inspectPending.reason ? ` — "${inspectPending.reason}"` : ''}.`}
+                    />
+                  )}
+
+                  {inspectTarget.isOverdue && (
+                    <Banner
+                      status="error"
+                      container="card"
+                      collapsible={false}
+                      title="Account Overdue"
+                      description={
+                        hidePricing
+                          ? 'This subscriber connection has past-due unpaid invoices.'
+                          : `Past-due balance: ${formatUsd(inspectTarget.overdueAmount ?? 0)}.`
+                      }
+                    />
+                  )}
+
+                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                    <Heading level={4}>Connection Summary</Heading>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      label="View Order Reports"
+                      onClick={() => {
+                        const code = `${inspectTarget.type}${String(inspectTarget.orderId).padStart(10, '0')}`;
+                        setInspectTarget(null);
+                        setReportOrderCode(code);
+                      }}
+                    />
+                  </HStack>
+
+                  <MetadataList columns={2}>
+                    <MetadataListItem label="Account ID">
+                      <CopyableId value={inspectTarget.accountId} label="Account ID" />
+                    </MetadataListItem>
+                    <MetadataListItem label="Order Reference">
+                      <Code>{`#${inspectTarget.orderId}`}</Code>
+                    </MetadataListItem>
+                    <MetadataListItem label="Customer">
+                      {inspectTarget.customerName}
+                    </MetadataListItem>
+                    <MetadataListItem label="Phone">
+                      {inspectTarget.customerPhone}
+                    </MetadataListItem>
+                    <MetadataListItem label="Service Plan">
+                      {inspectTarget.planName}
+                    </MetadataListItem>
+                    <MetadataListItem label="Service Type">
+                      <ServiceTypeToken type={inspectTarget.type as ServiceTypeCode} />
+                    </MetadataListItem>
+                    <MetadataListItem label="City">
+                      {`City ${inspectTarget.cityCode}`}
+                    </MetadataListItem>
+                    <MetadataListItem label="Activated At">
+                      {inspectTarget.activatedAt ? (
+                        <Timestamp value={inspectTarget.activatedAt} format="date_time" />
+                      ) : (
+                        '—'
+                      )}
+                    </MetadataListItem>
+                    {!hidePricing && (
+                      <MetadataListItem label="Held Deposit">
+                        {formatUsd(inspectTarget.deposit?.balance ?? 0)}
+                      </MetadataListItem>
+                    )}
+                    {inspectTarget.status === 'TemporarilyInactive' && (
+                      <>
+                        <MetadataListItem label="Suspend Reason">
+                          {inspectTarget.suspendReason || '—'}
+                        </MetadataListItem>
+                        <MetadataListItem label="Suspended At">
+                          {inspectTarget.suspendedAt ? (
+                            <Timestamp value={inspectTarget.suspendedAt} format="date_time" />
+                          ) : (
+                            '—'
+                          )}
+                        </MetadataListItem>
+                      </>
+                    )}
+                    {inspectTarget.status === 'PermanentlyInactive' && (
+                      <>
+                        <MetadataListItem label="Terminated At">
+                          {inspectTarget.terminatedAt ? (
+                            <Timestamp value={inspectTarget.terminatedAt} format="date_time" />
+                          ) : (
+                            '—'
+                          )}
+                        </MetadataListItem>
+                        <MetadataListItem label="Deposit Refund">
+                          {hidePricing
+                            ? `Status: ${inspectTarget.refundStatus || 'None'}`
+                            : `${formatUsd(inspectTarget.refundAmount ?? 0)} (${inspectTarget.refundStatus || 'None'})`}
+                        </MetadataListItem>
+                      </>
+                    )}
+                  </MetadataList>
+                </VStack>
+              )}
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                <HStack gap={2} vAlign="center">
+                  {canExecuteDirect && inspectPending && (
+                    <>
+                      <Button
+                        variant="destructive"
+                        label="Reject Request"
+                        onClick={() => {
+                          const req = inspectPending;
+                          setInspectTarget(null);
+                          setInlineReviewError(null);
+                          setInlineReviewNote('');
+                          setInlineReviewMode('reject');
+                          setInlineReviewTarget(req);
+                        }}
+                      />
+                      <Button
+                        variant="primary"
+                        label={`Approve ${inspectPending.action}`}
+                        onClick={() => {
+                          const req = inspectPending;
+                          setInspectTarget(null);
+                          setInlineReviewError(null);
+                          setInlineReviewNote('');
+                          setInlineReviewMode('approve');
+                          setInlineReviewTarget(req);
+                        }}
+                      />
+                    </>
+                  )}
+                  {canExecuteDirect && !inspectPending && inspectTarget?.status === 'Active' && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        label="Suspend"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          handleOpenSuspend(target);
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Terminate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          handleOpenTerminate(target);
+                        }}
+                      />
+                    </>
+                  )}
+                  {canExecuteDirect && !inspectPending && inspectTarget?.status === 'TemporarilyInactive' && (
+                    <>
+                      <Button
+                        variant="primary"
+                        label="Reactivate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          handleOpenReactivate(target);
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Terminate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          handleOpenTerminate(target);
+                        }}
+                      />
+                    </>
+                  )}
+                  {!canExecuteDirect && !inspectPending && inspectTarget?.status === 'Active' && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        label="Request Suspend"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Suspend');
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Request Terminate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Terminate');
+                        }}
+                      />
+                    </>
+                  )}
+                  {!canExecuteDirect && !inspectPending && inspectTarget?.status === 'TemporarilyInactive' && (
+                    <>
+                      <Button
+                        variant="primary"
+                        label="Request Reactivate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Reactivate');
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Request Terminate"
+                        onClick={() => {
+                          const target = inspectTarget;
+                          setInspectTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Terminate');
+                        }}
+                      />
+                    </>
+                  )}
+                </HStack>
+                <Button
+                  variant="secondary"
+                  label="Close"
+                  onClick={() => setInspectTarget(null)}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Drawer>
+
+      {/* Order Workflow & Reports Drawer */}
+      <OrderWorkflowDrawer
+        orderCode={reportOrderCode}
+        hidePricing={hidePricing}
+        onClose={() => setReportOrderCode(null)}
+      />
+
+      {/* Technical Submit Lifecycle Request Dialog */}
+      {!canExecuteDirect && (
+        <SubmitLifecycleRequestDialog
+          connection={requestConn}
+          action={requestAction}
+          onClose={() => {
+            setRequestConn(null);
+            setRequestAction(null);
+          }}
+          onSubmitted={() => setLocalRefresh((v) => v + 1)}
+        />
+      )}
+
+      {/* TechLead Inline Pending Request Review Dialog */}
+      {canExecuteDirect && (
+        <Dialog
+          isOpen={Boolean(inlineReviewTarget && inlineReviewMode)}
+          onOpenChange={(open) => {
+            if (!open && !inlineReviewSubmitting) {
+              setInlineReviewTarget(null);
+              setInlineReviewMode(null);
+              setInlineReviewError(null);
+            }
+          }}
+          purpose="form"
+          width={480}
+        >
+          <Layout
+            header={
+              <DialogHeader
+                title={
+                  inlineReviewTarget && inlineReviewMode
+                    ? `${inlineReviewMode === 'approve' ? 'Approve' : 'Reject'} ${inlineReviewTarget.action} #${inlineReviewTarget.id}`
+                    : 'Review Request'
+                }
+                subtitle={
+                  inlineReviewMode === 'approve'
+                    ? 'Applies this connection status transition immediately.'
+                    : 'Leaves connection status unchanged.'
+                }
+                onOpenChange={(open) => {
+                  if (!open && !inlineReviewSubmitting) {
+                    setInlineReviewTarget(null);
+                    setInlineReviewMode(null);
+                    setInlineReviewError(null);
+                  }
+                }}
+              />
+            }
+            content={
+              <LayoutContent>
+                {inlineReviewTarget && inlineReviewMode && (
+                  <VStack gap={4}>
+                    <ApiErrorBanner
+                      title="Review action failed"
+                      error={inlineReviewError}
+                      onDismiss={() => setInlineReviewError(null)}
+                    />
+                    <MetadataList columns={2}>
+                      <MetadataListItem label="Account ID">
+                        {inlineReviewTarget.accountId || `CONN-${inlineReviewTarget.connectionId}`}
+                      </MetadataListItem>
+                      <MetadataListItem label="Customer">
+                        {inlineReviewTarget.customerName}
+                      </MetadataListItem>
+                      <MetadataListItem label="Requested By">
+                        {inlineReviewTarget.requestedByName || 'Staff'}
+                      </MetadataListItem>
+                      <MetadataListItem label="Request Reason">
+                        {inlineReviewTarget.reason || '—'}
+                      </MetadataListItem>
+                    </MetadataList>
+                    <TextArea
+                      label="Review Note"
+                      placeholder="Optional audit note..."
+                      value={inlineReviewNote}
+                      onChange={setInlineReviewNote}
+                      rows={3}
+                      maxLength={500}
+                      isOptional
+                      width="100%"
+                    />
+                  </VStack>
+                )}
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter hasDivider>
+                <HStack hAlign="end" gap={2}>
+                  <Button
+                    variant="ghost"
+                    label="Cancel"
+                    isDisabled={inlineReviewSubmitting}
+                    onClick={() => {
+                      setInlineReviewTarget(null);
+                      setInlineReviewMode(null);
+                      setInlineReviewError(null);
+                    }}
+                  />
+                  <Button
+                    variant={
+                      inlineReviewMode === 'reject' || inlineReviewTarget?.action === 'Terminate'
+                        ? 'destructive'
+                        : 'primary'
+                    }
+                    label={inlineReviewMode === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}
+                    isLoading={inlineReviewSubmitting}
+                    isDisabled={inlineReviewSubmitting}
+                    onClick={() => void handleConfirmInlineReview()}
+                  />
+                </HStack>
+              </LayoutFooter>
+            }
+          />
+        </Dialog>
+      )}
 
       {/* Suspend Connection Modal */}
       <Dialog
@@ -690,7 +1181,7 @@ export function TechnicalLifecycleSection({
             setReactivateError(null);
           }
         }}
-        purpose="required"
+        purpose="form"
         width={460}
       >
         <Layout
@@ -827,8 +1318,8 @@ export function TechnicalLifecycleSection({
                       </MetadataList>
                       <Divider />
                       <HStack hAlign="between" vAlign="center" wrap="wrap">
-                        <Text type="supporting">Held deposit = verified collected − already refunded. Legacy evidence must be reconciled before refund.</Text>
-                        <Token size="sm" color="orange" label={terminateTarget.deposit?.needsReconciliation ? 'Needs Reconciliation' : 'Billing Disburses Separately'} />
+                        <Text type="supporting">Held deposit = verified collected − already refunded. Billing handles disbursement after closure.</Text>
+                        <Token size="sm" color="orange" label="Billing Disburses Separately" />
                       </HStack>
                     </VStack>
                   </Card>

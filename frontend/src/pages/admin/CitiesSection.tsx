@@ -2,16 +2,13 @@
  * Admin 3-digit territory city code registration and update section (GET/POST/PUT /api/cities).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -42,7 +39,9 @@ export function CitiesSection({
   const [cities, setCities] = useState<CityView[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
@@ -152,8 +151,31 @@ export function CitiesSection({
     return undefined;
   }, [nameTouched, serverFieldErrors.name, trimmedName]);
 
-  const cityRows = useMemo<CityRow[]>(() => cities.map((city) => ({ ...city })), [cities]);
-  const pagination = useClientPagination(cityRows);
+  const filteredCities = useMemo<CityRow[]>(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return cities
+      .filter((city) => {
+        if (!needle) return true;
+        return (
+          city.code.toLowerCase().includes(needle) || city.name.toLowerCase().includes(needle)
+        );
+      })
+      .map((city) => ({ ...city }));
+  }, [cities, searchQuery]);
+
+  const pagination = useClientPagination(filteredCities, {
+    resetKey: searchQuery.trim().toLowerCase(),
+  });
+
+  const openCreateDrawer = () => {
+    setCode('');
+    setName('');
+    setCodeTouched(false);
+    setNameTouched(false);
+    setSubmitError(null);
+    setServerFieldErrors({});
+    setIsCreateOpen(true);
+  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -171,10 +193,7 @@ export function CitiesSection({
     try {
       const created = await createCity({ code: trimmedCode, name: trimmedName });
       if (!isMountedRef.current) return;
-      setCode('');
-      setName('');
-      setCodeTouched(false);
-      setNameTouched(false);
+      setIsCreateOpen(false);
       toast({ body: `Registered city ${created.code} (${created.name}).` });
       pagination.focusItem((item) => item.code === created.code);
       await loadCities(true);
@@ -224,19 +243,19 @@ export function CitiesSection({
     {
       key: 'code',
       header: 'Code',
-      width: pixel(130),
+      width: pixel(140),
       renderCell: (row) => <CopyableId value={row.code} label="City Code" />,
     },
     {
       key: 'name',
-      header: 'City',
-      width: proportional(1, { minWidth: 160 }),
+      header: 'Territory City',
+      width: proportional(1, { minWidth: 200 }),
       renderCell: (row) => <Text weight="semibold">{row.name}</Text>,
     },
     {
       key: 'actions',
-      header: 'Action',
-      width: pixel(96),
+      header: 'Actions',
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
         <Button
@@ -254,133 +273,182 @@ export function CitiesSection({
   ];
 
   return (
-    <Grid columns={{ minWidth: 320, max: 2 }} gap={6} align="start">
-      <Card padding={6}>
-        <VStack gap={4}>
-          <VStack gap={1}>
-            <Heading level={2}>Register Territory City</Heading>
-            <Text type="supporting">
-              Each city uses an immutable 3-digit numeric code embedded in subscriber Account IDs.
-            </Text>
-          </VStack>
-
-          <ApiErrorBanner
-            title="Could not register city"
-            error={submitError}
-            onDismiss={() => setSubmitError(null)}
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <TextInput
+            type="search"
+            label="Filter Cities"
+            isLabelHidden
+            placeholder="Search city code or name..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={280}
+            value={searchQuery}
+            onChange={setSearchQuery}
           />
+          <Button variant="primary" label="Add City" onClick={openCreateDrawer} />
+        </HStack>
 
-          <form onSubmit={(e) => void handleSubmit(e)}>
-            <FormLayout>
-              <TextInput
-                label="City Code (3 Digits)"
-                placeholder="e.g. 102"
-                inputMode="numeric"
-                description="Must be exactly 3 ASCII digits (000–999)."
-                isRequired
-                value={code}
-                onChange={(value) => {
-                  setCode(value);
-                  setCodeTouched(true);
-                  setServerFieldErrors((prev) => ({ ...prev, code: undefined }));
-                  setSubmitError(null);
-                }}
-                status={codeStatus}
-              />
-              <TextInput
-                label="City Name"
-                placeholder="e.g. Ho Chi Minh City"
-                isRequired
-                value={name}
-                onChange={(value) => {
-                  setName(value);
-                  setNameTouched(true);
-                  setServerFieldErrors((prev) => ({ ...prev, name: undefined }));
-                  setSubmitError(null);
-                }}
-                status={nameStatus}
-              />
-              <HStack gap={2} vAlign="center">
+        <ApiErrorBanner
+          title="Failed to load cities"
+          error={loadError}
+          onDismiss={() => setLoadError(null)}
+        />
+
+        {loading && cities.length === 0 ? (
+          <Center padding={8}>
+            <VStack gap={3} hAlign="center">
+              <Spinner size="lg" label="Loading territory cities..." />
+              <Text type="supporting">Loading registered cities...</Text>
+            </VStack>
+          </Center>
+        ) : (
+          <>
+            <Table<CityRow>
+              aria-label="Registered Territory Cities"
+              density="compact"
+              dividers="rows"
+              hasHover
+              idKey="code"
+              columns={columns}
+              data={pagination.paginatedItems}
+              rowIndexStart={pagination.rowIndexStart}
+              rowCount={pagination.totalItems}
+              emptyState={
+                <EmptyState
+                  title="No territory cities found"
+                  description={
+                    searchQuery.trim()
+                      ? 'No cities matched your search query.'
+                      : 'Add a 3-digit territory city code used across customer records and Account IDs.'
+                  }
+                  icon={<Icon icon="info" />}
+                  actions={
+                    searchQuery.trim() ? (
+                      <Button
+                        variant="secondary"
+                        label="Clear Search"
+                        onClick={() => setSearchQuery('')}
+                      />
+                    ) : (
+                      <Button variant="primary" label="Add City" onClick={openCreateDrawer} />
+                    )
+                  }
+                />
+              }
+            />
+            <TablePaginationFooter
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              label="Territory cities pagination"
+            />
+          </>
+        )}
+      </VStack>
+
+      <Drawer
+        isOpen={isCreateOpen}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setIsCreateOpen(false);
+        }}
+        purpose="form"
+        side="end"
+        width={460}
+        label="Add Territory City"
+      >
+        <Layout
+          header={
+            <DrawerHeader
+              title="Add Territory City"
+              subtitle="Each city uses an immutable 3-digit code embedded in subscriber Account IDs."
+              onOpenChange={(open) => {
+                if (!open && !submitting) setIsCreateOpen(false);
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              <VStack gap={4}>
+                <ApiErrorBanner
+                  title="Could not register city"
+                  error={submitError}
+                  onDismiss={() => setSubmitError(null)}
+                />
+                <form id="create-city-form" onSubmit={(e) => void handleSubmit(e)}>
+                  <FormLayout>
+                    <TextInput
+                      label="City Code (3 Digits)"
+                      placeholder="e.g. 102"
+                      inputMode="numeric"
+                      description="Must be exactly 3 ASCII digits (000–999)."
+                      isRequired
+                      value={code}
+                      onChange={(value) => {
+                        setCode(value);
+                        setCodeTouched(true);
+                        setServerFieldErrors((prev) => ({ ...prev, code: undefined }));
+                        setSubmitError(null);
+                      }}
+                      status={codeStatus}
+                    />
+                    <TextInput
+                      label="City Name"
+                      placeholder="e.g. Ho Chi Minh City"
+                      isRequired
+                      value={name}
+                      onChange={(value) => {
+                        setName(value);
+                        setNameTouched(true);
+                        setServerFieldErrors((prev) => ({ ...prev, name: undefined }));
+                        setSubmitError(null);
+                      }}
+                      status={nameStatus}
+                    />
+                  </FormLayout>
+                </form>
+              </VStack>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="end" gap={2}>
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  isDisabled={submitting}
+                  onClick={() => setIsCreateOpen(false)}
+                />
                 <Button
                   type="submit"
+                  form="create-city-form"
                   variant="primary"
                   label="Create City"
                   isLoading={submitting}
                   isDisabled={!isFormValid || submitting}
                 />
               </HStack>
-            </FormLayout>
-          </form>
-        </VStack>
-      </Card>
+            </LayoutFooter>
+          }
+        />
+      </Drawer>
 
-      <Card padding={6}>
-        <VStack gap={4}>
-          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Registered Territory Cities</Heading>
-              <Badge variant="neutral" label={cities.length} />
-            </HStack>
-          </HStack>
-
-          <ApiErrorBanner
-            title="Failed to load cities"
-            error={loadError}
-            onDismiss={() => setLoadError(null)}
-          />
-
-          {loading && cities.length === 0 ? (
-            <Center padding={8}>
-              <VStack gap={3} hAlign="center">
-                <Spinner size="lg" label="Loading territory cities..." />
-                <Text type="supporting">Loading registered cities...</Text>
-              </VStack>
-            </Center>
-          ) : (
-            <>
-              <Table<CityRow>
-                aria-label="Registered Territory Cities"
-                density="compact"
-                dividers="rows"
-                hasHover
-                idKey="code"
-                columns={columns}
-                data={pagination.paginatedItems}
-                rowIndexStart={pagination.rowIndexStart}
-                rowCount={pagination.totalItems}
-                emptyState={
-                  <EmptyState
-                    title="No territory cities registered"
-                    description="Use the form to add the first 3-digit territory city."
-                    icon={<Icon icon="info" />}
-                    isCompact
-                  />
-                }
-              />
-              <TablePaginationFooter
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                totalItems={pagination.totalItems}
-                onPageChange={pagination.setPage}
-                onPageSizeChange={pagination.setPageSize}
-                label="Territory cities pagination"
-              />
-            </>
-          )}
-        </VStack>
-      </Card>
-
-      <Dialog
+      <Drawer
         isOpen={editingCity !== null}
         onOpenChange={(open) => {
           if (!open && !savingEdit) setEditingCity(null);
         }}
         purpose="form"
+        side="end"
         width={460}
+        label="Edit Territory City"
       >
         <Layout
           header={
-            <DialogHeader
+            <DrawerHeader
               title={editingCity ? `Edit City ${editingCity.code}` : 'Edit City'}
               subtitle="Update the territory display name while preserving its 3-digit code."
               onOpenChange={(open) => {
@@ -430,7 +498,7 @@ export function CitiesSection({
             </LayoutFooter>
           }
         />
-      </Dialog>
-    </Grid>
+      </Drawer>
+    </Card>
   );
 }

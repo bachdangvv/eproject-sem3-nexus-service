@@ -2,11 +2,9 @@
  * Technical equipment inventory stock management and customer-damaged incident logging section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
@@ -33,7 +31,6 @@ import {
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { updateProduct } from '../../services/catalogApi';
 import {
   getEquipmentIncidents,
   getTechnicalEquipment,
@@ -107,15 +104,6 @@ export function TechnicalEquipmentSection({
   const [replacementFee, setReplacementFee] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Technical product edit dialog state (DOC1-ROL-004 P64)
-  const [editingEquipment, setEditingEquipment] = useState<EquipmentStockView | null>(null);
-  const [editEqName, setEditEqName] = useState('');
-  const [editEqDescription, setEditEqDescription] = useState('');
-  const [editEqStockText, setEditEqStockText] = useState('0');
-  const [editEqFeeText, setEditEqFeeText] = useState('0.00');
-  const [editEqError, setEditEqError] = useState<string | null>(null);
-  const [savingEqEdit, setSavingEqEdit] = useState(false);
-
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
@@ -183,13 +171,9 @@ export function TechnicalEquipmentSection({
   }, [loadData, refreshTrigger]);
 
   useEffect(() => {
-    if (equipmentLoading && incidentsLoading) return;
-    const count =
-      activeTab === 'inventory'
-        ? equipment.length
-        : incidents.filter((i) => !i.settled).length;
-    onCountChange(count);
-  }, [activeTab, equipment.length, equipmentLoading, incidents, incidentsLoading, onCountChange]);
+    if (equipmentLoading) return;
+    onCountChange(equipment.length);
+  }, [equipment.length, equipmentLoading, onCountChange]);
 
   // Filtered equipment inventory
   const filteredEquipment = useMemo<EquipmentRow[]>(() => {
@@ -366,71 +350,12 @@ export function TechnicalEquipmentSection({
     return connectedOrders.find((o) => o.accountId === selectedAccountId) ?? null;
   }, [connectedOrders, selectedAccountId]);
 
-  // Metrics summary
-  const metrics = useMemo(() => {
-    const totalSkus = equipment.length;
-    const totalStock = equipment.reduce((sum, item) => sum + item.quantityInStock, 0);
-    const lowStockCount = equipment.filter((item) => item.quantityInStock < 10).length;
-    const pendingIncidentsCount = incidents.filter((i) => !i.settled).length;
-    return { totalSkus, totalStock, lowStockCount, pendingIncidentsCount };
-  }, [equipment, incidents]);
+  const pendingIncidentsCount = useMemo(
+    () => incidents.filter((i) => !i.settled).length,
+    [incidents],
+  );
 
-  const openEditEquipmentDialog = (item: EquipmentStockView) => {
-    setEditingEquipment(item);
-    setEditEqName(item.name);
-    setEditEqDescription(item.description ?? '');
-    setEditEqStockText(String(item.quantityInStock ?? 0));
-    setEditEqFeeText(String(item.replacementPrice ?? 0));
-    setEditEqError(null);
-  };
-
-  const handleSaveEquipmentEdit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!editingEquipment || savingEqEdit) return;
-    const trimmedName = editEqName.trim();
-    if (!trimmedName || trimmedName.length > 100) {
-      setEditEqError('Equipment name is required (1–100 characters).');
-      return;
-    }
-    if (editEqDescription.trim().length > 240) {
-      setEditEqError('Description must be 240 characters or fewer.');
-      return;
-    }
-    const trimmedStock = editEqStockText.trim();
-    const stockVal = /^\d+$/.test(trimmedStock) ? Number(trimmedStock) : NaN;
-    if (!Number.isSafeInteger(stockVal) || stockVal < 0 || stockVal > 100000) {
-      setEditEqError('Stock quantity must be a whole integer between 0 and 100,000.');
-      return;
-    }
-    const trimmedFee = editEqFeeText.trim();
-    const feeVal = /^\d+(\.\d{1,2})?$/.test(trimmedFee) ? Number(trimmedFee) : NaN;
-    if (!Number.isFinite(feeVal) || feeVal < 0 || feeVal > 9999999.99) {
-      setEditEqError('Replacement fee must be between $0.00 and $9,999,999.99 (up to 2 decimals).');
-      return;
-    }
-    setSavingEqEdit(true);
-    setEditEqError(null);
-    try {
-      const updated = await updateProduct(editingEquipment.id, {
-        name: trimmedName,
-        description: editEqDescription.trim() || null,
-        active: editingEquipment.active,
-        quantityInStock: stockVal,
-        replacementPrice: feeVal,
-      });
-      if (!isMountedRef.current) return;
-      setEditingEquipment(null);
-      toast({ body: `Updated hardware equipment "${updated.name}".` });
-      void loadData(true);
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setEditEqError(extractErrorMessage(err, 'Could not update equipment details.'));
-    } finally {
-      if (isMountedRef.current) setSavingEqEdit(false);
-    }
-  };
-
-  // Equipment table columns
+  // Equipment table columns (read-only for Technical; catalog edits & stock adjustments are Admin-only)
   const equipmentColumns: TableColumn<EquipmentRow>[] = [
     {
       key: 'name',
@@ -445,8 +370,8 @@ export function TechnicalEquipmentSection({
     },
     {
       key: 'category',
-      header: 'Equipment Category',
-      width: pixel(180),
+      header: 'Category',
+      width: pixel(175),
       renderCell: (row) => (
         <Token size="sm" color="blue" label={getEquipmentCategory(row.name, row.description)} />
       ),
@@ -454,7 +379,7 @@ export function TechnicalEquipmentSection({
     {
       key: 'stock',
       header: 'Available Stock',
-      width: pixel(160),
+      width: pixel(155),
       renderCell: (row) => {
         if (row.quantityInStock >= 10) {
           return <Token size="sm" color="green" label={`${row.quantityInStock} in Stock`} />;
@@ -468,42 +393,33 @@ export function TechnicalEquipmentSection({
     {
       key: 'replacementPrice',
       header: 'Replacement Fee',
-      width: pixel(150),
+      width: pixel(145),
       renderCell: (row) => (
-        <Text weight="medium">{formatUsd(row.replacementPrice)}</Text>
+        <Text weight="medium" hasTabularNumbers>
+          {formatUsd(row.replacementPrice)}
+        </Text>
       ),
     },
     {
       key: 'allocatedCount',
       header: 'Allocated Lines',
-      width: pixel(140),
+      width: pixel(135),
       renderCell: (row) => (
-        <Text type="body">{row.allocatedCount} lines</Text>
+        <Text type="body" hasTabularNumbers>
+          {row.allocatedCount} lines
+        </Text>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      width: pixel(110),
+      width: pixel(105),
+      align: 'end',
       renderCell: (row) => (
         <Token
           size="sm"
           color={row.active ? 'green' : 'gray'}
           label={row.active ? 'Active' : 'Archived'}
-        />
-      ),
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      width: pixel(110),
-      align: 'end',
-      renderCell: (row) => (
-        <Button
-          size="sm"
-          variant="secondary"
-          label="Edit"
-          onClick={() => openEditEquipmentDialog(row)}
         />
       ),
     },
@@ -579,109 +495,57 @@ export function TechnicalEquipmentSection({
   ];
 
   return (
-    <VStack gap={5}>
-      {/* Overview Metrics Cards */}
-      <HStack gap={4} wrap="wrap">
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Total Hardware SKUs</Text>
-            <Heading level={2}>{metrics.totalSkus}</Heading>
-            <Text type="supporting">Cataloged models</Text>
-          </VStack>
-        </Card>
-
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Stock in Hand</Text>
-            <Heading level={2}>{metrics.totalStock}</Heading>
-            <Text type="supporting">Units ready for deployment</Text>
-          </VStack>
-        </Card>
-
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Low Stock Alerts</Text>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>{metrics.lowStockCount}</Heading>
-              {metrics.lowStockCount > 0 && (
-                <Token size="sm" color="orange" label="Action Needed" />
-              )}
-            </HStack>
-            <Text type="supporting">SKUs under 10 units</Text>
-          </VStack>
-        </Card>
-
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting">Damaged Incidents</Text>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>{metrics.pendingIncidentsCount}</Heading>
-              {metrics.pendingIncidentsCount > 0 && (
-                <Token size="sm" color="red" label="Unsettled" />
-              )}
-            </HStack>
-            <Text type="supporting">Billing replacement pending</Text>
-          </VStack>
-        </Card>
-      </HStack>
-
-      {/* Main Section Card */}
-      <Card padding={6}>
-        <VStack gap={5}>
-          {/* Controls & Tab Switching */}
-          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-            <SegmentedControl
-              label="Equipment sub-sections"
-              value={activeTab}
-              onChange={(val) => setActiveTab(val as 'inventory' | 'assignments' | 'ledger' | 'incidents')}
-            >
-              <SegmentedControlItem value="inventory" label="Equipment Inventory" />
-              <SegmentedControlItem value="assignments" label="Assignments" />
-              <SegmentedControlItem value="ledger" label="Stock Ledger" />
-              <SegmentedControlItem value="incidents" label="Damaged Incidents" />
-            </SegmentedControl>
-
-            <Button
-              variant="primary"
-              label="Record Damaged Equipment"
-              onClick={handleOpenDrawer}
+    <Card padding={6}>
+      <VStack gap={5}>
+        {/* Controls & Tab Switching */}
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Equipment sub-sections"
+            value={activeTab}
+            onChange={(val) => setActiveTab(val as 'inventory' | 'assignments' | 'ledger' | 'incidents')}
+          >
+            <SegmentedControlItem value="inventory" label="Equipment Inventory" />
+            <SegmentedControlItem value="assignments" label="Assignments" />
+            <SegmentedControlItem value="ledger" label="Stock Ledger" />
+            <SegmentedControlItem
+              value="incidents"
+              label={
+                pendingIncidentsCount > 0
+                  ? `Damaged Incidents (${pendingIncidentsCount})`
+                  : 'Damaged Incidents'
+              }
             />
-          </HStack>
+          </SegmentedControl>
+        </HStack>
 
-          {/* Sub-view: Equipment Inventory Stock */}
-          {activeTab === 'assignments' && (
-            <EquipmentAssignmentsPanel
-              refreshTrigger={refreshTrigger}
-              equipment={equipment}
-              onMutated={() => void loadData()}
-            />
-          )}
+        {/* Sub-view: Equipment Inventory Stock */}
+        {activeTab === 'assignments' && (
+          <EquipmentAssignmentsPanel
+            refreshTrigger={refreshTrigger}
+            equipment={equipment}
+            onMutated={() => void loadData()}
+          />
+        )}
 
-          {activeTab === 'ledger' && (
-            <StockLedgerPanel refreshTrigger={refreshTrigger} />
-          )}
+        {activeTab === 'ledger' && (
+          <StockLedgerPanel refreshTrigger={refreshTrigger} />
+        )}
 
-          {activeTab === 'inventory' && (
-            <VStack gap={4}>
-              <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-                <HStack gap={3} vAlign="center" wrap="wrap">
-                  <Badge variant="neutral" label={`${filteredEquipment.length} SKUs`} />
-                  <Text type="supporting">
-                    Track available inventory, replacement costs, and active subscriber line allocations.
-                  </Text>
-                </HStack>
-
-                <TextInput
-                  type="search"
-                  label="Search Equipment"
-                  placeholder="Filter by product name, category, or description..."
-                  startIcon={<Icon icon="search" />}
-                  hasClear
-                  width={340}
-                  value={equipmentSearch}
-                  onChange={setEquipmentSearch}
-                />
-              </HStack>
+        {activeTab === 'inventory' && (
+          <VStack gap={4}>
+            <HStack hAlign="start" vAlign="center" wrap="wrap" gap={3}>
+              <TextInput
+                type="search"
+                label="Search Equipment"
+                isLabelHidden
+                placeholder="Search equipment or category..."
+                startIcon={<Icon icon="search" />}
+                hasClear
+                width={280}
+                value={equipmentSearch}
+                onChange={setEquipmentSearch}
+              />
+            </HStack>
 
               <ApiErrorBanner
                 title="Equipment inventory error"
@@ -745,10 +609,11 @@ export function TechnicalEquipmentSection({
           {/* Sub-view: Customer Damaged Equipment Incidents */}
           {activeTab === 'incidents' && (
             <VStack gap={4}>
-              <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-                <HStack gap={3} vAlign="end" wrap="wrap">
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+                <HStack gap={2} vAlign="center" wrap="wrap">
                   <Selector
                     label="Settlement Status"
+                    isLabelHidden
                     options={[
                       { value: 'ALL', label: 'All Incidents' },
                       { value: 'PENDING', label: 'Pending Settlement' },
@@ -756,20 +621,24 @@ export function TechnicalEquipmentSection({
                     ]}
                     value={incidentStatusFilter}
                     onChange={(val) => setIncidentStatusFilter(val as IncidentStatusFilter)}
-                    width={200}
+                    width={190}
                   />
-                  <Badge variant="neutral" label={`${filteredIncidents.length} total`} />
+                  <TextInput
+                    type="search"
+                    label="Search Incidents"
+                    isLabelHidden
+                    placeholder="Search account, customer, product..."
+                    startIcon={<Icon icon="search" />}
+                    hasClear
+                    width={280}
+                    value={incidentSearch}
+                    onChange={setIncidentSearch}
+                  />
                 </HStack>
-
-                <TextInput
-                  type="search"
-                  label="Search Incidents"
-                  placeholder="Filter by Account ID, subscriber, hardware, or description..."
-                  startIcon={<Icon icon="search" />}
-                  hasClear
-                  width={340}
-                  value={incidentSearch}
-                  onChange={setIncidentSearch}
+                <Button
+                  variant="primary"
+                  label="Record Damaged Equipment"
+                  onClick={handleOpenDrawer}
                 />
               </HStack>
 
@@ -841,7 +710,6 @@ export function TechnicalEquipmentSection({
             </VStack>
           )}
         </VStack>
-      </Card>
 
       {/* Drawer: Record Customer Damaged Equipment Incident */}
       <Drawer
@@ -851,6 +719,7 @@ export function TechnicalEquipmentSection({
             handleCloseDrawer();
           }
         }}
+        purpose="form"
         side="end"
         label="Record Customer Damaged Equipment"
         width={540}
@@ -995,88 +864,6 @@ export function TechnicalEquipmentSection({
           }
         />
       </Drawer>
-
-      <Dialog
-        isOpen={editingEquipment !== null}
-        onOpenChange={(open) => {
-          if (!open && !savingEqEdit) setEditingEquipment(null);
-        }}
-        purpose="form"
-        width={480}
-      >
-        <Layout
-          header={
-            <DialogHeader
-              title={editingEquipment ? `Edit Equipment: ${editingEquipment.name}` : 'Edit Equipment'}
-              subtitle="Update hardware model details, stock quantity, and replacement fee."
-              onOpenChange={(open) => {
-                if (!open && !savingEqEdit) setEditingEquipment(null);
-              }}
-            />
-          }
-          content={
-            <LayoutContent>
-              <VStack gap={4}>
-                <ApiErrorBanner
-                  title="Could not update equipment"
-                  error={editEqError}
-                  onDismiss={() => setEditEqError(null)}
-                />
-                <form id="edit-technical-equipment-form" onSubmit={(e) => void handleSaveEquipmentEdit(e)}>
-                  <FormLayout>
-                    <TextInput
-                      label="Product Name"
-                      isRequired
-                      value={editEqName}
-                      onChange={setEditEqName}
-                    />
-                    <TextArea
-                      label="Description"
-                      rows={3}
-                      value={editEqDescription}
-                      onChange={setEditEqDescription}
-                    />
-                    <TextInput
-                      label="Quantity in Stock"
-                      inputMode="numeric"
-                      isRequired
-                      value={editEqStockText}
-                      onChange={setEditEqStockText}
-                    />
-                    <TextInput
-                      label="Replacement Price ($)"
-                      inputMode="decimal"
-                      isRequired
-                      value={editEqFeeText}
-                      onChange={setEditEqFeeText}
-                    />
-                  </FormLayout>
-                </form>
-              </VStack>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
-                <Button
-                  variant="ghost"
-                  label="Cancel"
-                  isDisabled={savingEqEdit}
-                  onClick={() => setEditingEquipment(null)}
-                />
-                <Button
-                  type="submit"
-                  form="edit-technical-equipment-form"
-                  variant="primary"
-                  label="Save Changes"
-                  isLoading={savingEqEdit}
-                  isDisabled={savingEqEdit}
-                />
-              </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
-    </VStack>
+    </Card>
   );
 }

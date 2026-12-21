@@ -6,7 +6,6 @@ import type {
   EquipmentDemandView,
   EquipmentIncidentInput,
   EquipmentIncidentView,
-  EquipmentInventorySummaryView,
   EquipmentStockView,
   PurchaseOrderInput,
   PurchaseOrderView,
@@ -157,10 +156,6 @@ export function createVendorPayment(input: VendorPaymentInput): Promise<VendorPa
 
 export function getTechnicalEquipment(): Promise<EquipmentStockView[]> {
   return apiRequest<EquipmentStockView[]>('/technical/equipment');
-}
-
-export function getTechnicalEquipmentSummary(): Promise<EquipmentInventorySummaryView> {
-  return apiRequest<EquipmentInventorySummaryView>('/technical/equipment/summary');
 }
 
 export function getEquipmentDemand(): Promise<EquipmentDemandView[]> {

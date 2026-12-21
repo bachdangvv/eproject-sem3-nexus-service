@@ -20,9 +20,10 @@ import { PlansSection } from './PlansSection';
 import { ProductsSection } from './ProductsSection';
 import { PurchasesSection } from './PurchasesSection';
 import { RetailShopsSection } from './RetailShopsSection';
-import { VendorPaymentsSection } from './VendorPaymentsSection';
 import { VendorsSection } from './VendorsSection';
 import { CustomerQueriesSection } from '../shared/CustomerQueriesSection';
+import { DocumentsSection } from '../shared/DocumentsSection';
+import { LifecycleRequestsPanel } from '../shared/LifecycleRequestsPanel';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 
 export function AdminPortal({ section }: { section: AdminSection }): JSX.Element {
@@ -82,37 +83,40 @@ export function AdminPortal({ section }: { section: AdminSection }): JSX.Element
       case 'employees':
         return <EmployeesSection key="employees" {...sharedProps} />;
       case 'customers':
-        return <CustomersSection key="customers" initialView="directory" {...sharedProps} />;
+        return <CustomersSection key="customers" {...sharedProps} />;
       case 'retail-shops':
         return <RetailShopsSection key="retail-shops" {...sharedProps} />;
       case 'vendors':
         return <VendorsSection key="vendors" {...sharedProps} />;
       case 'purchases':
         return <PurchasesSection key="purchases" {...sharedProps} />;
-      case 'vendor-payments':
-        return <VendorPaymentsSection key="vendor-payments" {...sharedProps} />;
       case 'documents':
-        return <CustomersSection key="customers-docs" initialView="documents" {...sharedProps} />;
+        return <DocumentsSection key="documents" portalRole="Admin" {...sharedProps} />;
       case 'plan-changes':
         return <PlanChangesSection key="plan-changes" roleMode="admin" {...sharedProps} />;
+      case 'lifecycle-requests':
+        return <LifecycleRequestsPanel key="lifecycle-requests" roleMode="admin" {...sharedProps} />;
       case 'queries':
         return <CustomerQueriesSection key="queries" portalRole="Admin" {...sharedProps} />;
     }
   };
 
   const renderSubTabs = () => {
-    if (section === 'plans' || section === 'plan-changes') {
+    if (section === 'plans' || section === 'plan-changes' || section === 'lifecycle-requests') {
       return (
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <SegmentedControl
             label="Service plans workspace view"
             value={section}
-            onChange={(val) =>
-              navigate(val === 'plan-changes' ? RoutePath.ADMIN_PLAN_CHANGES : RoutePath.ADMIN_PLANS)
-            }
+            onChange={(val) => {
+              if (val === 'plan-changes') navigate(RoutePath.ADMIN_PLAN_CHANGES);
+              else if (val === 'lifecycle-requests') navigate(RoutePath.ADMIN_LIFECYCLE_REQUESTS);
+              else navigate(RoutePath.ADMIN_PLANS);
+            }}
           >
             <SegmentedControlItem value="plans" label="Plans Catalog" />
             <SegmentedControlItem value="plan-changes" label="Plan Change Requests" />
+            <SegmentedControlItem value="lifecycle-requests" label="Lifecycle Requests" />
           </SegmentedControl>
         </HStack>
       );
@@ -135,21 +139,41 @@ export function AdminPortal({ section }: { section: AdminSection }): JSX.Element
       );
     }
 
-    if (section === 'vendors' || section === 'purchases' || section === 'vendor-payments') {
+    if (section === 'products' || section === 'vendors' || section === 'purchases') {
       return (
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <SegmentedControl
-            label="Vendors and procurement workspace view"
+            label="Equipment and procurement workspace view"
             value={section}
             onChange={(val) => {
-              if (val === 'purchases') navigate(RoutePath.ADMIN_PURCHASES);
-              else if (val === 'vendor-payments') navigate(RoutePath.ADMIN_VENDOR_PAYMENTS);
-              else navigate(RoutePath.ADMIN_VENDORS);
+              if (val === 'vendors') navigate(RoutePath.ADMIN_VENDORS);
+              else if (val === 'purchases') navigate(RoutePath.ADMIN_PURCHASES);
+              else navigate(RoutePath.ADMIN_PRODUCTS);
             }}
           >
-            <SegmentedControlItem value="vendors" label="Vendors Directory" />
-            <SegmentedControlItem value="purchases" label="Equipment Purchases" />
-            <SegmentedControlItem value="vendor-payments" label="Vendor Payments" />
+            <SegmentedControlItem value="products" label="Products" />
+            <SegmentedControlItem value="vendors" label="Vendors" />
+            <SegmentedControlItem value="purchases" label="Purchase Orders" />
+          </SegmentedControl>
+        </HStack>
+      );
+    }
+
+    if (section === 'employees' || section === 'customers' || section === 'documents') {
+      return (
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Users and accounts workspace view"
+            value={section}
+            onChange={(val) => {
+              if (val === 'customers') navigate(RoutePath.ADMIN_CUSTOMERS);
+              else if (val === 'documents') navigate(RoutePath.ADMIN_DOCUMENTS);
+              else navigate(RoutePath.ADMIN_EMPLOYEES);
+            }}
+          >
+            <SegmentedControlItem value="employees" label="Staff Accounts" />
+            <SegmentedControlItem value="customers" label="Customers" />
+            <SegmentedControlItem value="documents" label="Documents" />
           </SegmentedControl>
         </HStack>
       );

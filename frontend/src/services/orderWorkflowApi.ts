@@ -151,23 +151,6 @@ export function rejectFinalPayment(code: string, reason: string): Promise<OrderW
   });
 }
 
-/** Billing refund for confirmed Stage 2 charges after cancellation. */
-export function refundFinalPayment(
-  code: string,
-  input: { amount: number; method: string; reference: string; note: string; operationId?: string },
-): Promise<OrderWorkflowView> {
-  return apiRequest<OrderWorkflowView>(`/orders/${encodeCode(code)}/final-payment/refund`, {
-    method: 'POST',
-    body: JSON.stringify({
-      amount: input.amount,
-      operationId: input.operationId || makeOperationId('stage2-ref'),
-      method: input.method,
-      reference: input.reference.trim(),
-      note: input.note.trim(),
-    }),
-  });
-}
-
 /** Step 7 (Technical): Submits a structured Installation Report with optional handover file attachment. */
 export function submitInstallationReport(
   code: string,

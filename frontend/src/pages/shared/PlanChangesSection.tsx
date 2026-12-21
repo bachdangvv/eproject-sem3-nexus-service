@@ -6,7 +6,6 @@ import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -14,7 +13,6 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -54,7 +52,7 @@ import {
 type PlanChangeRow = PlanChangeRequestView & Record<string, unknown>;
 
 export interface PlanChangesSectionProps {
-  roleMode: 'retail' | 'admin' | 'technical';
+  roleMode: 'retail' | 'technical' | 'techlead' | 'admin';
   refreshTrigger: number;
   onCountChange: (count: number | null) => void;
   onRefreshingChange: (refreshing: boolean) => void;
@@ -97,6 +95,8 @@ export function PlanChangesSection({
   hidePricing = false,
 }: PlanChangesSectionProps): JSX.Element {
   const toast = useToast();
+  const canSubmit = roleMode === 'retail' || roleMode === 'technical';
+  const canReview = roleMode === 'admin' || roleMode === 'techlead';
 
   const [requests, setRequests] = useState<PlanChangeRequestView[]>([]);
   const [connections, setConnections] = useState<ConnectionLifecycleView[]>([]);
@@ -154,28 +154,28 @@ export function PlanChangesSection({
     try {
       const [fetchedPlans, activeConnections] = await Promise.all([
         getPlans(),
-        roleMode === 'retail' ? getConnections({ status: 'Active' }) : Promise.resolve([]),
+        canSubmit ? getConnections({ status: 'Active' }) : Promise.resolve([]),
       ]);
       if (!isMountedRef.current) return;
       setAllPlans(fetchedPlans);
-      if (roleMode === 'retail') {
+      if (canSubmit) {
         setConnections(activeConnections);
       }
     } catch {
       // Non-fatal on mount; user sees error if opening modal without options
     }
-  }, [roleMode]);
+  }, [canSubmit]);
 
   useEffect(() => {
     let cancelled = false;
     Promise.all([
       getPlans(),
-      roleMode === 'retail' ? getConnections({ status: 'Active' }) : Promise.resolve([]),
+      canSubmit ? getConnections({ status: 'Active' }) : Promise.resolve([]),
     ])
       .then(([fetchedPlans, activeConnections]) => {
         if (cancelled || !isMountedRef.current) return;
         setAllPlans(fetchedPlans);
-        if (roleMode === 'retail') {
+        if (canSubmit) {
           setConnections(activeConnections);
         }
       })
@@ -185,7 +185,7 @@ export function PlanChangesSection({
     return () => {
       cancelled = true;
     };
-  }, [roleMode]);
+  }, [canSubmit]);
 
   const fetchPlanChanges = useCallback(
     async (status: string, silent = false) => {
@@ -218,8 +218,12 @@ export function PlanChangesSection({
     [onCountChange, onRefreshingChange],
   );
 
+  const lastRefreshTriggerRef = useRef(refreshTrigger);
+
   useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
+    const isSilent =
+      hasLoadedOnceRef.current && refreshTrigger !== lastRefreshTriggerRef.current;
+    lastRefreshTriggerRef.current = refreshTrigger;
     hasLoadedOnceRef.current = true;
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -282,9 +286,11 @@ export function PlanChangesSection({
     () =>
       availableTargetPlans.map((p) => ({
         value: String(p.id),
-        label: `${p.name} — ${formatPlanPriceWithCycle(p.price, p.validityMonths)} (${p.type})`,
+        label: hidePricing
+          ? `${p.name} (${p.type})`
+          : `${p.name} — ${formatPlanPriceWithCycle(p.price, p.validityMonths)} (${p.type})`,
       })),
-    [availableTargetPlans],
+    [availableTargetPlans, hidePricing],
   );
 
   const selectedTargetPlan = useMemo(
@@ -406,15 +412,15 @@ export function PlanChangesSection({
     {
       key: 'id',
       header: 'ID',
-      width: pixel(72),
+      width: pixel(60),
       renderCell: (row) => <Code>{`#${row.id}`}</Code>,
     },
     {
       key: 'connection',
       header: 'Connection',
-      width: proportional(1.5, { minWidth: 230 }),
+      width: proportional(1.5, { minWidth: 205 }),
       renderCell: (row) => (
-        <VStack gap={0.5}>
+        <VStack gap={0.5} hAlign="start">
           {row.accountId ? (
             <CopyableId value={row.accountId} label="Account ID" />
           ) : (
@@ -430,7 +436,7 @@ export function PlanChangesSection({
     {
       key: 'plans',
       header: 'Plan Change',
-      width: proportional(1.8, { minWidth: 210 }),
+      width: proportional(1.6, { minWidth: 185 }),
       renderCell: (row) => {
         const currentPrice = formatPlanPriceWithCycle(
           row.currentPlanPrice,
@@ -442,7 +448,7 @@ export function PlanChangesSection({
         );
         if (row.status === 'Approved' && row.currentPlanId === row.targetPlanId) {
           return (
-            <VStack gap={0.5}>
+            <VStack gap={0.5} hAlign="start">
               <Text weight="medium">
                 {hidePricing
                   ? `Applied: ${row.targetPlanName}`
@@ -453,7 +459,7 @@ export function PlanChangesSection({
           );
         }
         return (
-          <VStack gap={0.5}>
+          <VStack gap={0.5} hAlign="start">
             <Text type="supporting">
               {hidePricing
                 ? `Current: ${row.currentPlanName}`
@@ -471,13 +477,13 @@ export function PlanChangesSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(110),
+      width: pixel(100),
       renderCell: (row) => renderPlanChangeStatus(row.status),
     },
     {
       key: 'note',
       header: 'Note',
-      width: proportional(1.2, { minWidth: 145 }),
+      width: proportional(1, { minWidth: 115 }),
       renderCell: (row) => (
         <Text type="supporting" maxLines={2}>
           {row.note || '—'}
@@ -487,7 +493,7 @@ export function PlanChangesSection({
     {
       key: 'audit',
       header: 'Timeline',
-      width: pixel(185),
+      width: pixel(165),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text type="supporting">
@@ -505,62 +511,16 @@ export function PlanChangesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: roleMode !== 'retail' ? pixel(155) : pixel(115),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        if (roleMode !== 'retail' && row.status === 'Pending') {
-          const moreItems: DropdownMenuOption[] = [
-            {
-              id: 'details',
-              label: 'View Details',
-              onClick: () => setDetailTarget(row),
-            },
-            { type: 'divider' },
-            {
-              id: 'reject',
-              label: 'Reject',
-              variant: 'destructive',
-              isDisabled: reviewLoading,
-              onClick: () => {
-                setReviewError(null);
-                setRejectNote('');
-                setRejectTarget(row);
-              },
-            },
-          ];
-
-          return (
-            <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
-              <Button
-                size="sm"
-                variant="primary"
-                label="Approve"
-                isDisabled={reviewLoading}
-                onClick={() => {
-                  setReviewError(null);
-                  setApproveTarget(row);
-                }}
-              />
-              <MoreMenu
-                size="sm"
-                variant="ghost"
-                alignment="end"
-                label="More actions"
-                items={moreItems}
-              />
-            </HStack>
-          );
-        }
-
-        return (
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Details"
-            onClick={() => setDetailTarget(row)}
-          />
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => setDetailTarget(row)}
+        />
+      ),
     },
   ];
 
@@ -569,10 +529,11 @@ export function PlanChangesSection({
   return (
     <Card padding={5}>
       <VStack gap={4}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="end" wrap="wrap">
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <Selector
               label="Request Status"
+              isLabelHidden
               options={STATUS_FILTER_OPTIONS}
               value={statusFilter}
               onChange={setStatusFilter}
@@ -580,12 +541,13 @@ export function PlanChangesSection({
             <TextInput
               type="search"
               label="Search Requests"
-              placeholder="Account ID, customer, plan, note..."
+              isLabelHidden
+              placeholder="Search account, customer, plan..."
               startIcon={<Icon icon="search" />}
               value={searchInput}
               onChange={setSearchInput}
               hasClear
-              width={260}
+              width={270}
             />
           </HStack>
 
@@ -601,10 +563,7 @@ export function PlanChangesSection({
                 }}
               />
             )}
-            <Text type="supporting" hasTabularNumbers>
-              {`Total: ${filteredRequests.length} request${filteredRequests.length === 1 ? '' : 's'}`}
-            </Text>
-            {roleMode === 'retail' && (
+            {canSubmit && (
               <Button
                 variant="primary"
                 label="Submit Plan Change"
@@ -633,13 +592,13 @@ export function PlanChangesSection({
             description={
               hasActiveFilters
                 ? 'No plan change requests match your current status or search filters.'
-                : roleMode === 'retail'
+                : canSubmit
                   ? 'Submit a new plan change request for an active subscriber connection.'
                   : 'No plan change requests are queued for review.'
             }
             icon={<Icon icon="info" />}
             actions={
-              roleMode === 'retail' ? (
+              canSubmit ? (
                 <Button
                   variant="primary"
                   label="Submit Plan Change"
@@ -673,8 +632,8 @@ export function PlanChangesSection({
         )}
       </VStack>
 
-      {/* Retail Submit Plan Change Dialog */}
-      {roleMode === 'retail' && (
+      {/* Retail / Technical Submit Plan Change Dialog */}
+      {canSubmit && (
         <Dialog
           isOpen={isSubmitOpen}
           onOpenChange={(open) => {
@@ -750,7 +709,9 @@ export function PlanChangesSection({
                             </MetadataListItem>
                             <MetadataListItem label="Target Plan">
                               {selectedTargetPlan
-                                ? `${selectedTargetPlan.name} (${formatPlanPriceWithCycle(selectedTargetPlan.price, selectedTargetPlan.validityMonths)})`
+                                ? hidePricing
+                                  ? selectedTargetPlan.name
+                                  : `${selectedTargetPlan.name} (${formatPlanPriceWithCycle(selectedTargetPlan.price, selectedTargetPlan.validityMonths)})`
                                 : 'Select a target plan'}
                             </MetadataListItem>
                           </MetadataList>
@@ -796,14 +757,14 @@ export function PlanChangesSection({
         </Dialog>
       )}
 
-      {/* Admin / Technical Approve Dialog */}
-      {roleMode !== 'retail' && (
+      {/* Admin / TechLead Approve Dialog */}
+      {canReview && (
         <Dialog
           isOpen={Boolean(approveTarget)}
           onOpenChange={(open) => {
             if (!reviewLoading && !open) setApproveTarget(null);
           }}
-          purpose="required"
+          purpose="form"
           width={480}
         >
           <Layout
@@ -884,8 +845,8 @@ export function PlanChangesSection({
         </Dialog>
       )}
 
-      {/* Admin / Technical Reject Dialog */}
-      {roleMode !== 'retail' && (
+      {/* Admin / TechLead Reject Dialog */}
+      {canReview && (
         <Dialog
           isOpen={Boolean(rejectTarget)}
           onOpenChange={(open) => {
@@ -1048,7 +1009,36 @@ export function PlanChangesSection({
           }
           footer={
             <LayoutFooter hasDivider>
-              <HStack hAlign="end">
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                <HStack gap={2} vAlign="center">
+                  {canReview && detailTarget?.status === 'Pending' && (
+                    <>
+                      <Button
+                        variant="destructive"
+                        label="Reject"
+                        isDisabled={reviewLoading}
+                        onClick={() => {
+                          const target = detailTarget;
+                          setDetailTarget(null);
+                          setReviewError(null);
+                          setRejectNote('');
+                          setRejectTarget(target);
+                        }}
+                      />
+                      <Button
+                        variant="primary"
+                        label="Approve"
+                        isDisabled={reviewLoading}
+                        onClick={() => {
+                          const target = detailTarget;
+                          setDetailTarget(null);
+                          setReviewError(null);
+                          setApproveTarget(target);
+                        }}
+                      />
+                    </>
+                  )}
+                </HStack>
                 <Button
                   variant="secondary"
                   label="Close"

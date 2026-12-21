@@ -2,21 +2,17 @@
  * Admin read-only Customer Directory and Document Archive workspace section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
@@ -31,7 +27,6 @@ import {
 import { ApiErrorBanner, CopyableId, CustomerStatusPill, ServerTruncationBanner } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { RoutePath, useRouter } from '../../router/router';
 import { getCollectionTotalCount } from '../../services/apiClient';
 import { getCities } from '../../services/catalogApi';
 import {
@@ -41,18 +36,14 @@ import {
   updateCustomer,
 } from '../../services/operationsApi';
 import type { CityView, CustomerStatus, CustomerView } from '../../types/nexus';
-import { DocumentsSection } from '../shared/DocumentsSection';
 import { extractErrorMessage, type AdminSectionProps, type CustomerRow } from './adminTypes';
 
 export function CustomersSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
-  initialView = 'directory',
-}: AdminSectionProps & { initialView?: 'directory' | 'documents' }): JSX.Element {
+}: AdminSectionProps): JSX.Element {
   const toast = useToast();
-  const { navigate } = useRouter();
-  const viewMode = initialView;
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [customers, setCustomers] = useState<CustomerView[]>([]);
@@ -380,7 +371,7 @@ export function CustomersSection({
       width: pixel(170),
       renderCell: (row) =>
         row.portalUsername ? (
-          <VStack gap={0.5}>
+          <VStack gap={0.5} hAlign="start">
             <Token size="sm" color="blue" label={`@${row.portalUsername}`} />
             <Text type="supporting">
               {row.portalPasswordChangedByUser ? 'Custom password' : 'Temp password'}
@@ -399,110 +390,30 @@ export function CustomersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(140),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        const isBusy =
-          togglingCustomerId !== null ||
-          provisioningCustomerId !== null ||
-          resettingCustomerId !== null;
-        const menuItems: DropdownMenuOption[] = [];
-
-        if (row.status === 'ACTIVE' && !row.portalUsername) {
-          menuItems.push({
-            id: 'create-login',
-            label: provisioningCustomerId === row.id ? 'Creating Login...' : 'Create Login',
-            isDisabled: isBusy,
-            onClick: () => void handleProvisionPortalLogin(row),
-          });
-        } else if (row.status === 'ACTIVE' && row.portalUsername) {
-          menuItems.push({
-            id: 'reset-password',
-            label: resettingCustomerId === row.id ? 'Resetting Password...' : 'Reset Password',
-            isDisabled: isBusy,
-            onClick: () => openResetDialog(row),
-          });
-        }
-
-        if (menuItems.length > 0) {
-          menuItems.push({ type: 'divider' });
-        }
-
-        if (row.status === 'ACTIVE') {
-          menuItems.push({
-            id: 'suspend',
-            label: togglingCustomerId === row.id ? 'Suspending...' : 'Suspend',
-            variant: 'destructive',
-            isDisabled: isBusy,
-            onClick: () => void handleToggleCustomerStatus(row),
-          });
-        } else {
-          menuItems.push({
-            id: 'reactivate',
-            label: togglingCustomerId === row.id ? 'Reactivating...' : 'Reactivate',
-            isDisabled: isBusy,
-            onClick: () => void handleToggleCustomerStatus(row),
-          });
-        }
-
-        return (
-          <HStack gap={1} hAlign="end" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              label="View"
-              onClick={() => {
-                setDetailError(null);
-                setSelectedCustomer(row);
-              }}
-            />
-            {menuItems.length > 0 ? (
-              <MoreMenu
-                size="sm"
-                variant="ghost"
-                alignment="end"
-                label="More actions"
-                items={menuItems}
-              />
-            ) : null}
-          </HStack>
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => {
+            setDetailError(null);
+            setSelectedCustomer(row);
+          }}
+        />
+      ),
     },
   ];
 
   return (
-    <VStack gap={4}>
-      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-        <SegmentedControl
-          label="Customer workspace view"
-          value={viewMode}
-          onChange={(val) => {
-            const next = val as 'directory' | 'documents';
-            navigate(
-              next === 'documents' ? RoutePath.ADMIN_DOCUMENTS : RoutePath.ADMIN_CUSTOMERS,
-            );
-          }}
-        >
-          <SegmentedControlItem value="directory" label="Customer Directory" />
-          <SegmentedControlItem value="documents" label="Document Archive" />
-        </SegmentedControl>
-      </HStack>
-
-      {viewMode === 'documents' ? (
-        <DocumentsSection
-          portalRole="Admin"
-          refreshTrigger={refreshTrigger}
-          onCountChange={onCountChange}
-          onRefreshingChange={onRefreshingChange}
-        />
-      ) : (
-        <Card padding={6}>
+    <Card padding={6}>
       <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <TextInput
             type="search"
             label="Search Customer Directory"
+            isLabelHidden
             placeholder="Search by CUS-000001, name, or phone..."
             startIcon={<Icon icon="search" />}
             hasClear
@@ -525,11 +436,9 @@ export function CustomersSection({
                 : undefined
             }
           />
-
-          <HStack gap={2} vAlign="center">
-            <Badge variant="neutral" label={`${customers.length} total`} />
-            <Text type="supporting">Up to 100 newest matching subscribers</Text>
-          </HStack>
+          <Text type="supporting" size="sm">
+            Showing up to 100 newest matching subscribers
+          </Text>
         </HStack>
 
         <PortalCredentialsBanner
@@ -837,8 +746,6 @@ export function CustomersSection({
           }
         />
       </Dialog>
-        </Card>
-      )}
-    </VStack>
+    </Card>
   );
 }

@@ -3,7 +3,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -11,9 +10,7 @@ import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
@@ -214,8 +211,6 @@ export function VendorsSection({
   const pagination = useClientPagination(filteredVendors, {
     resetKey: searchQuery.trim().toLowerCase(),
   });
-
-  const activeCount = useMemo(() => vendors.filter((v) => v.active).length, [vendors]);
 
   const openCreateDialog = () => {
     setCreateForm(DEFAULT_VENDOR_FORM);
@@ -482,59 +477,22 @@ export function VendorsSection({
   ];
 
   return (
-    <VStack gap={5}>
-      <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Registered Vendors
-            </Text>
-            <Heading level={2} type="display-3">
-              {vendors.length}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Approved hardware suppliers
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Active Suppliers
-            </Text>
-            <Heading level={2} type="display-3">
-              {activeCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Eligible for purchase orders
-            </Text>
-          </VStack>
-        </Card>
-      </Grid>
-
-      <Card padding={6}>
-        <VStack gap={5}>
-          <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Equipment Manufacturers & Vendors</Heading>
-              <Badge variant="neutral" label={`${filteredVendors.length} vendors`} />
-            </HStack>
-
-            <HStack gap={2} vAlign="end" wrap="wrap">
-              <TextInput
-                type="search"
-                label="Filter Vendors"
-                isLabelHidden
-                placeholder="Search vendor, contact, phone, email..."
-                startIcon={<Icon icon="search" />}
-                hasClear
-                width={260}
-                value={searchQuery}
-                onChange={setSearchQuery}
-              />
-              <Button variant="primary" label="Register Vendor" onClick={openCreateDialog} />
-            </HStack>
-          </HStack>
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <TextInput
+            type="search"
+            label="Filter Vendors"
+            isLabelHidden
+            placeholder="Search vendors..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={280}
+            value={searchQuery}
+            onChange={setSearchQuery}
+          />
+          <Button variant="primary" label="Register Vendor" onClick={openCreateDialog} />
+        </HStack>
 
           <ApiErrorBanner
             title="Vendors error"
@@ -926,7 +884,6 @@ export function VendorsSection({
           isActionLoading={deleting}
           onAction={() => void handleConfirmDelete()}
         />
-      </Card>
-    </VStack>
+    </Card>
   );
 }

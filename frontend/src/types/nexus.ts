@@ -54,49 +54,12 @@ export interface DepositView {
   balance: number;
   remainingToCollect: number;
   refundableAmount: number;
-  needsReconciliation: boolean;
   origin: string;
   status: string;
   transactions: DepositTransactionView[];
 }
 
-export type BillingStatus = 'NotBilled' | 'Unpaid' | 'PartiallyPaid' | 'Paid';
-
-export interface AdvanceTransactionView {
-  id: number;
-  kind: string;
-  amount: number;
-  method: string;
-  reference: string;
-  note: string;
-  at: string;
-  actor: string;
-  retailShopId?: number | null;
-  invoiceId?: number | null;
-  paymentId?: number | null;
-  availableAfter: number;
-}
-export interface AdvanceView {
-  orderId: string;
-  accountId?: string | null;
-  customerName: string;
-  orderStatus: OrderStatus;
-  connectionStatus?: string | null;
-  perConnectionAmount?: number | null;
-  grossAmount: number;
-  discountPercent: number;
-  quotedAmount: number;
-  receivedAmount: number;
-  allocatedAmount: number;
-  refundedAmount: number;
-  availableAmount: number;
-  remainingToCollect: number;
-  refundableAmount: number;
-  status: string;
-  origin: string;
-  openInvoices: Array<{ id: number; number: string; totalAmount: number; dueAmount: number; status: string }>;
-  transactions: AdvanceTransactionView[];
-}
+export type BillingStatus = 'NotBilled' | 'Unpaid' | 'Paid';
 
 export type CustomerStatus = 'ACTIVE' | 'SUSPENDED';
 
@@ -110,13 +73,24 @@ export interface SessionResponse {
   backendOffline?: boolean;
 }
 
+export interface StaffProfileView {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  retailShopId?: number | null;
+  retailShopCode?: string | null;
+  retailShopName?: string | null;
+  retailShopCityCode?: string | null;
+}
+
 export interface CityView {
   code: string;
   name: string;
 }
 
 export interface PlanView {
-  advancePerConnection?: number | null;
   id: number;
   name: string;
   type: ServiceTypeCode;
@@ -205,6 +179,7 @@ export interface OrderView {
   additionalChargeTotal?: number;
   additionalChargePaid?: number;
   hasPendingStage2Payment?: boolean;
+  hasFeedback?: boolean;
 }
 
 export interface OrderHistoryView {
@@ -335,7 +310,6 @@ export interface CityUpdateInput {
 }
 
 export interface PlanInput {
-  advancePerConnection?: number | null;
   name: string;
   type: ServiceTypeCode;
   description?: string | null;
@@ -415,7 +389,7 @@ export interface PurchaseOrderView {
   receivedAt: string | null;
   note: string | null;
   paidAmount: number;
-  paymentStatus: 'Unpaid' | 'PartiallyPaid' | 'Paid';
+  paymentStatus: 'Unpaid' | 'Paid';
 }
 
 export interface PurchaseOrderInput {
@@ -565,6 +539,26 @@ export interface CustomerPaymentInput {
   invoiceId?: number | null;
   amount?: number | null;
   note?: string | null;
+  reference?: string | null;
+}
+
+export interface PayPalOrderView {
+  payPalOrderId: string;
+  approveUrl: string;
+  accountId: string;
+  invoiceId: number;
+  invoiceNumber: string;
+  amount: number;
+  currency: string;
+}
+
+export interface PayPalCaptureView {
+  payPalOrderId: string;
+  captureId: string;
+  payerEmail?: string | null;
+  amountPaid: number;
+  currency: string;
+  billing: BillingView;
 }
 
 export interface CustomerSelfQueryInput {
@@ -623,14 +617,6 @@ export interface RecordPaymentInput {
   note?: string;
 }
 
-export interface ReversePaymentInput {
-  reason: string;
-}
-
-export interface RefundDepositInput {
-  note?: string | null;
-}
-
 export interface FeedbackInput {
   rating: number;
   comment: string;
@@ -672,6 +658,47 @@ export interface SuspendConnectionInput {
 
 export interface TerminateConnectionInput {
   note?: string | null;
+}
+
+export type LifecycleRequestAction = 'Suspend' | 'Reactivate' | 'Terminate';
+export type LifecycleRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface ConnectionLifecycleRequestView {
+  id: number;
+  connectionId: number;
+  accountId: string | null;
+  customerName: string;
+  customerPhone: string;
+  serviceType: ServiceTypeCode | string;
+  planName: string;
+  currentConnectionStatus: ConnectionStatus | string;
+  action: LifecycleRequestAction;
+  reason: string | null;
+  status: LifecycleRequestStatus;
+  requestedAt: string;
+  requestedById: number | null;
+  requestedByName: string | null;
+  requestedByRole: string | null;
+  reviewedById: number | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+}
+
+export interface LifecycleRequestInput {
+  connectionId: number;
+  action: LifecycleRequestAction;
+  reason?: string | null;
+}
+
+export interface ReviewLifecycleRequestInput {
+  note?: string | null;
+}
+
+export interface LifecycleRequestQueryParams {
+  status?: string;
+  action?: string;
+  connectionId?: number;
 }
 
 export interface ConnectionQueryParams {

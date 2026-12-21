@@ -12,11 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
-import { StatusLabel } from '../../components/StatusViews';
-import { apiRequest } from '../../services/apiClient';
-import type { DepositView } from '../../types/nexus';
-import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
-import { AdvancesSection } from '../shared/AdvancesSection';
+import { DepositsSection } from '../shared/DepositsSection';
 import { RetailBillingSection } from './RetailBillingSection';
 import { RetailCustomersSection } from './RetailCustomersSection';
 import { RetailLifecycleSection } from './RetailLifecycleSection';
@@ -29,9 +25,8 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
   const { navigate } = useRouter();
 
   const [prevSection, setPrevSection] = useState<RetailSection>(section);
-  const [billingTab, setBillingTab] = useState<'billing' | 'deposits' | 'advances'>('billing');
+  const [billingTab, setBillingTab] = useState<'billing' | 'deposits'>('billing');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const [depositRecords, setDepositRecords] = useState<DepositView[]>([]);
   const [itemCount, setItemCount] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -55,27 +50,6 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
       isMountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (section !== 'billing') return;
-    let cancelled = false;
-    void Promise.resolve()
-      .then(() => apiRequest<DepositView[]>('/deposits'))
-      .then((data) => {
-        if (!cancelled && isMountedRef.current) {
-          setDepositRecords(data);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [section, refreshTrigger]);
-
-  const pendingDeposits = useMemo(
-    () => depositRecords.filter((r) => needsDepositAction(r, 'Retail')),
-    [depositRecords],
-  );
 
   const meta = RETAIL_SECTION_META[section];
 
@@ -150,21 +124,20 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
         </HStack>
       </Card>
 
-      {(section === 'lifecycle' || section === 'plan-changes') && (
+      {(section === 'orders' || section === 'lifecycle' || section === 'plan-changes') && (
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <SegmentedControl
-            label="Retail connection management view"
+            label="Retail orders and connections view"
             value={section}
-            onChange={(val) =>
-              navigate(
-                val === 'plan-changes'
-                  ? RoutePath.RETAIL_PLAN_CHANGES
-                  : RoutePath.RETAIL_LIFECYCLE,
-              )
-            }
+            onChange={(val) => {
+              if (val === 'lifecycle') navigate(RoutePath.RETAIL_LIFECYCLE);
+              else if (val === 'plan-changes') navigate(RoutePath.RETAIL_PLAN_CHANGES);
+              else navigate(RoutePath.RETAIL_ORDERS);
+            }}
           >
-            <SegmentedControlItem value="lifecycle" label="Connection Lifecycle" />
-            <SegmentedControlItem value="plan-changes" label="Plan Change Requests" />
+            <SegmentedControlItem value="orders" label="Service Orders" />
+            <SegmentedControlItem value="lifecycle" label="Connections" />
+            <SegmentedControlItem value="plan-changes" label="Plan Changes" />
           </SegmentedControl>
         </HStack>
       )}
@@ -175,38 +148,15 @@ export function RetailPortal({ section }: { section: RetailSection }): JSX.Eleme
             <SegmentedControl
               label="Retail billing workspace view"
               value={billingTab}
-              onChange={(val) => setBillingTab(val as 'billing' | 'deposits' | 'advances')}
+              onChange={(val) => setBillingTab(val as 'billing' | 'deposits')}
             >
               <SegmentedControlItem value="billing" label="In-Store Billing" />
-              <SegmentedControlItem
-                value="deposits"
-                label={pendingDeposits.length > 0 ? `Security Deposits (${pendingDeposits.length})` : 'Security Deposits'}
-              />
-              <SegmentedControlItem value="advances" label="Advance Payments" />
+              <SegmentedControlItem value="deposits" label="Security Deposits" />
             </SegmentedControl>
           </HStack>
-          {billingTab === 'billing' && pendingDeposits.length > 0 && (
-            <Card variant="muted" padding={4}>
-              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                <StatusLabel
-                  variant="warning"
-                  label={`${pendingDeposits.length} ${pendingDeposits.length === 1 ? 'order' : 'orders'} awaiting deposit collection`}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label="Collect deposits"
-                  onClick={() => setBillingTab('deposits')}
-                />
-              </HStack>
-            </Card>
-          )}
           {billingTab === 'billing' && renderSection()}
           {billingTab === 'deposits' && (
             <DepositsSection role="Retail" refreshTrigger={refreshTrigger} onChanged={handleRefresh} />
-          )}
-          {billingTab === 'advances' && (
-            <AdvancesSection role="Retail" refreshTrigger={refreshTrigger} onChanged={handleRefresh} />
           )}
         </>
       ) : (

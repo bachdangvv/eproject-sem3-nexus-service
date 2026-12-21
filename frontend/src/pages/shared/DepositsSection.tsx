@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -11,12 +11,12 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { ApiErrorBanner, CopyableId, formatUsd, ServerTruncationBanner, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
@@ -25,17 +25,16 @@ import { apiRequest, getCollectionTotalCount } from '../../services/apiClient';
 import { generateOperationId } from '../../services/paymentRetry';
 import type { DepositView, UserRole } from '../../types/nexus';
 
-type Action = 'Collection' | 'Refund' | 'Reconciliation' | 'Cancel';
+type Action = 'Collection' | 'Refund' | 'Cancel';
 type DepositRow = DepositView & Record<string, unknown> & { id: string };
 
 const STATUS_LABELS: Record<string, string> = {
   Uncollected: 'Awaiting deposit', PartiallyCollected: 'Partially collected', Collected: 'Collected',
   Waived: 'Deposit waived', RefundPending: 'Refund pending', Refunded: 'Refunded',
-  Closed: 'Closed with no held deposit', NeedsReconciliation: 'Legacy evidence needs reconciliation',
+  Closed: 'Closed with no held deposit',
 };
 
 function depositStatusVariant(status: string): 'success' | 'warning' | 'error' | 'accent' | 'neutral' {
-  if (status === 'NeedsReconciliation') return 'error';
   if (status === 'Uncollected' || status === 'PartiallyCollected' || status === 'RefundPending') return 'warning';
   if (status === 'Collected' || status === 'Refunded' || status === 'Waived') return 'success';
   return 'neutral';
@@ -44,46 +43,40 @@ function depositStatusVariant(status: string): 'success' | 'warning' | 'error' |
 export function needsDepositAction(record: DepositView, role: UserRole): boolean {
   const canCollect =
     role === 'Billing' &&
-    !record.needsReconciliation &&
     record.orderStatus === 'Feasible' &&
     !record.accountId &&
     record.remainingToCollect > 0;
-  const canRefundOrReconcile =
-    role === 'Billing' && (record.refundableAmount > 0 || record.needsReconciliation);
-  return canCollect || canRefundOrReconcile;
+  const canRefund = role === 'Billing' && record.refundableAmount > 0;
+  return canCollect || canRefund;
 }
 
 function getDepositActions(record: DepositView, role: UserRole): Array<{ value: Action; label: string }> {
   const result: Array<{ value: Action; label: string }> = [];
-  if (role === 'Billing' && !record.needsReconciliation &&
+  if (role === 'Billing' &&
       record.orderStatus === 'Feasible' && !record.accountId && record.remainingToCollect > 0)
     result.push({ value: 'Collection', label: 'Record deposit receipt' });
   if (role === 'Billing' && record.refundableAmount > 0)
     result.push({ value: 'Refund', label: 'Record deposit refund' });
-  if (role === 'Billing' && record.needsReconciliation)
-    result.push({ value: 'Reconciliation', label: 'Reconcile legacy evidence' });
   if (role === 'Retail' && !record.accountId && record.orderStatus !== 'Cancelled')
     result.push({ value: 'Cancel', label: 'Cancel this order' });
   return result;
 }
 
 function depositPriority(record: DepositView): number {
-  if (record.needsReconciliation) return 0;
-  if (record.refundableAmount > 0) return 1;
-  if (record.orderStatus === 'Feasible' && !record.accountId && record.remainingToCollect > 0) return 2;
-  return 3;
+  if (record.refundableAmount > 0) return 0;
+  if (record.orderStatus === 'Feasible' && !record.accountId && record.remainingToCollect > 0) return 1;
+  return 2;
 }
 
 function defaultDepositReference(record: DepositView, act: Action): string {
   const seq = String(record.transactions.length + 1).padStart(2, '0');
-  const prefix = act === 'Collection' ? 'DEP' : act === 'Refund' ? 'DRF' : 'DRC';
+  const prefix = act === 'Collection' ? 'DEP' : 'DRF';
   return `${prefix}-${record.orderId}-${seq}`;
 }
 
 function defaultDepositNote(act: Action, method: string): string {
   if (act === 'Collection') return `Deposit receipt collected (${method})`;
   if (act === 'Refund') return `Deposit refund disbursed (${method})`;
-  if (act === 'Reconciliation') return 'Historical deposit evidence reconciled';
   return '';
 }
 
@@ -93,6 +86,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
   refreshTrigger?: number;
   onChanged?: () => void;
 }) {
+  const toast = useToast();
   const customer = role === 'Customer';
   const hasQueueActions = role === 'Billing';
   const [records, setRecords] = useState<DepositView[]>([]);
@@ -105,32 +99,43 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     queryRef.current = query;
   }, [query]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<Action>('Collection');
   const [amount, setAmount] = useState('');
-  const [refunded, setRefunded] = useState('0');
   const [method, setMethod] = useState('Cash');
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [isActionOpen, setIsActionOpen] = useState(false);
+  const isMountedRef = useRef(true);
   const posting = useRef(false);
   const operation = useRef<{ signature: string; id: string } | null>(null);
   const sequence = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(async (q = '') => {
     const ticket = ++sequence.current;
     setLoading(true);
     setError(null);
     try {
       const data = await apiRequest<DepositView[]>(customer ? '/customer/deposits' : `/deposits?q=${encodeURIComponent(q.trim())}`);
-      if (ticket === sequence.current) {
+      if (isMountedRef.current && ticket === sequence.current) {
         setRecords(data);
         setServerTotal(getCollectionTotalCount(data));
       }
     } catch (err) {
-      if (ticket === sequence.current) setError(err instanceof Error ? err.message : 'Could not load deposits.');
-    } finally { if (ticket === sequence.current) setLoading(false); }
+      if (isMountedRef.current && ticket === sequence.current) {
+        setError(err instanceof Error ? err.message : 'Could not load deposits.');
+      }
+    } finally {
+      if (isMountedRef.current && ticket === sequence.current) setLoading(false);
+    }
   }, [customer]);
   const cancelLoad = useCallback(() => { sequence.current++; }, []);
   useEffect(() => {
@@ -169,48 +174,63 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
 
   const submit = async () => {
     if (!record || !activeAction || posting.current) return;
-    const value = Number(amount);
-    const returned = Number(refunded);
+    const trimmedAmount = amount.trim();
+    const value = Number(trimmedAmount);
     const resolvedRef = activeAction === 'Cancel' ? '' : (reference.trim() || defaultDepositReference(record, activeAction));
     const resolvedNote = activeAction === 'Cancel' ? note.trim() : (note.trim() || defaultDepositNote(activeAction, method));
     if (activeAction === 'Cancel' && !resolvedNote) {
       setError('Enter a cancellation reason.');
       return;
     }
-    if (activeAction !== 'Cancel' && (!amount.trim() || !Number.isFinite(value) || value < 0 ||
-        (activeAction !== 'Reconciliation' && value === 0))) {
-      setError('Enter a valid positive amount.');
-      return;
+    if (activeAction !== 'Cancel') {
+      if (!trimmedAmount || !/^\d+(\.\d{1,2})?$/.test(trimmedAmount) || !Number.isFinite(value) || value <= 0) {
+        setError('Enter a valid positive amount with up to 2 decimal places.');
+        return;
+      }
+      const maxAllowed = activeAction === 'Collection' ? record.remainingToCollect : record.refundableAmount;
+      if (value > maxAllowed + 0.0001) {
+        setError(
+          activeAction === 'Collection'
+            ? `Amount cannot exceed the remaining deposit due (${formatUsd(maxAllowed)}).`
+            : `Amount cannot exceed the refundable deposit balance (${formatUsd(maxAllowed)}).`,
+        );
+        return;
+      }
     }
-    if (activeAction === 'Reconciliation' && (!refunded.trim() || !Number.isFinite(returned) || returned < 0)) {
-      setError('Enter valid non-negative collected and refunded totals.');
-      return;
-    }
-    const payload = activeAction === 'Cancel' ? { reason: resolvedNote } : activeAction === 'Reconciliation'
-      ? { collectedAmount: value, refundedAmount: returned, reference: resolvedRef, note: resolvedNote }
+    const payload = activeAction === 'Cancel'
+      ? { reason: resolvedNote }
       : { amount: value, method, reference: resolvedRef, note: resolvedNote };
     const signature = JSON.stringify({ order: record.orderId, action: activeAction, payload });
     if (operation.current?.signature !== signature) operation.current = { signature, id: generateOperationId('dep') };
-    const suffix = activeAction === 'Collection' ? 'collections' : activeAction === 'Refund' ? 'refunds' : 'reconcile';
+    const suffix = activeAction === 'Collection' ? 'collections' : 'refunds';
+    const orderId = record.orderId;
+    const actionName = activeAction;
     posting.current = true;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
-      await apiRequest(activeAction === 'Cancel' ? `/orders/${record.orderId}/cancel` : `/deposits/${record.orderId}/${suffix}`, {
+      await apiRequest(actionName === 'Cancel' ? `/orders/${orderId}/cancel` : `/deposits/${orderId}/${suffix}`, {
         method: 'POST', body: JSON.stringify({ ...payload, operationId: operation.current.id }),
       });
       operation.current = null;
+      if (!isMountedRef.current) return;
+      setSelected('');
       setIsActionOpen(false);
-      setNotice(`${activeAction} recorded for ${record.orderId}.`);
       setAmount(''); setReference(''); setNote('');
+      toast({ body: `${actionName} recorded for ${orderId}.` });
       if (onChanged) {
         onChanged();
       } else {
-        await load(query);
+        await load(queryRef.current);
       }
-    } catch (err) { setError(err instanceof Error ? err.message : 'The transaction was not confirmed. Retry with the same details.'); }
-    finally { posting.current = false; setBusy(false); }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setError(err instanceof Error ? err.message : 'The transaction was not confirmed. Retry with the same details.');
+      }
+    } finally {
+      posting.current = false;
+      if (isMountedRef.current) setBusy(false);
+    }
   };
 
   const selectRecord = useCallback((orderId: string) => {
@@ -218,7 +238,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     setAmount('');
     setReference('');
     setNote('');
-    setNotice(null);
+    setError(null);
     setIsActionOpen(false);
   }, []);
 
@@ -227,20 +247,22 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     setAction(nextAction);
     setMethod('Cash');
     setError(null);
-    setNotice(null);
     setNote('');
     const prefilledAmount = nextAction === 'Collection'
       ? target.remainingToCollect.toFixed(2)
       : nextAction === 'Refund'
         ? target.refundableAmount.toFixed(2)
-        : nextAction === 'Reconciliation'
-          ? target.collectedAmount.toFixed(2)
-          : '';
+        : '';
     setAmount(prefilledAmount);
-    setRefunded(target.refundedAmount.toFixed(2));
     setReference(nextAction !== 'Cancel' ? defaultDepositReference(target, nextAction) : '');
     setIsActionOpen(true);
   }, []);
+
+  const closeActionDialog = useCallback(() => {
+    if (busy) return;
+    setIsActionOpen(false);
+    setError(null);
+  }, [busy]);
 
   const handleSearch = () => {
     if (query.trim() && !customer) {
@@ -295,14 +317,11 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
       header: 'Action Due',
       width: pixel(145),
       renderCell: (row) => {
-        if (!row.needsReconciliation && row.orderStatus === 'Feasible' && !row.accountId && row.remainingToCollect > 0) {
+        if (row.orderStatus === 'Feasible' && !row.accountId && row.remainingToCollect > 0) {
           return <Text weight="semibold" hasTabularNumbers>{`Collect ${formatUsd(row.remainingToCollect)}`}</Text>;
         }
         if (row.refundableAmount > 0) {
           return <Text weight="semibold" hasTabularNumbers>{`Refund ${formatUsd(row.refundableAmount)}`}</Text>;
-        }
-        if (row.needsReconciliation) {
-          return <Text weight="semibold">Reconcile</Text>;
         }
         return (
           <Text type="supporting" hasTabularNumbers>
@@ -314,61 +333,16 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
     {
       key: 'actions',
       header: 'Actions',
-      width: customer ? pixel(115) : pixel(165),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        const rowActions = getDepositActions(row, role);
-        const primaryAct = rowActions.find(
-          a => a.value === 'Collection' || a.value === 'Refund' || a.value === 'Reconciliation',
-        );
-        if (!primaryAct) {
-          return (
-            <Button
-              size="sm"
-              variant={selected === row.orderId ? 'secondary' : 'ghost'}
-              label={selected === row.orderId ? 'Viewing' : 'Details'}
-              onClick={() => selectRecord(row.orderId)}
-            />
-          );
-        }
-
-        const secondaryCashActions = rowActions.filter(
-          a => a.value !== primaryAct.value && a.value !== 'Cancel',
-        );
-        const moreItems: DropdownMenuOption[] = [
-          ...secondaryCashActions.map(act => ({
-            id: act.value,
-            label: act.label,
-            isDisabled: busy,
-            onClick: () => openActionDialogForRecord(row, act.value),
-          })),
-          ...(secondaryCashActions.length > 0 ? [{ type: 'divider' as const }] : []),
-          {
-            id: 'details',
-            label: selected === row.orderId ? 'Viewing Details' : 'View Details',
-            onClick: () => selectRecord(row.orderId),
-          },
-        ];
-
-        return (
-          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="primary"
-              label={primaryAct.value === 'Collection' ? 'Collect' : primaryAct.value === 'Refund' ? 'Refund' : 'Reconcile'}
-              isDisabled={busy}
-              onClick={() => openActionDialogForRecord(row, primaryAct.value)}
-            />
-            <MoreMenu
-              size="sm"
-              variant="ghost"
-              alignment="end"
-              label="More actions"
-              items={moreItems}
-            />
-          </HStack>
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => selectRecord(row.orderId)}
+        />
+      ),
     },
   ];
 
@@ -381,7 +355,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
               <Heading level={2}>Security Deposits</Heading>
               <Text type="supporting">
                 {role === 'Retail'
-                  ? 'Submit Stage 1 security deposits from the Orders tab for Billing confirmation. Billing records legacy deposit receipts and refunds here.'
+                  ? 'Submit Stage 1 security deposits from the Orders tab for Billing confirmation. Billing records deposit receipts and refunds here.'
                   : 'Deposit receipts and refunds are separate from service invoices. Activation requires the full deposit or a waiver.'}
               </Text>
             </VStack>
@@ -402,7 +376,6 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
           </HStack>
 
           {!isActionOpen && <ApiErrorBanner title="Deposit operation" error={error} onDismiss={() => setError(null)} />}
-          {notice && <Text>{notice}</Text>}
 
           {!customer && (
             <HStack gap={2} vAlign="end" wrap="wrap">
@@ -426,7 +399,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
             hasQueueActions && queueFilter === 'pending' && records.length > 0 ? (
               <Card variant="muted" padding={4}>
                 <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                  <Text>All security deposits are up to date — no pending collection, refund, or reconciliation.</Text>
+                  <Text>All security deposits are up to date — no pending collections or refunds.</Text>
                   <Button size="sm" variant="secondary" label={`Show all (${records.length})`} onClick={() => setQueueFilter('all')} />
                 </HStack>
               </Card>
@@ -460,65 +433,112 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
             </VStack>
           )}
 
-          {record && (
-            <Card variant="muted" padding={4}>
-              <VStack gap={4}>
-                <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-                  <VStack gap={0.5}>
-                    <Heading level={3}>{`Order ${record.orderId} · ${record.customerName}`}</Heading>
-                    <Text type="supporting">{STATUS_LABELS[record.status] ?? record.status}</Text>
+        </VStack>
+      </Card>
+
+      <Drawer
+        isOpen={Boolean(record) && !isActionOpen}
+        onOpenChange={(open) => {
+          if (!open) setSelected('');
+        }}
+        purpose="info"
+        label={record ? `Deposit ${record.orderId}` : 'Deposit Details'}
+        width={560}
+      >
+        <Layout
+          header={
+            <DrawerHeader
+              title={record ? `Order ${record.orderId}` : 'Deposit Details'}
+              subtitle={record ? record.customerName : undefined}
+              endContent={
+                record ? (
+                  <StatusLabel
+                    variant={depositStatusVariant(record.status)}
+                    label={STATUS_LABELS[record.status] ?? record.status}
+                  />
+                ) : undefined
+              }
+              onOpenChange={(open) => {
+                if (!open) setSelected('');
+              }}
+            />
+          }
+          content={
+            <LayoutContent>
+              {record && (
+                <VStack gap={5}>
+                  <MetadataList columns={2} title={<Heading level={4}>Deposit Summary</Heading>}>
+                    <MetadataListItem label="Account">{record.accountId ?? 'Not activated'}</MetadataListItem>
+                    <MetadataListItem label="Gross deposit">{formatUsd(record.grossAmount)}</MetadataListItem>
+                    <MetadataListItem label={`Deposit discount (${record.discountPercent}%)`}>
+                      {formatUsd(record.grossAmount - record.requiredAmount)}
+                    </MetadataListItem>
+                    <MetadataListItem label="Required deposit">{formatUsd(record.requiredAmount)}</MetadataListItem>
+                    <MetadataListItem label="Verified collected">{formatUsd(record.collectedAmount)}</MetadataListItem>
+                    <MetadataListItem label="Already refunded">{formatUsd(record.refundedAmount)}</MetadataListItem>
+                    <MetadataListItem label="Held balance">{formatUsd(record.balance)}</MetadataListItem>
+                    <MetadataListItem label="Remaining to collect">{formatUsd(record.remainingToCollect)}</MetadataListItem>
+                    <MetadataListItem label="Refundable now">{formatUsd(record.refundableAmount)}</MetadataListItem>
+                  </MetadataList>
+                  {customer && (
+                    <Text type="supporting">
+                      To cancel or withdraw service, send a support query with your Order ID. Retail or Technical records the closure and Billing confirms the refund.
+                    </Text>
+                  )}
+
+                  <VStack gap={3}>
+                    <Heading level={4}>Deposit History</Heading>
+                    {record.transactions.length === 0 ? (
+                      <Card variant="muted" padding={3}>
+                        <Text type="supporting">No verified transactions.</Text>
+                      </Card>
+                    ) : (
+                      record.transactions.map((t) => (
+                        <Card key={t.id} variant="muted" padding={3}>
+                          <VStack gap={1}>
+                            <Text weight="semibold">{`${t.kind} · ${formatUsd(t.amount)} · ${t.reference}`}</Text>
+                            <Text>
+                              {`${t.method} · ${t.actor ?? 'Historical evidence'}${t.retailShopId ? ` · Retail shop #${t.retailShopId}` : ''} · ${new Date(t.at).toLocaleString()}`}
+                            </Text>
+                            <Text>{t.note}</Text>
+                            <Text type="supporting">
+                              {`Verified totals after record: collected ${formatUsd(t.collectedAfter)}, refunded ${formatUsd(t.refundedAfter)}${t.sourceInvoiceId ? ` · Legacy invoice ${t.sourceInvoiceId}` : ''}`}
+                            </Text>
+                          </VStack>
+                        </Card>
+                      ))
+                    )}
                   </VStack>
-                  <HStack gap={2} wrap="wrap">
-                    {actions.map((act, idx) => (
+                </VStack>
+              )}
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                <HStack gap={2} wrap="wrap">
+                  {record &&
+                    actions.map((act, idx) => (
                       <Button
                         key={act.value}
-                        size="sm"
                         variant={act.value === 'Cancel' ? 'destructive' : idx === 0 ? 'primary' : 'secondary'}
                         label={act.label}
                         isDisabled={busy}
                         onClick={() => openActionDialogForRecord(record, act.value)}
                       />
                     ))}
-                    <Button size="sm" variant="ghost" label="Close" onClick={() => setSelected('')} />
-                  </HStack>
                 </HStack>
-
-                {record.needsReconciliation && <Text>Receipt allocation is unresolved. Collection, activation and refund are blocked until Billing records evidence-backed totals. A quote or unpaid invoice is not proof of deposit payment.</Text>}
-                <MetadataList columns={3}>
-                  <MetadataListItem label="Account">{record.accountId ?? 'Not activated'}</MetadataListItem>
-                  <MetadataListItem label="Gross deposit">{formatUsd(record.grossAmount)}</MetadataListItem>
-                  <MetadataListItem label={`Deposit discount (${record.discountPercent}%)`}>{formatUsd(record.grossAmount - record.requiredAmount)}</MetadataListItem>
-                  <MetadataListItem label="Required deposit">{formatUsd(record.requiredAmount)}</MetadataListItem>
-                  <MetadataListItem label="Verified collected">{formatUsd(record.collectedAmount)}</MetadataListItem>
-                  <MetadataListItem label="Already refunded">{formatUsd(record.refundedAmount)}</MetadataListItem>
-                  <MetadataListItem label="Held balance">{formatUsd(record.balance)}</MetadataListItem>
-                  <MetadataListItem label="Remaining to collect">{formatUsd(record.remainingToCollect)}</MetadataListItem>
-                  <MetadataListItem label="Refundable now">{formatUsd(record.refundableAmount)}</MetadataListItem>
-                </MetadataList>
-                {customer && <Text>To cancel or withdraw service, send a support query with your Order ID. Retail or Technical records the closure and Billing confirms the refund.</Text>}
-
-                <Heading level={3}>Deposit history</Heading>
-                {record.transactions.length === 0 && <Text>No verified transactions.</Text>}
-                {record.transactions.map(t => (
-                  <Card key={t.id} padding={3}>
-                    <VStack gap={1}>
-                      <Text weight="semibold">{t.kind} · {formatUsd(t.amount)} · {t.reference}</Text>
-                      <Text>{t.method} · {t.actor ?? 'Historical evidence'}{t.retailShopId ? ` · Retail shop #${t.retailShopId}` : ''} · {new Date(t.at).toLocaleString()}</Text>
-                      <Text>{t.note}</Text>
-                      <Text type="supporting">Verified totals after record: collected {formatUsd(t.collectedAfter)}, refunded {formatUsd(t.refundedAfter)}{t.sourceInvoiceId ? ` · Legacy invoice ${t.sourceInvoiceId}` : ''}</Text>
-                    </VStack>
-                  </Card>
-                ))}
-              </VStack>
-            </Card>
-          )}
-        </VStack>
-      </Card>
+                <Button variant="secondary" label="Close" onClick={() => setSelected('')} />
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </Drawer>
 
       <Dialog
         isOpen={isActionOpen && Boolean(record) && actions.length > 0}
         onOpenChange={(open) => {
-          if (!busy) setIsActionOpen(open);
+          if (!open) closeActionDialog();
         }}
         purpose="form"
         width={520}
@@ -529,7 +549,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
               title={activeActionLabel}
               subtitle={record ? `Order ${record.orderId} · ${record.customerName}` : undefined}
               onOpenChange={(open) => {
-                if (!busy) setIsActionOpen(open);
+                if (!open) closeActionDialog();
               }}
             />
           }
@@ -547,40 +567,6 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
                         isDisabled={busy}
                         isRequired
                       />
-                    ) : activeAction === 'Reconciliation' ? (
-                      <>
-                        <Grid columns={2} gap={3}>
-                          <TextInput
-                            label="Total previously collected"
-                            value={amount}
-                            onChange={setAmount}
-                            isDisabled={busy}
-                            isRequired
-                          />
-                          <TextInput
-                            label="Total previously refunded"
-                            value={refunded}
-                            onChange={setRefunded}
-                            isDisabled={busy}
-                            isRequired
-                          />
-                        </Grid>
-                        <Text type="supporting">Reconciliation records historical totals only. It does not receive or send money again.</Text>
-                        <TextInput
-                          label="Evidence reference"
-                          value={reference}
-                          onChange={setReference}
-                          placeholder={record ? `e.g. ${defaultDepositReference(record, 'Reconciliation')}` : undefined}
-                          isDisabled={busy}
-                        />
-                        <TextInput
-                          label="Evidence details (optional)"
-                          value={note}
-                          onChange={setNote}
-                          placeholder="Optional — defaults automatically if left blank"
-                          isDisabled={busy}
-                        />
-                      </>
                     ) : (
                       <>
                         <Grid columns={2} gap={3}>
@@ -627,7 +613,7 @@ export function DepositsSection({ role, refreshTrigger = 0, onChanged }: {
           footer={
             <LayoutFooter hasDivider>
               <HStack hAlign="end" gap={2}>
-                <Button variant="ghost" label="Cancel" isDisabled={busy} onClick={() => setIsActionOpen(false)} />
+                <Button variant="ghost" label="Cancel" isDisabled={busy} onClick={closeActionDialog} />
                 <Button
                   type="submit"
                   form="deposit-action-form"

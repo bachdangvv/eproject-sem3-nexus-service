@@ -3,7 +3,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -11,9 +10,7 @@ import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
@@ -35,10 +32,7 @@ import {
   getProducts,
   updateProduct,
 } from '../../services/catalogApi';
-import {
-  getTechnicalEquipment,
-  getTechnicalEquipmentSummary,
-} from '../../services/inventoryApi';
+import { getTechnicalEquipment } from '../../services/inventoryApi';
 import type { EquipmentStockView, ProductInput, ProductView } from '../../types/nexus';
 import {
   extractErrorMessage,
@@ -114,7 +108,6 @@ export function ProductsSection({
   const toast = useToast();
   const [products, setProducts] = useState<ProductView[]>([]);
   const [equipmentStats, setEquipmentStats] = useState<Record<number, EquipmentStockView>>({});
-  const [globalPendingFeasibleOrders, setGlobalPendingFeasibleOrders] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -157,10 +150,9 @@ export function ProductsSection({
       }
       setLoadError(null);
       try {
-        const [productData, eqData, summaryData] = await Promise.all([
+        const [productData, eqData] = await Promise.all([
           getProducts(),
           getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
-          getTechnicalEquipmentSummary().catch(() => ({ pendingFeasibleOrders: 0 })),
         ]);
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         setProducts(productData);
@@ -169,7 +161,6 @@ export function ProductsSection({
           statsMap[item.id] = item;
         }
         setEquipmentStats(statsMap);
-        setGlobalPendingFeasibleOrders(summaryData.pendingFeasibleOrders ?? 0);
         onCountChange(productData.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
@@ -206,18 +197,6 @@ export function ProductsSection({
   const pagination = useClientPagination(filteredProducts, {
     resetKey: searchQuery.trim().toLowerCase(),
   });
-
-  const totalStockUnits = useMemo(
-    () => products.reduce((sum, p) => sum + (p.quantityInStock || 0), 0),
-    [products],
-  );
-
-  const lowStockCount = useMemo(
-    () => products.filter((p) => p.active && (p.quantityInStock || 0) < 10).length,
-    [products],
-  );
-
-  const totalPendingAllocations = globalPendingFeasibleOrders;
 
   const openCreateDialog = () => {
     setCreateForm(DEFAULT_PRODUCT_FORM);
@@ -511,85 +490,22 @@ export function ProductsSection({
   ];
 
   return (
-    <VStack gap={5}>
-      <Grid columns={{ minWidth: 200, max: 4 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Hardware Models
-            </Text>
-            <Heading level={2} type="display-3">
-              {products.length}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Catalog SKUs available
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Total Stock Units
-            </Text>
-            <Heading level={2} type="display-3">
-              {totalStockUnits}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Across all warehouse bins
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Low Stock Warnings
-            </Text>
-            <Heading level={2} type="display-3">
-              {lowStockCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              {lowStockCount > 0 ? 'Need procurement orders' : 'All stock levels healthy'}
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Pending Allocations
-            </Text>
-            <Heading level={2} type="display-3">
-              {totalPendingAllocations}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Awaiting connection install
-            </Text>
-          </VStack>
-        </Card>
-      </Grid>
-
-      <Card padding={6}>
-        <VStack gap={5}>
-          <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Hardware & Equipment Catalog</Heading>
-              <Badge variant="neutral" label={`${filteredProducts.length} items`} />
-            </HStack>
-
-            <HStack gap={2} vAlign="end" wrap="wrap">
-              <TextInput
-                type="search"
-                label="Filter Products"
-                isLabelHidden
-                placeholder="Search product name or description..."
-                startIcon={<Icon icon="search" />}
-                hasClear
-                width={260}
-                value={searchQuery}
-                onChange={setSearchQuery}
-              />
-              <Button variant="primary" label="Create Product" onClick={openCreateDialog} />
-            </HStack>
-          </HStack>
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <TextInput
+            type="search"
+            label="Filter Products"
+            isLabelHidden
+            placeholder="Search products..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={280}
+            value={searchQuery}
+            onChange={setSearchQuery}
+          />
+          <Button variant="primary" label="Create Product" onClick={openCreateDialog} />
+        </HStack>
 
           <ApiErrorBanner
             title="Hardware products error"
@@ -950,7 +866,6 @@ export function ProductsSection({
           isActionLoading={archiving}
           onAction={() => void handleConfirmArchive()}
         />
-      </Card>
-    </VStack>
+    </Card>
   );
 }

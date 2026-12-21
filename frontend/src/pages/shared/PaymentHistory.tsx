@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Divider } from '@astryxdesign/core/Divider';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -19,7 +20,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ApiErrorBanner, formatUsd } from '../../components/StatusViews';
+import { ApiErrorBanner, CopyableId, formatUsd } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { reversePayment } from '../../services/billingApi';
@@ -27,17 +28,31 @@ import { ApiError, type BillingView, type PaymentItemView } from '../../types/ne
 
 type PaymentRow = PaymentItemView & Record<string, unknown>;
 const channelLabel = (channel: string) => ({
-  CityOffice: 'City Office', RetailOutlet: 'Retail Outlet', CustomerPortal: 'Customer Online', Advance: 'Advance Credit',
+  CityOffice: 'City Office',
+  RetailOutlet: 'Retail Outlet',
+  CustomerPortal: 'Online (PayPal)',
 }[channel] ?? channel);
+
+const methodLabel = (method?: string | null, channel?: string) => {
+  if (method === 'PayPal') return 'PayPal';
+  if (method) return method;
+  return channel === 'CustomerPortal' ? 'PayPal' : 'Cash';
+};
 
 export interface PaymentHistoryProps {
   record: BillingView;
   canReverse?: boolean;
+  hideHeading?: boolean;
   onReverseSuccess?: (updated: BillingView) => void;
 }
 
 /** Read persisted account payments across every billing period. Never turn invoice totals into synthetic receipts. */
-export function PaymentHistory({ record, canReverse = false, onReverseSuccess }: PaymentHistoryProps) {
+export function PaymentHistory({
+  record,
+  canReverse = false,
+  hideHeading = false,
+  onReverseSuccess,
+}: PaymentHistoryProps) {
   const toast = useToast();
   const [invoice, setInvoice] = useState('ALL');
   const [channel, setChannel] = useState('ALL');
@@ -47,9 +62,22 @@ export function PaymentHistory({ record, canReverse = false, onReverseSuccess }:
   const [reversalReason, setReversalReason] = useState('');
   const [reversalError, setReversalError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
+  const isMountedRef = useRef(true);
+  const reversingRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const payments = useMemo(() => record.payments ?? [], [record.payments]);
   const activePayments = useMemo(() => payments.filter(p => !p.isReversed), [payments]);
+  const distinctChannels = useMemo(
+    () => Array.from(new Set(payments.map(p => p.channel))).sort(),
+    [payments],
+  );
   const rows = useMemo(() => payments.filter(p =>
     (invoice === 'ALL' || String(p.invoiceId) === invoice) &&
     (channel === 'ALL' || p.channel === channel) &&
@@ -61,136 +89,231 @@ export function PaymentHistory({ record, canReverse = false, onReverseSuccess }:
   const selectedInvoice = record.invoices?.find(i => String(i.id) === invoice);
 
   async function handleConfirmReverse() {
-    if (!reversingPayment) return;
+    if (!reversingPayment || reversingRef.current || reversing) return;
     if (!reversalReason.trim()) {
       setReversalError('Enter a clear reason for reversing this payment.');
       return;
     }
+    const target = reversingPayment;
+    reversingRef.current = true;
     setReversing(true);
     setReversalError(null);
     try {
-      const updated = await reversePayment(reversingPayment.id, reversalReason.trim());
+      const updated = await reversePayment(target.id, reversalReason.trim());
+      if (!isMountedRef.current) return;
       toast({
-        body: `Reversed ${reversingPayment.receiptCode} (${formatUsd(reversingPayment.amount)}) and updated invoice balance.`,
+        body: `Reversed ${target.receiptCode} (${formatUsd(target.amount)}) and updated invoice balance.`,
       });
       setReversingPayment(null);
       setReversalReason('');
       onReverseSuccess?.(updated);
     } catch (error) {
-      setReversalError(error instanceof ApiError ? error.message : 'Unable to reverse payment.');
+      if (isMountedRef.current) {
+        setReversalError(error instanceof ApiError ? error.message : 'Unable to reverse payment.');
+      }
     } finally {
-      setReversing(false);
+      reversingRef.current = false;
+      if (isMountedRef.current) {
+        setReversing(false);
+      }
     }
   }
 
   const columns: TableColumn<PaymentRow>[] = [
-    { key: 'receiptCode', header: 'Payment & Invoice', width: proportional(1.4, { minWidth: 175 }), renderCell: p => <VStack gap={1}>
-      <HStack gap={1.5} vAlign="center" wrap="wrap">
-        <Text weight="semibold">{p.receiptCode}</Text>
-        {p.isReversed && <Token size="sm" color="red" label="Reversed" />}
-      </HStack>
-      <Text type="supporting">{p.invoiceNumber}</Text>
-      <Text type="supporting">{p.invoiceStatus === 'RolledOver' ? 'Rolled over' : p.invoiceStatus}</Text>
-      <Timestamp value={p.paidAt} format="date_time" timezoneID="UTC" isTimezoneShown />
-    </VStack> },
-    { key: 'amount', header: 'Amount', width: pixel(105), align: 'end', renderCell: p => <VStack gap={0.5} hAlign="end">
-      <Text weight="semibold" hasTabularNumbers>{formatUsd(p.amount)}</Text>
-      {p.method && <Text type="supporting">{p.method}</Text>}
-    </VStack> },
-    { key: 'details', header: 'Channel & Details', width: proportional(1.8, { minWidth: 200 }), renderCell: p => <VStack gap={1}>
-      <Text weight="semibold">{channelLabel(p.channel)}</Text>
-      <Text>{p.paidByDisplayName || p.paidByUsername || 'Not recorded'}</Text>
-      {p.paidByDisplayName && p.paidByUsername && <Text type="supporting">{p.paidByUsername}</Text>}
-      <Text type="supporting">{p.retailShopName || (p.retailShopId ? `Outlet #${p.retailShopId}` : 'No outlet recorded')}</Text>
-      {p.reference && <Text type="supporting">Ref: {p.reference}</Text>}
-      <Text type="supporting">{p.note || 'Reference / note not recorded'}</Text>
-      {p.isReversed && (
-        <Text type="supporting">
-          Reversed by {p.reversedByUsername || 'staff'}{p.reversalReason ? ` — ${p.reversalReason}` : ''}
-        </Text>
-      )}
-    </VStack> },
-    { key: 'actions', header: 'Actions', width: pixel(155), align: 'end', renderCell: p => {
-      const isReversible =
-        canReverse &&
-        !p.isReversed &&
-        p.channel !== 'Advance' &&
-        p.channel !== 'LegacyBilling' &&
-        p.invoiceStatus !== 'RolledOver';
+    {
+      key: 'receiptCode',
+      header: 'Receipt',
+      width: proportional(1.5, { minWidth: 180 }),
+      renderCell: p => (
+        <VStack gap={0.5}>
+          <HStack gap={1.5} vAlign="center" wrap="wrap">
+            <Text weight="semibold">{p.receiptCode}</Text>
+            {p.isReversed && <Token size="sm" color="red" label="Reversed" />}
+          </HStack>
+          <Timestamp value={p.paidAt} format="date_time" />
+          {p.reference && (
+            <Text type="supporting">
+              {p.method === 'PayPal' || p.reference.startsWith('PP-')
+                ? `Txn: ${p.reference}`
+                : `Ref: ${p.reference}`}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
+      width: pixel(96),
+      align: 'end',
+      renderCell: p => (
+        <VStack gap={0.5} hAlign="end">
+          <Text weight="semibold" hasTabularNumbers>{formatUsd(p.amount)}</Text>
+          {p.method === 'PayPal' ? (
+            <Token size="sm" color="blue" label="PayPal" />
+          ) : (
+            p.method && <Text type="supporting">{p.method}</Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: 'details',
+      header: 'Channel',
+      width: proportional(1, { minWidth: 115 }),
+      renderCell: p => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{channelLabel(p.channel)}</Text>
+          {p.channel !== 'CustomerPortal' && (p.retailShopName || p.paidByDisplayName || p.paidByUsername) && (
+            <Text type="supporting">
+              {p.retailShopName || p.paidByDisplayName || p.paidByUsername}
+            </Text>
+          )}
+          {p.isReversed && (
+            <Text type="supporting">
+              {p.reversalReason ? `Reversed: ${p.reversalReason}` : 'Reversed'}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Action',
+      width: canReverse ? pixel(145) : pixel(108),
+      align: 'end',
+      renderCell: p => {
+        const isReversible =
+          canReverse &&
+          !p.isReversed &&
+          p.channel !== 'LegacyBilling' &&
+          p.invoiceStatus !== 'RolledOver';
 
-      if (!isReversible) {
-        return <Button size="sm" variant="secondary" label="Receipt" onClick={() => setReceiptPayment(p)} />;
-      }
+        if (!isReversible) {
+          return <Button size="sm" variant="secondary" label="Receipt" onClick={() => setReceiptPayment(p)} />;
+        }
 
-      const moreItems: DropdownMenuOption[] = [
-        {
-          id: 'reverse',
-          label: 'Reverse Payment',
-          variant: 'destructive',
-          onClick: () => {
-            setReversingPayment(p);
-            setReversalReason('');
-            setReversalError(null);
+        const moreItems: DropdownMenuOption[] = [
+          {
+            id: 'reverse',
+            label: 'Reverse Payment',
+            variant: 'destructive',
+            onClick: () => {
+              setReversingPayment(p);
+              setReversalReason('');
+              setReversalError(null);
+            },
           },
-        },
-      ];
+        ];
 
-      return (
-        <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
-          <Button size="sm" variant="secondary" label="Receipt" onClick={() => setReceiptPayment(p)} />
-          <MoreMenu
-            size="sm"
-            variant="ghost"
-            alignment="end"
-            label="More actions"
-            items={moreItems}
-          />
-        </HStack>
-      );
-    } },
+        return (
+          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
+            <Button size="sm" variant="secondary" label="Receipt" onClick={() => setReceiptPayment(p)} />
+            <MoreMenu
+              size="sm"
+              variant="ghost"
+              alignment="end"
+              label="More actions"
+              items={moreItems}
+            />
+          </HStack>
+        );
+      },
+    },
   ];
 
-  return <VStack gap={3}>
-    <Heading level={4}>Payment History</Heading>
-    <Text type="supporting">All billing periods for {record.accountId}, including payments on paid and rolled-over invoices. Security deposit and advance cash receipts/refunds are in their separate ledgers. Advance Credit here is the amount applied to a bill.</Text>
-    {!!record.paymentHistoryGaps?.length && <Banner status="warning" container="section" collapsible={false}
-      title="Payment records need reconciliation" description="Some invoices have a paid amount that differs from their saved payment records. The totals below include saved transactions only. Verify original receipts; no missing payment has been assumed." />}
-    {record.paymentHistoryGaps?.map(g => <Text key={g.invoiceId} type="supporting">{g.invoiceNumber}: invoice paid {formatUsd(g.recordedPaidAmount)}, saved payments {formatUsd(g.recordedPaymentTotal)}.</Text>)}
-    <MetadataList columns={3}>
-      <MetadataListItem label="Active payments to date">{formatUsd(totalActive(activePayments))}</MetadataListItem>
-      <MetadataListItem label="Direct payments to date">{formatUsd(totalActive(activePayments.filter(p => p.channel !== 'Advance')))}</MetadataListItem>
-      <MetadataListItem label="Advance applied to date">{formatUsd(totalActive(activePayments.filter(p => p.channel === 'Advance')))}</MetadataListItem>
-    </MetadataList>
-    <HStack gap={3} vAlign="end" wrap="wrap">
-      <Selector label="Invoice" value={invoice} onChange={value => { pagination.setPage(1); setInvoice(value); }} options={[
-        { value: 'ALL', label: 'All billing periods' },
-        ...(record.invoices ?? []).map(i => ({ value: String(i.id), label: i.invoiceNumber })),
-      ]} />
-      <Selector label="Channel" value={channel} onChange={value => { pagination.setPage(1); setChannel(value); }} options={[
-        { value: 'ALL', label: 'All channels' },
-        ...Array.from(new Set(payments.map(p => p.channel))).sort().map(c => ({ value: c, label: channelLabel(c) })),
-      ]} />
-      <TextInput
-        type="search"
-        label="Search Payments"
-        placeholder="Receipt, invoice, reference, note..."
-        startIcon={<Icon icon="search" />}
-        hasClear
-        width={260}
-        value={search}
-        onChange={value => { pagination.setPage(1); setSearch(value); }}
-      />
-    </HStack>
-    {selectedInvoice && <Text>Selected invoice: paid {formatUsd(selectedInvoice.paidAmount)} · due {formatUsd(selectedInvoice.dueAmount)} · {selectedInvoice.status}. A rolled-over invoice carries its unpaid debt into the next bill; its original payments remain here.</Text>}
-    <Text>{rows.length} matching payments · {formatUsd(totalActive(rows))} active in this selection</Text>
-    <Text type="supporting">PAY codes identify saved transactions inside Nexus. They do not verify an external bank or payment gateway receipt. Missing historical details are shown as not recorded.</Text>
-    <Table<PaymentRow> aria-label="All-period payment history" density="compact" dividers="rows" hasHover columns={columns} data={pagination.paginatedItems}
-      idKey="id" rowIndexStart={pagination.rowIndexStart} rowCount={pagination.totalItems}
-      emptyState={<EmptyState title="No matching payments" description="Only saved payment transactions appear here. Clear filters to see other billing periods." icon={<Icon icon="info" />} isCompact />} />
-    <TablePaginationFooter page={pagination.page} pageSize={pagination.pageSize} totalItems={pagination.totalItems}
-      onPageChange={pagination.setPage} onPageSizeChange={pagination.setPageSize} label="All-period payment history pagination" />
+  const isFiltered = invoice !== 'ALL' || channel !== 'ALL' || search.trim().length > 0;
+  const showInvoiceFilter = (record.invoices?.length ?? 0) > 1;
+  const showChannelFilter = distinctChannels.length > 1;
 
-    <Dialog isOpen={!!receiptPayment} onOpenChange={(open) => { if (!open) setReceiptPayment(null); }} purpose="info" width={540}>
+  return <VStack gap={3}>
+    <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+      {!hideHeading && <Heading level={4}>Payment History</Heading>}
+      <Text type="supporting" hasTabularNumbers>
+        {isFiltered
+          ? `${rows.length} of ${payments.length} · ${formatUsd(totalActive(rows))} paid`
+          : `${activePayments.length} ${activePayments.length === 1 ? 'payment' : 'payments'} · ${formatUsd(totalActive(activePayments))} total`}
+      </Text>
+    </HStack>
+
+    {!!record.paymentHistoryGaps?.length && <Banner status="warning" container="section" collapsible={false}
+      title="Payment records mismatch" description="Invoice paid total differs from saved payment records." />}
+
+    {payments.length > 0 && (
+      <HStack gap={2} vAlign="end" wrap="wrap">
+        {showInvoiceFilter && (
+          <Selector
+            label="Invoice"
+            isLabelHidden
+            value={invoice}
+            onChange={value => { pagination.setPage(1); setInvoice(value); }}
+            options={[
+              { value: 'ALL', label: 'All periods' },
+              ...(record.invoices ?? []).map(i => ({ value: String(i.id), label: i.invoiceNumber })),
+            ]}
+          />
+        )}
+        {showChannelFilter && (
+          <Selector
+            label="Channel"
+            isLabelHidden
+            value={channel}
+            onChange={value => { pagination.setPage(1); setChannel(value); }}
+            options={[
+              { value: 'ALL', label: 'All channels' },
+              ...distinctChannels.map(c => ({ value: c, label: channelLabel(c) })),
+            ]}
+          />
+        )}
+        <TextInput
+          type="search"
+          label="Search Payments"
+          isLabelHidden
+          placeholder="Search receipt, Txn ID..."
+          startIcon={<Icon icon="search" />}
+          hasClear
+          width={220}
+          value={search}
+          onChange={value => { pagination.setPage(1); setSearch(value); }}
+        />
+      </HStack>
+    )}
+
+    {selectedInvoice && (
+      <Text type="supporting">
+        Invoice {selectedInvoice.status} · Paid {formatUsd(selectedInvoice.paidAmount)} · Due {formatUsd(selectedInvoice.dueAmount)}
+      </Text>
+    )}
+
+    <Table<PaymentRow>
+      aria-label="All-period payment history"
+      density="compact"
+      dividers="rows"
+      hasHover
+      columns={columns}
+      data={pagination.paginatedItems}
+      idKey="id"
+      rowIndexStart={pagination.rowIndexStart}
+      rowCount={pagination.totalItems}
+      emptyState={
+        <EmptyState
+          title="No payments recorded"
+          description={isFiltered ? 'Clear filters to see other payments.' : 'Completed payments will appear here.'}
+          icon={<Icon icon="info" />}
+          isCompact
+        />
+      }
+    />
+    <TablePaginationFooter
+      page={pagination.page}
+      pageSize={pagination.pageSize}
+      totalItems={pagination.totalItems}
+      onPageChange={pagination.setPage}
+      onPageSizeChange={pagination.setPageSize}
+      label="All-period payment history pagination"
+    />
+
+    <Dialog isOpen={!!receiptPayment} onOpenChange={(open) => { if (!open) setReceiptPayment(null); }} purpose="info" width={580}>
       <Layout
         header={
           <DialogHeader
@@ -202,20 +325,37 @@ export function PaymentHistory({ record, canReverse = false, onReverseSuccess }:
           <LayoutContent>
             {receiptPayment && (
               <VStack gap={3}>
-                <Text type="supporting">Nexus Communication System — Official Internal Payment Receipt</Text>
+                <VStack gap={0.5}>
+                  <Text type="supporting">Invoice #</Text>
+                  <CopyableId value={receiptPayment.invoiceNumber} label="Invoice Number" />
+                </VStack>
+                <Divider />
                 <MetadataList columns={2}>
                   <MetadataListItem label="Receipt Code">{receiptPayment.receiptCode}</MetadataListItem>
-                  <MetadataListItem label="Status">{receiptPayment.isReversed ? 'REVERSED' : 'RECORDED'}</MetadataListItem>
+                  <MetadataListItem label="Status">{receiptPayment.isReversed ? 'REVERSED' : 'PAID'}</MetadataListItem>
                   <MetadataListItem label="Account ID">{record.accountId}</MetadataListItem>
                   <MetadataListItem label="Customer">{record.customerName}</MetadataListItem>
-                  <MetadataListItem label="Invoice Number">{receiptPayment.invoiceNumber}</MetadataListItem>
                   <MetadataListItem label="Amount">{formatUsd(receiptPayment.amount)}</MetadataListItem>
-                  <MetadataListItem label="Method">{receiptPayment.method || 'Cash'}</MetadataListItem>
+                  <MetadataListItem label="Method">{methodLabel(receiptPayment.method, receiptPayment.channel)}</MetadataListItem>
                   <MetadataListItem label="Channel">{channelLabel(receiptPayment.channel)}</MetadataListItem>
-                  <MetadataListItem label="Reference">{receiptPayment.reference || '—'}</MetadataListItem>
+                  <MetadataListItem
+                    label={
+                      receiptPayment.method === 'PayPal' || receiptPayment.reference?.startsWith('PP-')
+                        ? 'PayPal Transaction ID'
+                        : 'Reference'
+                    }
+                  >
+                    {receiptPayment.reference ? (
+                      <CopyableId value={receiptPayment.reference} label="Payment Reference" />
+                    ) : (
+                      '—'
+                    )}
+                  </MetadataListItem>
                   <MetadataListItem label="Recorded By">{receiptPayment.paidByDisplayName || receiptPayment.paidByUsername || '—'}</MetadataListItem>
-                  <MetadataListItem label="Retail Outlet">{receiptPayment.retailShopName || '—'}</MetadataListItem>
-                  <MetadataListItem label="Paid At (UTC)"><Timestamp value={receiptPayment.paidAt} format="date_time" timezoneID="UTC" isTimezoneShown /></MetadataListItem>
+                  {receiptPayment.channel !== 'CustomerPortal' && (
+                    <MetadataListItem label="Retail Outlet">{receiptPayment.retailShopName || '—'}</MetadataListItem>
+                  )}
+                  <MetadataListItem label="Paid At"><Timestamp value={receiptPayment.paidAt} format="date_time" /></MetadataListItem>
                 </MetadataList>
                 {receiptPayment.note && <Text type="supporting">Note: {receiptPayment.note}</Text>}
                 {receiptPayment.isReversed && (

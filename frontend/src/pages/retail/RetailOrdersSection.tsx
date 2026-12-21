@@ -23,7 +23,6 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { OrderAdvancedSearchPanel } from '../../components/OrderAdvancedSearchPanel';
-import { ActionIconButton } from '../../components/ActionIconButton';
 import {
   PortalCredentialsBanner,
   type IssuedPortalCredentials,
@@ -46,14 +45,19 @@ import {
   searchOrders,
   submitFeedback,
 } from '../../services/operationsApi';
-import { submitFinalPayment, submitInitialPayment } from '../../services/orderWorkflowApi';
-import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import {
+  getOrderWorkflow,
+  submitFinalPayment,
+  submitInitialPayment,
+} from '../../services/orderWorkflowApi';
+import { WorkflowReportsPanel } from '../shared/OrderWorkflowDrawer';
 import { CreateServiceOrderDrawer, TariffPlansDrawer } from './RetailOrderDrawers';
 import {
   DEFAULT_ADVANCED_SEARCH_FILTERS,
   type OrderAdvancedSearchFilters,
   type OrderDetailView,
   type OrderView,
+  type OrderWorkflowView,
 } from '../../types/nexus';
 import {
   extractErrorMessage,
@@ -89,6 +93,7 @@ export function RetailOrdersSection({
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
+  const [orderWorkflow, setOrderWorkflow] = useState<OrderWorkflowView | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
@@ -98,9 +103,9 @@ export function RetailOrdersSection({
   const [feedbackFieldErrors, setFeedbackFieldErrors] = useState<FeedbackFieldErrors>({});
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [submittedFeedbackCodes, setSubmittedFeedbackCodes] = useState<Record<string, boolean>>({});
 
-  // 8-step Workflow Drawer & Stage 1/Stage 2 payment submission state
-  const [workflowCode, setWorkflowCode] = useState<string | null>(null);
+  // Stage 1 / Stage 2 payment submission state
   const [stagePayTarget, setStagePayTarget] = useState<{
     order: OrderView;
     stage: 'initial' | 'final';
@@ -307,12 +312,17 @@ export function RetailOrdersSection({
     const seq = ++detailSeqRef.current;
     setDetailOpen(true);
     setOrderDetail(null);
+    setOrderWorkflow(null);
     setDetailError(null);
     setDetailLoading(true);
     try {
-      const detail = await getOrderDetail(normalized);
+      const [detail, workflow] = await Promise.all([
+        getOrderDetail(normalized),
+        getOrderWorkflow(normalized).catch(() => null),
+      ]);
       if (!isMountedRef.current || seq !== detailSeqRef.current) return;
       setOrderDetail(detail);
+      setOrderWorkflow(workflow);
     } catch (err) {
       if (!isMountedRef.current || seq !== detailSeqRef.current) return;
       setDetailError(extractErrorMessage(err, `Could not load details for order ${normalized}.`));
@@ -372,6 +382,10 @@ export function RetailOrdersSection({
         comment: trimmedComment,
       });
       if (!isMountedRef.current) return;
+      setSubmittedFeedbackCodes((prev) => ({ ...prev, [targetCode]: true }));
+      setOrders((prev) =>
+        prev.map((item) => (item.code === targetCode ? { ...item, hasFeedback: true } : item)),
+      );
       setFeedbackOrder(null);
       toast({
         body: `Recorded ${parsedRating}/5 feedback for order ${targetCode}.`,
@@ -422,9 +436,9 @@ export function RetailOrdersSection({
     {
       key: 'plan',
       header: 'Plan',
-      width: proportional(1.1, { minWidth: 115 }),
+      width: proportional(1.1, { minWidth: 135 }),
       renderCell: (row) => (
-        <VStack gap={0.5}>
+        <VStack gap={0.5} hAlign="start">
           <Text type="body">{row.request.planName}</Text>
           <ServiceTypeToken type={row.request.type} />
         </VStack>
@@ -439,13 +453,13 @@ export function RetailOrdersSection({
     {
       key: 'createdAt',
       header: 'Placed',
-      width: pixel(128),
+      width: pixel(135),
       renderCell: (row) => <Timestamp value={row.createdAt} format="date_time" />,
     },
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(165),
+      width: pixel(235),
       align: 'end',
       renderCell: (row) => {
         const depositRemaining = Math.max(0, row.deposit?.remainingToCollect ?? 0);
@@ -453,13 +467,16 @@ export function RetailOrdersSection({
           0,
           (row.additionalChargeTotal ?? 0) - (row.additionalChargePaid ?? 0),
         );
+        const alreadyRated = Boolean(row.hasFeedback || submittedFeedbackCodes[row.code]);
+        const canRecordFeedback = row.status === 'Connected' && !alreadyRated;
+
         return (
-          <HStack gap={1.5} hAlign="end" wrap="nowrap">
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
             {row.status === 'Pending' && (
-              <ActionIconButton
-                action="pay"
+              <Button
+                size="sm"
                 variant="primary"
-                label={depositRemaining === 0 ? 'Submit Bulk Waiver' : 'Submit Stage 1 Deposit'}
+                label={depositRemaining === 0 ? 'Submit Waiver' : 'Submit Deposit'}
                 onClick={() => {
                   setStagePayTarget({ order: row, stage: 'initial', amountDue: depositRemaining });
                   setStagePayMethod(depositRemaining === 0 ? 'Waiver' : 'Cash');
@@ -470,19 +487,10 @@ export function RetailOrdersSection({
               />
             )}
             {row.status === 'PendingFinalBilling' && stage2Remaining > 0 && (
-              <ActionIconButton
-                action="pay"
+              <Button
+                size="sm"
                 variant={row.hasPendingStage2Payment ? 'secondary' : 'primary'}
-                label={
-                  row.hasPendingStage2Payment
-                    ? 'Stage 2 Awaiting Billing'
-                    : 'Submit Stage 2 Payment'
-                }
-                tooltip={
-                  row.hasPendingStage2Payment
-                    ? 'Stage 2 payment submitted — awaiting Billing confirmation'
-                    : 'Submit Stage 2 Payment'
-                }
+                label={row.hasPendingStage2Payment ? 'Awaiting Billing' : 'Submit Stage 2'}
                 isDisabled={Boolean(row.hasPendingStage2Payment)}
                 onClick={() => {
                   if (row.hasPendingStage2Payment) return;
@@ -494,23 +502,20 @@ export function RetailOrdersSection({
                 }}
               />
             )}
-            <ActionIconButton
-              action="view"
-              label="View Details"
-              onClick={() => void handleOpenDetail(row.code)}
-            />
-            <ActionIconButton
-              action="reports"
-              label="Workflow & Reports"
-              onClick={() => setWorkflowCode(row.code)}
-            />
-            {row.status === 'Connected' && (
-              <ActionIconButton
-                action="feedback"
-                label="Record Feedback"
+            {canRecordFeedback && (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Feedback"
                 onClick={() => openFeedbackDialog(row)}
               />
             )}
+            <Button
+              size="sm"
+              variant="secondary"
+              label="View"
+              onClick={() => void handleOpenDetail(row.code)}
+            />
           </HStack>
         );
       },
@@ -534,10 +539,10 @@ export function RetailOrdersSection({
               type="search"
               label="Search Orders"
               isLabelHidden
-              placeholder="Search Order ID, customer, or Account ID..."
+              placeholder="Search order, customer, account..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={260}
+              width={280}
               value={searchInput}
               onChange={(value) => {
                 setSearchInput(value);
@@ -699,6 +704,30 @@ export function RetailOrdersSection({
         onOpenChange={handleDetailOpenChange}
         isLoading={detailLoading}
         error={detailError}
+        workflowSummary={
+          orderWorkflow
+            ? {
+                requestedProductName: orderWorkflow.requestedProductName,
+                depositCollected: orderWorkflow.depositCollected,
+                depositRequired: orderWorkflow.depositRequired,
+                depositStatus: orderWorkflow.depositStatus,
+                additionalChargePaid: orderWorkflow.additionalChargePaid,
+                additionalChargeTotal: orderWorkflow.additionalChargeTotal,
+              }
+            : null
+        }
+        reportsCount={
+          orderWorkflow
+            ? orderWorkflow.stagePayments.length +
+              orderWorkflow.surveyReports.length +
+              orderWorkflow.installationReports.length
+            : 0
+        }
+        reportsTabContent={
+          orderWorkflow ? (
+            <WorkflowReportsPanel workflow={orderWorkflow} omitEmptySections />
+          ) : null
+        }
       />
 
       <Dialog
@@ -817,6 +846,7 @@ export function RetailOrdersSection({
         onOpenChange={(open) => {
           if (!open && !stagePaySubmitting) setStagePayTarget(null);
         }}
+        purpose="form"
         width={480}
       >
         <Layout
@@ -945,8 +975,6 @@ export function RetailOrdersSection({
           }
         />
       </Dialog>
-
-      <OrderWorkflowDrawer orderCode={workflowCode} onClose={() => setWorkflowCode(null)} />
 
       <CreateServiceOrderDrawer
         isOpen={isCreateOpen}

@@ -8,7 +8,7 @@ import {
   type ServiceTypeCode,
 } from '../../types/nexus';
 
-export type BillingSection = 'accounts' | 'payments' | 'confirmations' | 'deposits' | 'advances';
+export type BillingSection = 'accounts' | 'confirmations' | 'deposits';
 
 export type BillingRow = BillingView & Record<string, unknown>;
 
@@ -28,42 +28,25 @@ export const BILLING_SECTION_META: Record<BillingSection, BillingSectionMeta> = 
     subtitle: 'Manage connected customer accounts, generate service bills, and record payments.',
     countLabel: 'accounts',
   },
-  payments: {
-    title: 'Billing & Invoices',
-    tokenLabel: 'Unpaid',
-    subtitle: 'Manage connected customer accounts, generate service bills, and record payments.',
-    countLabel: 'accounts',
-  },
   confirmations: {
     title: 'Order Payment Confirmations',
-    tokenLabel: 'Step 3 & 6',
-    subtitle: 'Confirm Stage 1 security deposit receipts to dispatch Technical surveys, and confirm Stage 2 post-survey charges to dispatch installation.',
+    tokenLabel: 'Confirmations',
+    subtitle: 'Confirm security deposit receipts to dispatch Technical surveys, and confirm post-survey charges to dispatch installation.',
     countLabel: 'pending',
   },
   deposits: {
     title: 'Security Deposits',
     tokenLabel: 'Deposits',
-    subtitle: 'Collect required order deposits, process post-closure refunds, and reconcile legacy evidence.',
+    subtitle: 'Collect required order deposits and process post-closure refunds.',
     countLabel: 'pending',
-  },
-  advances: {
-    title: 'Advance Payments',
-    tokenLabel: 'Advances',
-    subtitle: 'Collect optional upfront prepayments, allocate credit to open invoices, and refund unused balances.',
-    countLabel: 'orders',
   },
 };
 
 export interface BillingSectionProps {
   records: BillingView[];
-  selectedAccountId: string | null;
   citiesByCode: Record<string, string>;
-  refreshTrigger: number;
   onRecordUpsert: (record: BillingView) => void;
-  onBatchRefresh: (records: BillingView[]) => void;
-  onSelectAccount: (accountId: string | null) => void;
   onCountChange: (count: number | null) => void;
-  onRefreshingChange: (refreshing: boolean) => void;
 }
 
 export const BILLING_STATUS_FILTER_ITEMS: Array<{
@@ -73,7 +56,6 @@ export const BILLING_STATUS_FILTER_ITEMS: Array<{
   { value: 'ALL', label: 'All Statuses' },
   { value: 'NotBilled', label: 'Not Billed' },
   { value: 'Unpaid', label: 'Unpaid' },
-  { value: 'PartiallyPaid', label: 'Partially Paid' },
   { value: 'Paid', label: 'Paid' },
 ];
 
@@ -81,15 +63,6 @@ export const ACCOUNT_ID_REGEX = /^[DBT][0-9]{15}$/;
 
 export function normalizeAccountId(raw: string): string {
   return raw.trim().toUpperCase();
-}
-
-export function isValidAccountId(raw: string): boolean {
-  const upper = normalizeAccountId(raw);
-  if (!ACCOUNT_ID_REGEX.test(upper)) {
-    return false;
-  }
-  const serial = Number(upper.slice(4));
-  return Number.isInteger(serial) && serial >= 1;
 }
 
 export interface ParsedAccountMeta {
@@ -182,30 +155,6 @@ export function computeCollectedAmount(
     return roundCurrency(prevDue);
   }
   return roundCurrency(updated.paidAmount ?? updated.amount);
-}
-
-export function validatePositiveCurrency(
-  raw: string,
-  fieldLabel = 'payment amount',
-): { value: number | null; error: string | null } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { value: null, error: `Enter a ${fieldLabel}.` };
-  }
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
-    return {
-      value: null,
-      error: `Enter a valid positive ${fieldLabel} with up to two decimal places.`,
-    };
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return {
-      value: null,
-      error: `${fieldLabel.charAt(0).toUpperCase() + fieldLabel.slice(1)} must be greater than $0.00.`,
-    };
-  }
-  return { value: parsed, error: null };
 }
 
 export function validateNonNegativeCurrency(

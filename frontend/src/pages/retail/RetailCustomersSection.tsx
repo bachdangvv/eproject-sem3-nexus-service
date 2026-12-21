@@ -2,13 +2,11 @@
  * Retail customer onboarding, profile editor, and Document Archive workspace section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -16,7 +14,6 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -563,7 +560,7 @@ export function RetailCustomersSection({
       width: pixel(170),
       renderCell: (row) =>
         row.portalUsername ? (
-          <VStack gap={0.5}>
+          <VStack gap={0.5} hAlign="start">
             <Token size="sm" color="blue" label={`@${row.portalUsername}`} />
             <Text type="supporting">
               {row.portalPasswordChangedByUser ? 'Custom password' : 'Temp password'}
@@ -582,61 +579,19 @@ export function RetailCustomersSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(140),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        const isBusy = provisioningCustomerId !== null || resettingCustomerId !== null;
-        const menuItems: DropdownMenuOption[] = [
-          {
-            id: 'edit',
-            label: 'Edit',
-            onClick: () => openEditDialog(row),
-          },
-        ];
-
-        if (row.status === 'ACTIVE' && !row.portalUsername) {
-          menuItems.push({
-            id: 'create-login',
-            label: provisioningCustomerId === row.id ? 'Creating Login...' : 'Create Login',
-            isDisabled: isBusy,
-            onClick: () => void handleProvisionPortalLogin(row),
-          });
-        } else if (
-          row.status === 'ACTIVE' &&
-          row.portalUsername &&
-          !row.portalPasswordChangedByUser
-        ) {
-          menuItems.push({
-            id: 'reset-password',
-            label: resettingCustomerId === row.id ? 'Resetting Password...' : 'Reset Password',
-            isDisabled: isBusy,
-            onClick: () => openResetDialog(row),
-          });
-        }
-
-        return (
-          <HStack gap={1} hAlign="end" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              label="View"
-              onClick={() => {
-                setDetailError(null);
-                setSelectedCustomer(row);
-              }}
-            />
-            {menuItems.length > 0 ? (
-              <MoreMenu
-                size="sm"
-                variant="ghost"
-                alignment="end"
-                label="More actions"
-                items={menuItems}
-              />
-            ) : null}
-          </HStack>
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => {
+            setDetailError(null);
+            setSelectedCustomer(row);
+          }}
+        />
+      ),
     },
   ];
 
@@ -668,35 +623,33 @@ export function RetailCustomersSection({
       ) : (
         <Card padding={6}>
       <VStack gap={5}>
-        <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-          <HStack gap={3} vAlign="end" wrap="wrap">
-            <TextInput
-              type="search"
-              label="Search Customer Directory"
-              placeholder="Search by CUS-000001, name, or phone..."
-              startIcon={<Icon icon="search" />}
-              hasClear
-              width={360}
-              value={searchInput}
-              onChange={(value) => {
-                setSearchInput(value);
-                if (value === '') {
-                  setDebouncedQuery('');
-                }
-              }}
-              onEnter={() => {
-                if (!isQueryTooLong) {
-                  setDebouncedQuery(trimmedInput);
-                }
-              }}
-              status={
-                isQueryTooLong
-                  ? { type: 'error', message: 'Search text must be 120 characters or fewer.' }
-                  : undefined
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <TextInput
+            type="search"
+            label="Search Customer Directory"
+            isLabelHidden
+            placeholder="Search by CUS-000001, name, or phone..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={360}
+            value={searchInput}
+            onChange={(value) => {
+              setSearchInput(value);
+              if (value === '') {
+                setDebouncedQuery('');
               }
-            />
-            <Badge variant="neutral" label={`${customers.length} total`} />
-          </HStack>
+            }}
+            onEnter={() => {
+              if (!isQueryTooLong) {
+                setDebouncedQuery(trimmedInput);
+              }
+            }}
+            status={
+              isQueryTooLong
+                ? { type: 'error', message: 'Search text must be 120 characters or fewer.' }
+                : undefined
+            }
+          />
         </HStack>
 
         <PortalCredentialsBanner

@@ -12,7 +12,6 @@ import { Collapsible, CollapsibleGroup } from '@astryxdesign/core/Collapsible';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -21,7 +20,6 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -597,53 +595,16 @@ export function CustomerQueriesSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(160),
+      width: pixel(104),
       align: 'end',
-      renderCell: (row) => {
-        if (row.status === 'Closed') {
-          return (
-            <Button
-              size="sm"
-              variant="secondary"
-              label="View"
-              onClick={() => setDetailTarget(row)}
-            />
-          );
-        }
-
-        const moreItems: DropdownMenuOption[] = [
-          {
-            id: 'view',
-            label: 'View Details',
-            onClick: () => setDetailTarget(row),
-          },
-          { type: 'divider' },
-          {
-            id: 'close',
-            label: 'Close Query',
-            variant: 'destructive',
-            onClick: () => setCloseTarget(row),
-          },
-        ];
-
-        return (
-          <HStack gap={1} hAlign="end" vAlign="center" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              label={row.status === 'Answered' ? 'Edit FAQ' : 'Answer'}
-              onClick={() => openAnswerDialog(row)}
-            />
-            <MoreMenu
-              size="sm"
-              variant="ghost"
-              alignment="end"
-              label="More actions"
-              items={moreItems}
-            />
-          </HStack>
-        );
-      },
+      renderCell: (row) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => setDetailTarget(row)}
+        />
+      ),
     },
   ];
 
@@ -1201,7 +1162,7 @@ export function CustomerQueriesSection({
                       />
                       <Button
                         size="sm"
-                        variant="secondary"
+                        variant="destructive"
                         label="Close Inquiry"
                         onClick={() => setCloseTarget(detailTarget)}
                       />

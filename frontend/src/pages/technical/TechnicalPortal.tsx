@@ -13,11 +13,9 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { RoutePath, useRouter } from '../../router/router';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
-import { TechnicalAssessmentsSection } from './TechnicalAssessmentsSection';
-import { TechnicalConnectionsSection } from './TechnicalConnectionsSection';
 import { TechnicalEquipmentSection } from './TechnicalEquipmentSection';
 import { TechnicalLifecycleSection } from './TechnicalLifecycleSection';
-import { TechnicalOrdersSection } from './TechnicalOrdersSection';
+import { TechnicalWorkQueueSection } from './TechnicalWorkQueueSection';
 import { TECHNICAL_SECTION_META, type TechnicalSection } from './technicalTypes';
 
 export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX.Element {
@@ -79,17 +77,32 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
 
     switch (section) {
       case 'assessments':
-        return <TechnicalAssessmentsSection key="assessments" {...sharedProps} />;
+        return (
+          <TechnicalWorkQueueSection
+            key="work-queue"
+            initialFilter="ALL"
+            {...sharedProps}
+          />
+        );
       case 'connections':
-        return <TechnicalConnectionsSection key="connections" {...sharedProps} />;
+        return (
+          <TechnicalWorkQueueSection
+            key="work-queue"
+            initialFilter="installation"
+            onStageFilterChange={(next) => {
+              if (next !== 'installation') {
+                navigate(RoutePath.TECHNICAL_ASSESSMENTS);
+              }
+            }}
+            {...sharedProps}
+          />
+        );
       case 'equipment':
         return <TechnicalEquipmentSection key="equipment" {...sharedProps} />;
       case 'lifecycle':
-        return <TechnicalLifecycleSection key="lifecycle" {...sharedProps} />;
+        return <TechnicalLifecycleSection key="lifecycle" roleMode="technical" hidePricing {...sharedProps} />;
       case 'plan-changes':
-        return <PlanChangesSection key="plan-changes" roleMode="technical" {...sharedProps} />;
-      case 'orders':
-        return <TechnicalOrdersSection key="orders" {...sharedProps} />;
+        return <PlanChangesSection key="plan-changes" roleMode="technical" hidePricing {...sharedProps} />;
     }
   };
 
@@ -119,35 +132,20 @@ export function TechnicalPortal({ section }: { section: TechnicalSection }): JSX
         </HStack>
       </Card>
 
-      {(section === 'assessments' || section === 'orders') && (
+      {section !== 'equipment' && (
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <SegmentedControl
-            label="Technical orders and feasibility view"
-            value={section}
-            onChange={(val) =>
-              navigate(val === 'orders' ? RoutePath.TECHNICAL_ORDERS : RoutePath.TECHNICAL_ASSESSMENTS)
-            }
-          >
-            <SegmentedControlItem value="assessments" label="Step 4 · Field Surveys" />
-            <SegmentedControlItem value="orders" label="All Orders & Search" />
-          </SegmentedControl>
-        </HStack>
-      )}
-
-      {(section === 'connections' || section === 'lifecycle' || section === 'plan-changes') && (
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <SegmentedControl
-            label="Technical connection management view"
-            value={section}
+            label="Technical field operations view"
+            value={section === 'connections' ? 'assessments' : section}
             onChange={(val) => {
               if (val === 'lifecycle') navigate(RoutePath.TECHNICAL_LIFECYCLE);
               else if (val === 'plan-changes') navigate(RoutePath.TECHNICAL_PLAN_CHANGES);
-              else navigate(RoutePath.TECHNICAL_CONNECTIONS);
+              else navigate(RoutePath.TECHNICAL_ASSESSMENTS);
             }}
           >
-            <SegmentedControlItem value="connections" label="Step 7 · Installations" />
-            <SegmentedControlItem value="lifecycle" label="Active Lifecycle" />
-            <SegmentedControlItem value="plan-changes" label="Plan Change Reviews" />
+            <SegmentedControlItem value="assessments" label="Work Queue" />
+            <SegmentedControlItem value="lifecycle" label="Connections" />
+            <SegmentedControlItem value="plan-changes" label="Plan Changes" />
           </SegmentedControl>
         </HStack>
       )}

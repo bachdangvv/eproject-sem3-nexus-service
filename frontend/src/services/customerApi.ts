@@ -7,7 +7,6 @@ import type {
   ChangeCustomerPasswordInput,
   ConnectionLifecycleView,
   CreatedFeedbackView,
-  CustomerPaymentInput,
   CustomerProfileInput,
   CustomerProfileView,
   CustomerQueryView,
@@ -15,12 +14,12 @@ import type {
   FeedbackInput,
   OrderDetailView,
   OrderView,
+  PayPalCaptureView,
+  PayPalOrderView,
   PlanChangeRequestInput,
   PlanChangeRequestView,
 } from '../types/nexus';
 import { apiRequest, normalizeOptionalString } from './apiClient';
-import { getSession } from './authApi';
-import { withPaymentOperation } from './paymentRetry';
 
 export function getProfile(): Promise<CustomerProfileView> {
   return apiRequest<CustomerProfileView>('/customer/profile');
@@ -86,14 +85,30 @@ export function getBilling(): Promise<BillingView[]> {
   return apiRequest<BillingView[]>('/customer/billing');
 }
 
-export async function payBillingOnline(
+export function createPayPalOrder(
   accountId: string,
-  input?: CustomerPaymentInput,
-): Promise<BillingView> {
-  const path = `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/payments`;
-  const session = await getSession();
-  return withPaymentOperation(`${session.username}:${path}`, input, body =>
-    apiRequest<BillingView>(path, { method: 'POST', body: JSON.stringify(body) }));
+  invoiceId?: number | null,
+): Promise<PayPalOrderView> {
+  const path = `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/paypal/orders`;
+  return apiRequest<PayPalOrderView>(path, {
+    method: 'POST',
+    body: JSON.stringify(invoiceId != null ? { invoiceId } : {}),
+  });
+}
+
+export function capturePayPalOrder(
+  accountId: string,
+  payPalOrderId: string,
+  invoiceId?: number | null,
+): Promise<PayPalCaptureView> {
+  const path = `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/paypal/capture`;
+  return apiRequest<PayPalCaptureView>(path, {
+    method: 'POST',
+    body: JSON.stringify({
+      payPalOrderId: payPalOrderId.trim(),
+      invoiceId: invoiceId ?? null,
+    }),
+  });
 }
 
 export function getPlanChanges(): Promise<PlanChangeRequestView[]> {

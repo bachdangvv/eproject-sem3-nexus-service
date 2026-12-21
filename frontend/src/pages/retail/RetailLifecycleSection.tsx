@@ -2,6 +2,7 @@
  * Retail read-only connection lifecycle tracker and termination refund inspection section.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
@@ -12,8 +13,9 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Step, Stepper } from '@astryxdesign/core/Stepper';
@@ -35,11 +37,15 @@ import { TablePaginationFooter } from '../../components/TablePagination';
 import { SECURITY_DEPOSIT_USD } from '../../data/tariffs';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { getCollectionTotalCount } from '../../services/apiClient';
-import { getConnections } from '../../services/operationsApi';
+import { getConnections, getLifecycleRequests } from '../../services/operationsApi';
 import type {
+  ConnectionLifecycleRequestView,
   ConnectionLifecycleView,
+  LifecycleRequestAction,
   ServiceTypeCode,
 } from '../../types/nexus';
+import { LifecycleRequestsPanel } from '../shared/LifecycleRequestsPanel';
+import { SubmitLifecycleRequestDialog } from '../shared/SubmitLifecycleRequestDialog';
 import type { RetailSectionProps } from './retailTypes';
 
 type ConnectionRow = ConnectionLifecycleView & Record<string, unknown>;
@@ -63,7 +69,10 @@ export function RetailLifecycleSection({
   onCountChange,
   onRefreshingChange,
 }: RetailSectionProps): JSX.Element {
+  const [subView, setSubView] = useState<'connections' | 'requests'>('connections');
+  const [localRefresh, setLocalRefresh] = useState(0);
   const [connections, setConnections] = useState<ConnectionLifecycleView[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<ConnectionLifecycleRequestView[]>([]);
   const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [serviceFilter, setServiceFilter] = useState<string>('ALL');
@@ -79,9 +88,15 @@ export function RetailLifecycleSection({
   // Timeline inspection drawer
   const [timelineTarget, setTimelineTarget] = useState<ConnectionLifecycleView | null>(null);
 
+  // Submit lifecycle request modal
+  const [requestConn, setRequestConn] = useState<ConnectionLifecycleView | null>(null);
+  const [requestAction, setRequestAction] = useState<LifecycleRequestAction | null>(null);
+
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
+  const lastRefreshTriggerRef = useRef(refreshTrigger);
+  const lastLocalRefreshRef = useRef(localRefresh);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -113,17 +128,21 @@ export function RetailLifecycleSection({
       setLoadError(null);
 
       try {
-        const data = await getConnections({
-          q: params.q.trim() || undefined,
-          status: params.status === 'ALL' ? undefined : params.status,
-          serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
-          fromDate: params.fromDate.trim() || undefined,
-          toDate: params.toDate.trim() || undefined,
-          pageSize: 500,
-        });
+        const [data, pendingData] = await Promise.all([
+          getConnections({
+            q: params.q.trim() || undefined,
+            status: params.status === 'ALL' ? undefined : params.status,
+            serviceType: params.serviceType === 'ALL' ? undefined : params.serviceType,
+            fromDate: params.fromDate.trim() || undefined,
+            toDate: params.toDate.trim() || undefined,
+            pageSize: 500,
+          }),
+          getLifecycleRequests({ status: 'Pending' }).catch(() => [] as ConnectionLifecycleRequestView[]),
+        ]);
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         const total = getCollectionTotalCount(data);
         setConnections(data);
+        setPendingRequests(pendingData);
         setServerTotal(total);
         onCountChange(total ?? data.length);
       } catch (err) {
@@ -141,7 +160,12 @@ export function RetailLifecycleSection({
   );
 
   useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
+    const isSilent =
+      hasLoadedOnceRef.current &&
+      (refreshTrigger !== lastRefreshTriggerRef.current ||
+        localRefresh !== lastLocalRefreshRef.current);
+    lastRefreshTriggerRef.current = refreshTrigger;
+    lastLocalRefreshRef.current = localRefresh;
     hasLoadedOnceRef.current = true;
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -156,7 +180,14 @@ export function RetailLifecycleSection({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, fetchConnections, fromDate, refreshTrigger, serviceFilter, statusFilter, toDate]);
+  }, [debouncedSearch, fetchConnections, fromDate, localRefresh, refreshTrigger, serviceFilter, statusFilter, toDate]);
+
+  const pendingByConnId = useMemo(
+    () => new Map(pendingRequests.map((req) => [req.connectionId, req])),
+    [pendingRequests],
+  );
+
+  const timelinePending = timelineTarget ? pendingByConnId.get(timelineTarget.id) ?? null : null;
 
   const filteredConnections = useMemo<ConnectionRow[]>(() => {
     return connections
@@ -171,20 +202,19 @@ export function RetailLifecycleSection({
   const columns: TableColumn<ConnectionRow>[] = [
     {
       key: 'accountId',
-      header: 'Account ID',
-      width: pixel(245),
-      renderCell: (row) => <CopyableId value={row.accountId} label="Account ID" />,
-    },
-    {
-      key: 'orderId',
-      header: 'Order Ref',
-      width: pixel(110),
-      renderCell: (row) => <Code>{`#${row.orderId}`}</Code>,
+      header: 'Account / Order',
+      width: pixel(215),
+      renderCell: (row) => (
+        <VStack gap={0.5} hAlign="start">
+          <CopyableId value={row.accountId} label="Account ID" />
+          <Text type="supporting" size="sm">{`Order #${row.orderId}`}</Text>
+        </VStack>
+      ),
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.5, { minWidth: 160 }),
+      width: proportional(1.1, { minWidth: 135 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.customerName}</Text>
@@ -195,7 +225,7 @@ export function RetailLifecycleSection({
     {
       key: 'plan',
       header: 'Plan & City',
-      width: proportional(1.4, { minWidth: 150 }),
+      width: proportional(1.2, { minWidth: 150 }),
       renderCell: (row) => (
         <VStack gap={1}>
           <Text type="body">{row.planName}</Text>
@@ -208,18 +238,30 @@ export function RetailLifecycleSection({
     },
     {
       key: 'status',
-      header: 'Lifecycle Status',
-      width: pixel(160),
+      header: 'Status',
+      width: pixel(135),
       renderCell: (row) => {
-        if (row.status === 'Active') return <StatusLabel variant="success" label="Active" />;
-        if (row.status === 'TemporarilyInactive') return <StatusLabel variant="warning" label="Suspended" />;
-        return <StatusLabel variant="error" label="Terminated" />;
+        const pending = pendingByConnId.get(row.id);
+        return (
+          <VStack gap={0.5} hAlign="start">
+            {row.status === 'Active' ? (
+              <StatusLabel variant="success" label="Active" />
+            ) : row.status === 'TemporarilyInactive' ? (
+              <StatusLabel variant="warning" label="Suspended" />
+            ) : (
+              <StatusLabel variant="error" label="Terminated" />
+            )}
+            {pending && (
+              <Token size="sm" color="orange" label={`Pending ${pending.action}`} />
+            )}
+          </VStack>
+        );
       },
     },
     {
       key: 'reason',
-      header: 'Reason / Status Details',
-      width: proportional(1.8, { minWidth: 180 }),
+      header: 'Details',
+      width: proportional(1.5, { minWidth: 170 }),
       renderCell: (row) => {
         if (row.status === 'TemporarilyInactive') {
           return (
@@ -259,14 +301,16 @@ export function RetailLifecycleSection({
     },
     {
       key: 'refund',
-      header: 'Deposit Refund',
-      width: pixel(150),
+      header: 'Refund',
+      width: pixel(120),
       renderCell: (row) => {
         if (row.status === 'PermanentlyInactive') {
           const amount = row.refundAmount !== null && row.refundAmount !== undefined ? row.refundAmount : 0;
           return (
-            <VStack gap={0.5}>
-              <Text weight="semibold">{formatUsd(amount)}</Text>
+            <VStack gap={0.5} hAlign="start">
+              <Text weight="semibold" hasTabularNumbers>
+                {formatUsd(amount)}
+              </Text>
               <Token
                 size="sm"
                 color={row.refundStatus === 'Pending' ? 'orange' : row.refundStatus === 'None' ? 'gray' : 'green'}
@@ -280,14 +324,14 @@ export function RetailLifecycleSection({
     },
     {
       key: 'timelineAction',
-      header: 'Overview',
-      width: pixel(165),
+      header: 'Actions',
+      width: pixel(104),
       align: 'end',
       renderCell: (row) => (
         <Button
           size="sm"
           variant="secondary"
-          label="View Timeline"
+          label="View"
           onClick={() => setTimelineTarget(row)}
         />
       ),
@@ -304,15 +348,42 @@ export function RetailLifecycleSection({
     <Card padding={5}>
       <VStack gap={4}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Retail connections view"
+            value={subView}
+            onChange={(val) => setSubView(val === 'requests' ? 'requests' : 'connections')}
+          >
+            <SegmentedControlItem value="connections" label="Connections" />
+            <SegmentedControlItem
+              value="requests"
+              label={
+                pendingRequests.length > 0
+                  ? `Requests (${pendingRequests.length})`
+                  : 'Requests'
+              }
+            />
+          </SegmentedControl>
+        </HStack>
+
+        {subView === 'requests' ? (
+          <LifecycleRequestsPanel
+            embedded
+            roleMode="retail"
+            refreshTrigger={refreshTrigger}
+            onMutated={() => setLocalRefresh((v) => v + 1)}
+          />
+        ) : (
+          <>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <HStack gap={2} vAlign="center" wrap="wrap">
             <TextInput
               type="search"
               label="Search connections"
               isLabelHidden
-              placeholder="Search Account ID, Order Code, customer, phone, city..."
+              placeholder="Search account, order, customer..."
               startIcon={<Icon icon="search" />}
               hasClear
-              width={320}
+              width={290}
               value={searchInput}
               onChange={(value) => {
                 setSearchInput(value);
@@ -333,26 +404,21 @@ export function RetailLifecycleSection({
               onClick={() => setShowFilters((v) => !v)}
             />
           </HStack>
-          <HStack gap={2} vAlign="center">
-            {(searchInput || activeFilterCount > 0) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                label="Reset filters"
-                onClick={() => {
-                  setSearchInput('');
-                  setDebouncedSearch('');
-                  setStatusFilter('ALL');
-                  setServiceFilter('ALL');
-                  setFromDate('');
-                  setToDate('');
-                }}
-              />
-            )}
-            <Text type="supporting" hasTabularNumbers>
-              {`Total: ${serverTotal ?? filteredConnections.length} connection${(serverTotal ?? filteredConnections.length) === 1 ? '' : 's'}`}
-            </Text>
-          </HStack>
+          {(searchInput || activeFilterCount > 0) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              label="Reset filters"
+              onClick={() => {
+                setSearchInput('');
+                setDebouncedSearch('');
+                setStatusFilter('ALL');
+                setServiceFilter('ALL');
+                setFromDate('');
+                setToDate('');
+              }}
+            />
+          )}
         </HStack>
 
         {showFilters && (
@@ -433,6 +499,8 @@ export function RetailLifecycleSection({
             />
           </VStack>
         )}
+          </>
+        )}
       </VStack>
 
       {/* Retail Timeline Overview Drawer */}
@@ -441,6 +509,7 @@ export function RetailLifecycleSection({
         onOpenChange={(open) => {
           if (!open) setTimelineTarget(null);
         }}
+        purpose="info"
         label={timelineTarget ? `Timeline · ${timelineTarget.accountId}` : 'Connection Timeline'}
         width={540}
       >
@@ -469,6 +538,16 @@ export function RetailLifecycleSection({
             <LayoutContent>
               {timelineTarget && (
                 <VStack gap={5}>
+                  {timelinePending && (
+                    <Banner
+                      status="warning"
+                      container="card"
+                      collapsible={false}
+                      title={`Pending ${timelinePending.action} Request #${timelinePending.id}`}
+                      description={`Awaiting Tech Lead / Admin approval. Requested by ${timelinePending.requestedByName || 'Staff'}${timelinePending.reason ? ` — "${timelinePending.reason}"` : ''}.`}
+                    />
+                  )}
+
                   {/* Stepper Timeline Overview */}
                   <Card padding={4} variant="muted">
                     <Stepper
@@ -607,8 +686,79 @@ export function RetailLifecycleSection({
               )}
             </LayoutContent>
           }
+          footer={
+            <LayoutFooter hasDivider>
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                <HStack gap={2} vAlign="center">
+                  {!timelinePending && timelineTarget?.status === 'Active' && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        label="Request Suspend"
+                        onClick={() => {
+                          const target = timelineTarget;
+                          setTimelineTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Suspend');
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Request Terminate"
+                        onClick={() => {
+                          const target = timelineTarget;
+                          setTimelineTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Terminate');
+                        }}
+                      />
+                    </>
+                  )}
+                  {!timelinePending && timelineTarget?.status === 'TemporarilyInactive' && (
+                    <>
+                      <Button
+                        variant="primary"
+                        label="Request Reactivate"
+                        onClick={() => {
+                          const target = timelineTarget;
+                          setTimelineTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Reactivate');
+                        }}
+                      />
+                      <Button
+                        variant="destructive"
+                        label="Request Terminate"
+                        onClick={() => {
+                          const target = timelineTarget;
+                          setTimelineTarget(null);
+                          setRequestConn(target);
+                          setRequestAction('Terminate');
+                        }}
+                      />
+                    </>
+                  )}
+                </HStack>
+                <Button
+                  variant="secondary"
+                  label="Close"
+                  onClick={() => setTimelineTarget(null)}
+                />
+              </HStack>
+            </LayoutFooter>
+          }
         />
       </Drawer>
+
+      <SubmitLifecycleRequestDialog
+        connection={requestConn}
+        action={requestAction}
+        onClose={() => {
+          setRequestConn(null);
+          setRequestAction(null);
+        }}
+        onSubmitted={() => setLocalRefresh((v) => v + 1)}
+      />
     </Card>
   );
 }

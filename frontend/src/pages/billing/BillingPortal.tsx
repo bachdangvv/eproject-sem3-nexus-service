@@ -16,7 +16,6 @@ import { ServerTruncationBanner, StatusLabel } from '../../components/StatusView
 import { BillingRegistrySection } from './BillingRegistrySection';
 import { BillingConfirmationsSection } from './BillingConfirmationsSection';
 import { DepositsSection, needsDepositAction } from '../shared/DepositsSection';
-import { AdvancesSection } from '../shared/AdvancesSection';
 import { BILLING_SECTION_META, type BillingSection } from './billingTypes';
 
 export function BillingPortal({
@@ -27,14 +26,12 @@ export function BillingPortal({
   const { navigate } = useRouter();
   const [prevSection, setPrevSection] = useState<BillingSection>(section);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const [creditRefresh, setCreditRefresh] = useState(0);
   const [itemCount, setItemCount] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [records, setRecords] = useState<BillingView[]>([]);
   const [recordsServerTotal, setRecordsServerTotal] = useState<number | null>(null);
   const [depositRecords, setDepositRecords] = useState<DepositView[]>([]);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [citiesByCode, setCitiesByCode] = useState<Record<string, string>>({});
 
   const activeSectionRef = useRef<BillingSection>(section);
@@ -76,15 +73,26 @@ export function BillingPortal({
 
   useEffect(() => {
     let cancelled = false;
+    const isManualAccountsRefresh = refreshTrigger > 0 && activeSectionRef.current === 'accounts';
     void Promise.resolve()
-      .then(() => getBillingAccounts())
+      .then(() => {
+        if (!cancelled && isMountedRef.current && isManualAccountsRefresh) {
+          setIsRefreshing(true);
+        }
+        return getBillingAccounts();
+      })
       .then((data) => {
         if (!cancelled && isMountedRef.current) {
           setRecords(data);
           setRecordsServerTotal(getCollectionTotalCount(data));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled && isMountedRef.current && isManualAccountsRefresh) {
+          setIsRefreshing(false);
+        }
+      });
 
     void Promise.resolve()
       .then(() => apiRequest<DepositView[]>('/deposits'))
@@ -106,19 +114,16 @@ export function BillingPortal({
   );
   const depositSummaryText = useMemo(() => {
     const collectCount = pendingDeposits.filter(
-      (r) => !r.needsReconciliation && r.orderStatus === 'Feasible' && !r.accountId && r.remainingToCollect > 0,
+      (r) => r.orderStatus === 'Feasible' && !r.accountId && r.remainingToCollect > 0,
     ).length;
     const refundCount = pendingDeposits.filter((r) => r.refundableAmount > 0).length;
-    const reconcileCount = pendingDeposits.filter((r) => r.needsReconciliation).length;
     const parts: string[] = [];
     if (collectCount > 0) parts.push(`${collectCount} awaiting collection`);
     if (refundCount > 0) parts.push(`${refundCount} awaiting refund`);
-    if (reconcileCount > 0) parts.push(`${reconcileCount} need reconciliation`);
     return parts.join(' · ');
   }, [pendingDeposits]);
 
   const handleRecordUpsert = useCallback((record: BillingView) => {
-    setCreditRefresh(prev => prev + 1);
     setRecords((prev) => {
       const index = prev.findIndex((item) => item.accountId === record.accountId);
       if (index >= 0) {
@@ -130,26 +135,11 @@ export function BillingPortal({
     });
   }, []);
 
-  const handleBatchRefresh = useCallback((updatedRecords: BillingView[]) => {
-    setRecords((prev) => {
-      const map = new Map<string, BillingView>();
-      for (const item of updatedRecords) {
-        map.set(item.accountId, item);
-      }
-      return prev.map((item) => map.get(item.accountId) ?? item);
-    });
-  }, []);
-
   const sectionCallbacks = useMemo(
     () => ({
       onCountChange: (count: number | null) => {
         if (isMountedRef.current && activeSectionRef.current === section) {
           setItemCount(count);
-        }
-      },
-      onRefreshingChange: (refreshing: boolean) => {
-        if (isMountedRef.current && activeSectionRef.current === section) {
-          setIsRefreshing(refreshing);
         }
       },
     }),
@@ -164,14 +154,9 @@ export function BillingPortal({
 
   const sharedProps = {
     records,
-    selectedAccountId,
     citiesByCode,
-    refreshTrigger,
     onRecordUpsert: handleRecordUpsert,
-    onBatchRefresh: handleBatchRefresh,
-    onSelectAccount: setSelectedAccountId,
     onCountChange: sectionCallbacks.onCountChange,
-    onRefreshingChange: sectionCallbacks.onRefreshingChange,
   };
 
   const badgeLabel =
@@ -191,9 +176,7 @@ export function BillingPortal({
           </HStack>
 
           <HStack gap={2} vAlign="center">
-            {section !== 'advances' && (
-              <Badge variant="neutral" label={badgeLabel} />
-            )}
+            <Badge variant="neutral" label={badgeLabel} />
             <Button
               size="sm"
               variant="secondary"
@@ -206,7 +189,7 @@ export function BillingPortal({
         </HStack>
       </Card>
 
-      {(section === 'accounts' || section === 'payments') && pendingDeposits.length > 0 && (
+      {section === 'accounts' && pendingDeposits.length > 0 && (
         <Card variant="muted" padding={4}>
           <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
             <HStack gap={3} vAlign="center" wrap="wrap">
@@ -226,7 +209,7 @@ export function BillingPortal({
         </Card>
       )}
 
-      {(section === 'accounts' || section === 'payments') && (
+      {section === 'accounts' && (
         <>
           <ServerTruncationBanner
             shown={records.length}
@@ -235,7 +218,7 @@ export function BillingPortal({
           />
           <BillingRegistrySection
             key={section}
-            initialStatusFilter={section === 'payments' ? 'Unpaid' : 'ALL'}
+            initialStatusFilter="ALL"
             {...sharedProps}
           />
         </>
@@ -249,9 +232,6 @@ export function BillingPortal({
       )}
       {section === 'deposits' && (
         <DepositsSection role="Billing" refreshTrigger={refreshTrigger} onChanged={handleRefresh} />
-      )}
-      {section === 'advances' && (
-        <AdvancesSection role="Billing" refreshTrigger={refreshTrigger + creditRefresh} onChanged={handleRefresh} />
       )}
     </VStack>
   );

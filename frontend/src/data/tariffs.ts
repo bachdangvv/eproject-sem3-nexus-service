@@ -157,20 +157,6 @@ export function formatPlanPriceWithCycle(
   return `${formatUsd(price)}${formatPlanCycleSuffix(validityMonths)}`;
 }
 
-// Advance is an optional prepayment quote, never an additional service charge or unreceived credit.
-export function computeAdvanceQuote(perConnection: number | null | undefined, connectionCount: number) {
-  const configured = perConnection !== null && perConnection !== undefined;
-  const count = Math.max(1, Math.floor(connectionCount || 1));
-  const grossAmount = roundUsd((perConnection ?? 0) * count);
-  const discountPercent = configured ? getBulkDiscountPercent(count) : 0;
-  const discountAmount = roundUsd(grossAmount * discountPercent / 100);
-  const quotedAmount = roundUsd(grossAmount - discountAmount);
-  return {
-    configured, grossAmount, discountPercent, discountAmount, quotedAmount,
-    status: !configured ? 'NotConfigured' : perConnection === 0 ? 'NotRequired' : quotedAmount === 0 ? 'Waived' : 'Quoted',
-  };
-}
-
 export function computeBillAmounts(params: {
   connectionType: ConnectionType;
   planRentalUsd: number;
@@ -180,7 +166,6 @@ export function computeBillAmounts(params: {
   equipmentReplacementUsd: number;
   previousArrearsUsd: number;
   adjustmentUsd?: number;
-  advancePerConnection?: number | null;
 }) {
   const qty = Math.max(1, Math.floor(params.connectionCount || 1));
   const discountPercent = params.includeSecurityDeposit ? getBulkDiscountPercent(qty) : 0;
@@ -224,7 +209,6 @@ export function computeBillAmounts(params: {
     serviceTaxUsd,
     serviceInvoiceTotalUsd,
     totalEstimatedUsd,
-    advanceQuote: computeAdvanceQuote(params.advancePerConnection, qty),
   };
 }
 

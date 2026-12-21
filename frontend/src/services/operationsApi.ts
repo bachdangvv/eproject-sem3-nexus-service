@@ -3,16 +3,18 @@
  * connection lifecycle transitions, document archival, and plan-change workflows.
  */
 import type {
+  ConnectionLifecycleRequestView,
   ConnectionLifecycleView,
   ConnectionQueryParams,
   CreatedFeedbackView,
-  CustomerDocumentInput,
   CustomerDocumentView,
   CustomerInput,
   CustomerPortalLoginView,
   CustomerView,
   DocumentQueryParams,
   FeedbackInput,
+  LifecycleRequestInput,
+  LifecycleRequestQueryParams,
   OrderDetailView,
   OrderQueryParams,
   OrderSearchParams,
@@ -22,7 +24,7 @@ import type {
   PlanChangeRequestView,
   RejectPlanChangeInput,
   RequestInput,
-  RequestView,
+  ReviewLifecycleRequestInput,
   SuspendConnectionInput,
   TerminateConnectionInput,
   UploadCustomerDocumentInput,
@@ -74,23 +76,6 @@ export function provisionCustomerPortalLogin(customerId: number): Promise<Custom
 
 export function resetCustomerPortalPassword(customerId: number): Promise<CustomerPortalLoginView> {
   return apiRequest<CustomerPortalLoginView>(`/customers/${customerId}/portal-login/reset-password`, {
-    method: 'POST',
-  });
-}
-
-export function getRequests(): Promise<RequestView[]> {
-  return apiRequest<RequestView[]>('/requests');
-}
-
-export function createRequest(input: RequestInput): Promise<RequestView> {
-  return apiRequest<RequestView>('/requests', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function confirmRequest(id: number): Promise<OrderView> {
-  return apiRequest<OrderView>(`/requests/${id}/confirm`, {
     method: 'POST',
   });
 }
@@ -258,20 +243,6 @@ export function getDocuments(params?: DocumentQueryParams): Promise<CustomerDocu
   return apiRequest<CustomerDocumentView[]>(`/documents${qs ? `?${qs}` : ''}`);
 }
 
-export function recordDocument(input: CustomerDocumentInput): Promise<CustomerDocumentView> {
-  return apiRequest<CustomerDocumentView>('/documents', {
-    method: 'POST',
-    body: JSON.stringify({
-      customerId: input.customerId,
-      documentType: input.documentType,
-      title: input.title.trim(),
-      filePathOrUrl: input.filePathOrUrl.trim(),
-      year: input.year,
-      cityCode: input.cityCode.trim(),
-    }),
-  });
-}
-
 export function uploadDocument(input: UploadCustomerDocumentInput): Promise<CustomerDocumentView> {
   const form = new FormData();
   form.append('customerId', String(input.customerId));
@@ -326,6 +297,60 @@ export function rejectPlanChange(
   input?: RejectPlanChangeInput,
 ): Promise<PlanChangeRequestView> {
   return apiRequest<PlanChangeRequestView>(`/plan-changes/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({
+      note: normalizeOptionalString(input?.note),
+    }),
+  });
+}
+
+export function getLifecycleRequests(
+  params?: LifecycleRequestQueryParams,
+): Promise<ConnectionLifecycleRequestView[]> {
+  const search = new URLSearchParams();
+  if (params?.status && params.status !== 'ALL' && params.status.trim()) {
+    search.set('status', params.status.trim());
+  }
+  if (params?.action && params.action !== 'ALL' && params.action.trim()) {
+    search.set('action', params.action.trim());
+  }
+  if (params?.connectionId !== undefined && params.connectionId > 0) {
+    search.set('connectionId', String(params.connectionId));
+  }
+  const qs = search.toString();
+  return apiRequest<ConnectionLifecycleRequestView[]>(`/lifecycle-requests${qs ? `?${qs}` : ''}`);
+}
+
+export function submitLifecycleRequest(
+  input: LifecycleRequestInput,
+): Promise<ConnectionLifecycleRequestView> {
+  return apiRequest<ConnectionLifecycleRequestView>('/lifecycle-requests', {
+    method: 'POST',
+    body: JSON.stringify({
+      connectionId: input.connectionId,
+      action: input.action,
+      reason: normalizeOptionalString(input.reason),
+    }),
+  });
+}
+
+export function approveLifecycleRequest(
+  id: number,
+  input?: ReviewLifecycleRequestInput,
+): Promise<ConnectionLifecycleRequestView> {
+  return apiRequest<ConnectionLifecycleRequestView>(`/lifecycle-requests/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({
+      note: normalizeOptionalString(input?.note),
+    }),
+  });
+}
+
+export function rejectLifecycleRequest(
+  id: number,
+  input?: ReviewLifecycleRequestInput,
+): Promise<ConnectionLifecycleRequestView> {
+  return apiRequest<ConnectionLifecycleRequestView>(`/lifecycle-requests/${id}/reject`, {
     method: 'POST',
     body: JSON.stringify({
       note: normalizeOptionalString(input?.note),

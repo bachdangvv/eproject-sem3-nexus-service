@@ -2,7 +2,7 @@
 /**
  * Shared status pills, copyable identifiers, order detail drawer, and error/offline banners.
  */
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -18,6 +18,7 @@ import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Section } from '@astryxdesign/core/Section';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
@@ -71,7 +72,7 @@ export function formatUsd(value: number): string {
   return USD_FORMATTER.format(rounded);
 }
 
-// Invoice paidAt marks full settlement; partial cash and advance payments have their own timestamps.
+// Invoice paidAt marks full settlement; individual payments have their own timestamps.
 export function lastPaymentAt(record: Pick<BillingView, 'paidAt' | 'payments'>): string | null {
   return (record.payments ?? []).reduce<string | null>((latest, payment) =>
     !latest || Date.parse(payment.paidAt) > Date.parse(latest) ? payment.paidAt : latest,
@@ -195,8 +196,9 @@ export function formatOrderStatusLabel(status: OrderStatus | string): string {
   }
 }
 
-export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
-  const label = formatOrderStatusLabel(status);
+function getOrderStatusVariant(
+  status: OrderStatus | string,
+): 'success' | 'warning' | 'error' | 'accent' | 'neutral' {
   switch (status) {
     case 'Pending':
     case 'PendingInitialBilling':
@@ -204,29 +206,61 @@ export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
     case 'PendingFinalBilling':
     case 'InstallationSubmitted':
     case 'TemporarilyInactive':
-      return <StatusLabel variant="warning" label={label} />;
+      return 'warning';
     case 'SurveyPending':
     case 'ReadyForInstallation':
     case 'Feasible':
-      return <StatusLabel variant="accent" label={label} />;
+      return 'accent';
     case 'NotFeasible':
     case 'PermanentlyInactive':
-      return <StatusLabel variant="error" label={label} />;
+      return 'error';
     case 'Connected':
     case 'Active':
     case 'ACTIVE':
-      return <StatusLabel variant="success" label={label} />;
+      return 'success';
     default:
-      return <StatusLabel variant="neutral" label={label} />;
+      return 'neutral';
   }
+}
+
+function resolveTimelineEventDisplay(
+  status: OrderStatus | string,
+  note?: string | null,
+): {
+  label: string;
+  variant: 'success' | 'warning' | 'error' | 'accent' | 'neutral';
+} {
+  if (status === 'Connected' && note) {
+    const lower = note.toLowerCase();
+    if (lower.includes('suspended connection')) {
+      return { label: 'Connection Suspended', variant: 'warning' };
+    }
+    if (lower.includes('reactivated connection')) {
+      return { label: 'Connection Reactivated', variant: 'success' };
+    }
+    if (lower.includes('terminated connection')) {
+      return { label: 'Connection Terminated', variant: 'error' };
+    }
+    if (lower.includes('approved plan change')) {
+      return { label: 'Plan Changed', variant: 'accent' };
+    }
+  }
+  return {
+    label: formatOrderStatusLabel(status),
+    variant: getOrderStatusVariant(status),
+  };
+}
+
+export function OrderStatusPill({ status }: { status: OrderStatus | string }) {
+  return (
+    <StatusLabel variant={getOrderStatusVariant(status)} label={formatOrderStatusLabel(status)} />
+  );
 }
 
 export function BillingStatusPill({ status }: { status: BillingStatus }) {
   switch (status) {
     case 'Paid':
       return <StatusLabel variant="success" label="Paid" />;
-    case 'PartiallyPaid':
-      return <StatusLabel variant="warning" label="Partially Paid" />;
     case 'Unpaid':
       return <StatusLabel variant="error" label="Unpaid" />;
     case 'NotBilled':
@@ -321,6 +355,15 @@ const DRAWER_RATING_OPTIONS = [
   { value: '1', label: '1 — Needs Improvement' },
 ];
 
+export interface OrderWorkflowSummaryData {
+  requestedProductName?: string | null;
+  depositCollected: number;
+  depositRequired: number;
+  depositStatus: string;
+  additionalChargePaid: number;
+  additionalChargeTotal: number;
+}
+
 export function OrderDetailDrawer({
   detail,
   isOpen,
@@ -332,6 +375,9 @@ export function OrderDetailDrawer({
   feedbackError = null,
   onDismissFeedbackError,
   isSuspended = false,
+  workflowSummary = null,
+  reportsCount = 0,
+  reportsTabContent = null,
 }: {
   detail: OrderDetailView | null;
   isOpen: boolean;
@@ -343,20 +389,28 @@ export function OrderDetailDrawer({
   feedbackError?: string | null;
   onDismissFeedbackError?: () => void;
   isSuspended?: boolean;
+  workflowSummary?: OrderWorkflowSummaryData | null;
+  reportsCount?: number;
+  reportsTabContent?: ReactNode;
 }) {
   const order = detail?.order ?? null;
   const req = order?.request ?? null;
 
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports'>('overview');
   const [drawerRating, setDrawerRating] = useState('5');
   const [drawerComment, setDrawerComment] = useState('');
   const [drawerCommentError, setDrawerCommentError] = useState<string | null>(null);
   const [prevOrderCode, setPrevOrderCode] = useState<string | null>(order?.code ?? null);
   if ((order?.code ?? null) !== prevOrderCode) {
     setPrevOrderCode(order?.code ?? null);
+    setActiveTab('overview');
     setDrawerRating('5');
     setDrawerComment('');
     setDrawerCommentError(null);
   }
+
+  const hasReportsTab = Boolean(reportsTabContent) && reportsCount > 0;
+  const resolvedTab = hasReportsTab ? activeTab : 'overview';
 
   const handleDrawerFeedbackSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -386,13 +440,13 @@ export function OrderDetailDrawer({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       label={order ? `Order ${order.code}` : 'Order Details'}
-      width={540}
+      width={620}
     >
       <Layout
         header={
           <DrawerHeader
             title={order ? `Order ${order.code}` : 'Order Details'}
-            subtitle={req ? SERVICE_TYPE_LABEL[req.type] : undefined}
+            subtitle={req ? `${req.planName} · ${SERVICE_TYPE_LABEL[req.type]}` : undefined}
             endContent={order ? <OrderStatusPill status={order.status} /> : undefined}
             onOpenChange={onOpenChange}
           />
@@ -402,192 +456,230 @@ export function OrderDetailDrawer({
             {isLoading ? (
               <VStack gap={3} hAlign="center" padding={6}>
                 <Spinner size="lg" label="Loading order details..." />
-                <Text type="supporting">Loading order history and feedback...</Text>
+                <Text type="supporting">Loading order history and details...</Text>
               </VStack>
             ) : error ? (
               <ApiErrorBanner title="Failed to load order details" error={error} />
             ) : detail && order && req ? (
-              <VStack gap={5}>
+              <VStack gap={4}>
                 <Card padding={4} variant="muted">
                   <OrderLifecycleStepper status={order.status} />
                 </Card>
 
-                <MetadataList columns={2} title={<Heading level={4}>Order Summary</Heading>}>
-                  <MetadataListItem label="Order ID (11-char)">
-                    <CopyableId value={order.code} label="Order ID" />
-                  </MetadataListItem>
-                  <MetadataListItem label="Account ID (16-char)">
-                    {order.accountId ? (
-                      <CopyableId value={order.accountId} label="Account ID" />
-                    ) : (
-                      <Text type="supporting">Pending activation</Text>
-                    )}
-                  </MetadataListItem>
-                  <MetadataListItem label="Customer">{req.customerName}</MetadataListItem>
-                  <MetadataListItem label="Service Plan">
-                    {req.planName} ({formatUsd(req.price)})
-                  </MetadataListItem>
-                  <MetadataListItem label="City Territory">City {req.cityCode}</MetadataListItem>
-                  <MetadataListItem label="Request ID">#{order.requestId}</MetadataListItem>
-                  <MetadataListItem label="Installation Address">{req.address}</MetadataListItem>
-                  <MetadataListItem label="Existing Nexus Landline">
-                    {req.hasNexusLandline ? 'Yes' : 'No'}
-                  </MetadataListItem>
-                  <MetadataListItem label="Order Created">
-                    <Timestamp value={order.createdAt} format="date_time" />
-                  </MetadataListItem>
-                  <MetadataListItem label="Activated At">
-                    {order.activatedAt ? (
-                      <Timestamp value={order.activatedAt} format="date_time" />
-                    ) : (
-                      <Text type="supporting">Not yet connected</Text>
-                    )}
-                  </MetadataListItem>
-                </MetadataList>
-
-                <Divider />
-
-                <VStack gap={3}>
-                  <Heading level={4}>Technical & Status History</Heading>
-                  {detail.history.length > 0 ? (
-                    <List density="compact" hasDividers>
-                      {detail.history.map((evt, index) => (
-                        <ListItem
-                          key={`${evt.at}-${evt.status}-${index}`}
-                          label={formatOrderStatusLabel(evt.status)}
-                          description={
-                            <VStack gap={1}>
-                              <Text type="supporting">{evt.note || 'Status recorded'}</Text>
-                              {(evt.distanceOk != null ||
-                                evt.serverAvailable != null ||
-                                evt.landlineFeasible != null) && (
-                                <HStack gap={1.5} wrap="wrap">
-                                  {evt.distanceOk != null && (
-                                    <Token
-                                      size="sm"
-                                      color={evt.distanceOk ? 'green' : 'red'}
-                                      label={evt.distanceOk ? 'Distance: OK' : 'Distance: Failed'}
-                                    />
-                                  )}
-                                  {evt.serverAvailable != null && (
-                                    <Token
-                                      size="sm"
-                                      color={evt.serverAvailable ? 'green' : 'red'}
-                                      label={
-                                        evt.serverAvailable
-                                          ? 'Server: Available'
-                                          : 'Server: Unavailable'
-                                      }
-                                    />
-                                  )}
-                                  {evt.landlineFeasible != null && (
-                                    <Token
-                                      size="sm"
-                                      color={evt.landlineFeasible ? 'green' : 'red'}
-                                      label={
-                                        evt.landlineFeasible
-                                          ? 'Landline: Feasible'
-                                          : 'Landline: Not Feasible'
-                                      }
-                                    />
-                                  )}
-                                </HStack>
-                              )}
-                              <Text type="supporting">
-                                By {evt.actor} · <Timestamp value={evt.at} format="date_time" />
-                              </Text>
-                            </VStack>
-                          }
-                          startContent={<OrderStatusPill status={evt.status} />}
-                        />
-                      ))}
-                    </List>
-                  ) : (
-                    <EmptyState
-                      title="No status events recorded"
-                      description="Timeline entries will appear as the order progresses."
-                      icon={<Icon icon="info" />}
-                      isCompact
+                {hasReportsTab && (
+                  <SegmentedControl
+                    label="Order details section"
+                    value={resolvedTab}
+                    onChange={(val) => setActiveTab(val as 'overview' | 'reports')}
+                  >
+                    <SegmentedControlItem value="overview" label="Overview & Timeline" />
+                    <SegmentedControlItem
+                      value="reports"
+                      label={`Reports & Payments (${reportsCount})`}
                     />
-                  )}
-                </VStack>
-
-                {detail.feedback.length > 0 && (
-                  <>
-                    <Divider />
-                    <VStack gap={3}>
-                      <Heading level={4}>Customer Feedback</Heading>
-                      {detail.feedback.map((fb, index) => (
-                        <Section key={`${fb.createdAt}-${index}`} variant="muted" padding={4}>
-                          <VStack gap={2}>
-                            <HStack hAlign="between" vAlign="center">
-                              <Token color="green" label={`${fb.rating} / 5 Rating`} />
-                              <Text type="supporting">
-                                <Timestamp value={fb.createdAt} format="date_time" />
-                              </Text>
-                            </HStack>
-                            <Text type="body">{fb.comment}</Text>
-                          </VStack>
-                        </Section>
-                      ))}
-                    </VStack>
-                  </>
+                  </SegmentedControl>
                 )}
 
-                {onSubmitFeedback &&
-                  order.status === 'Connected' &&
-                  detail.feedback.length === 0 && (
-                    <>
-                      <Divider />
-                      <VStack gap={3}>
-                        <Heading level={4}>Submit Service Feedback</Heading>
-                        <ApiErrorBanner
-                          title="Feedback submission failed"
-                          error={feedbackError}
-                          onDismiss={onDismissFeedbackError}
-                        />
-                        <form onSubmit={(e) => void handleDrawerFeedbackSubmit(e)}>
-                          <FormLayout>
-                            <Selector
-                              label="Rating"
-                              isRequired
-                              isDisabled={isSuspended || feedbackSubmitting}
-                              options={DRAWER_RATING_OPTIONS}
-                              value={drawerRating}
-                              onChange={setDrawerRating}
-                            />
-                            <TextArea
-                              label="Comment"
-                              placeholder="Share installation quality or connection experience..."
-                              rows={3}
-                              maxLength={600}
-                              isRequired
-                              isDisabled={isSuspended || feedbackSubmitting}
-                              value={drawerComment}
-                              onChange={(val) => {
-                                setDrawerComment(val);
-                                setDrawerCommentError(null);
-                              }}
-                              status={
-                                drawerCommentError
-                                  ? { type: 'error', message: drawerCommentError }
-                                  : undefined
-                              }
-                            />
-                            <HStack hAlign="end">
-                              <Button
-                                type="submit"
-                                variant="primary"
-                                label="Submit Feedback"
-                                isLoading={feedbackSubmitting}
-                                isDisabled={isSuspended || feedbackSubmitting}
+                {resolvedTab === 'reports' && reportsTabContent ? (
+                  reportsTabContent
+                ) : (
+                  <VStack gap={4}>
+                    <MetadataList columns={2} title={<Heading level={4}>Order Summary</Heading>}>
+                      <MetadataListItem label="Order ID">
+                        <CopyableId value={order.code} label="Order ID" />
+                      </MetadataListItem>
+                      <MetadataListItem label="Account ID">
+                        {order.accountId ? (
+                          <CopyableId value={order.accountId} label="Account ID" />
+                        ) : (
+                          <Text type="supporting">Pending activation</Text>
+                        )}
+                      </MetadataListItem>
+                      <MetadataListItem label="Service Plan">
+                        {`${req.planName} (${formatUsd(req.price)})`}
+                      </MetadataListItem>
+                      <MetadataListItem label="Territory">City {req.cityCode}</MetadataListItem>
+                      <MetadataListItem label="Installation Address">{req.address}</MetadataListItem>
+                      {workflowSummary?.requestedProductName && (
+                        <MetadataListItem label="Equipment">
+                          {`${workflowSummary.requestedProductName} × ${req.connectionCount ?? 1}`}
+                        </MetadataListItem>
+                      )}
+                      {workflowSummary && (
+                        <MetadataListItem label="Security Deposit">
+                          {`${formatUsd(workflowSummary.depositCollected)} / ${formatUsd(workflowSummary.depositRequired)} (${workflowSummary.depositStatus})`}
+                        </MetadataListItem>
+                      )}
+                      {workflowSummary && workflowSummary.additionalChargeTotal > 0 && (
+                        <MetadataListItem label="Post-Survey Charges">
+                          {`${formatUsd(workflowSummary.additionalChargePaid)} / ${formatUsd(workflowSummary.additionalChargeTotal)}`}
+                        </MetadataListItem>
+                      )}
+                      {req.type === 'D' && (
+                        <MetadataListItem label="Existing Nexus Landline">
+                          {req.hasNexusLandline ? 'Yes' : 'No'}
+                        </MetadataListItem>
+                      )}
+                      <MetadataListItem label="Created">
+                        <Timestamp value={order.createdAt} format="date_time" />
+                      </MetadataListItem>
+                      {order.activatedAt && (
+                        <MetadataListItem label="Activated">
+                          <Timestamp value={order.activatedAt} format="date_time" />
+                        </MetadataListItem>
+                      )}
+                    </MetadataList>
+
+                    <Divider />
+
+                    <VStack gap={3}>
+                      <Heading level={4}>Timeline</Heading>
+                      {detail.history.length > 0 ? (
+                        <List density="compact" hasDividers>
+                          {detail.history.map((evt, index) => {
+                            const display = resolveTimelineEventDisplay(evt.status, evt.note);
+                            return (
+                              <ListItem
+                                key={`${evt.at}-${evt.status}-${index}`}
+                                label={display.label}
+                                description={
+                                  <VStack gap={1}>
+                                    <Text type="supporting">{evt.note || 'Status recorded'}</Text>
+                                    {(evt.distanceOk != null ||
+                                      evt.serverAvailable != null ||
+                                      evt.landlineFeasible != null) && (
+                                      <HStack gap={1.5} wrap="wrap">
+                                        {evt.distanceOk != null && (
+                                          <Token
+                                            size="sm"
+                                            color={evt.distanceOk ? 'green' : 'red'}
+                                            label={evt.distanceOk ? 'Distance: OK' : 'Distance: Failed'}
+                                          />
+                                        )}
+                                        {evt.serverAvailable != null && (
+                                          <Token
+                                            size="sm"
+                                            color={evt.serverAvailable ? 'green' : 'red'}
+                                            label={
+                                              evt.serverAvailable
+                                                ? 'Server: Available'
+                                                : 'Server: Unavailable'
+                                            }
+                                          />
+                                        )}
+                                        {evt.landlineFeasible != null && (
+                                          <Token
+                                            size="sm"
+                                            color={evt.landlineFeasible ? 'green' : 'red'}
+                                            label={
+                                              evt.landlineFeasible
+                                                ? 'Landline: Feasible'
+                                                : 'Landline: Not Feasible'
+                                            }
+                                          />
+                                        )}
+                                      </HStack>
+                                    )}
+                                    <Text type="supporting">
+                                      By {evt.actor} · <Timestamp value={evt.at} format="date_time" />
+                                    </Text>
+                                  </VStack>
+                                }
+                                startContent={
+                                  <StatusDot variant={display.variant} label={display.label} />
+                                }
                               />
-                            </HStack>
-                          </FormLayout>
-                        </form>
-                      </VStack>
-                    </>
-                  )}
+                            );
+                          })}
+                        </List>
+                      ) : (
+                        <EmptyState
+                          title="No status events recorded"
+                          description="Timeline entries will appear as the order progresses."
+                          icon={<Icon icon="info" />}
+                          isCompact
+                        />
+                      )}
+                    </VStack>
+
+                    {detail.feedback.length > 0 && (
+                      <>
+                        <Divider />
+                        <VStack gap={3}>
+                          <Heading level={4}>Customer Feedback</Heading>
+                          {detail.feedback.map((fb, index) => (
+                            <Section key={`${fb.createdAt}-${index}`} variant="muted" padding={4}>
+                              <VStack gap={2}>
+                                <HStack hAlign="between" vAlign="center">
+                                  <Token color="green" label={`${fb.rating} / 5 Rating`} />
+                                  <Text type="supporting">
+                                    <Timestamp value={fb.createdAt} format="date_time" />
+                                  </Text>
+                                </HStack>
+                                <Text type="body">{fb.comment}</Text>
+                              </VStack>
+                            </Section>
+                          ))}
+                        </VStack>
+                      </>
+                    )}
+
+                    {onSubmitFeedback &&
+                      order.status === 'Connected' &&
+                      detail.feedback.length === 0 && (
+                        <>
+                          <Divider />
+                          <VStack gap={3}>
+                            <Heading level={4}>Submit Service Feedback</Heading>
+                            <ApiErrorBanner
+                              title="Feedback submission failed"
+                              error={feedbackError}
+                              onDismiss={onDismissFeedbackError}
+                            />
+                            <form onSubmit={(e) => void handleDrawerFeedbackSubmit(e)}>
+                              <FormLayout>
+                                <Selector
+                                  label="Rating"
+                                  isRequired
+                                  isDisabled={isSuspended || feedbackSubmitting}
+                                  options={DRAWER_RATING_OPTIONS}
+                                  value={drawerRating}
+                                  onChange={setDrawerRating}
+                                />
+                                <TextArea
+                                  label="Comment"
+                                  placeholder="Share installation quality or connection experience..."
+                                  rows={3}
+                                  maxLength={600}
+                                  isRequired
+                                  isDisabled={isSuspended || feedbackSubmitting}
+                                  value={drawerComment}
+                                  onChange={(val) => {
+                                    setDrawerComment(val);
+                                    setDrawerCommentError(null);
+                                  }}
+                                  status={
+                                    drawerCommentError
+                                      ? { type: 'error', message: drawerCommentError }
+                                      : undefined
+                                  }
+                                />
+                                <HStack hAlign="end">
+                                  <Button
+                                    type="submit"
+                                    variant="primary"
+                                    label="Submit Feedback"
+                                    isLoading={feedbackSubmitting}
+                                    isDisabled={isSuspended || feedbackSubmitting}
+                                  />
+                                </HStack>
+                              </FormLayout>
+                            </form>
+                          </VStack>
+                        </>
+                      )}
+                  </VStack>
+                )}
               </VStack>
             ) : (
               <EmptyState

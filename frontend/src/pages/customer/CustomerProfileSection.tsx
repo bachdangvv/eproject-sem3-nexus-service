@@ -7,6 +7,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Code } from '@astryxdesign/core/Code';
+import { Divider } from '@astryxdesign/core/Divider';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -14,6 +15,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
@@ -79,6 +81,7 @@ export function CustomerProfileSection({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editTab, setEditTab] = useState<'details' | 'password'>('details');
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -125,7 +128,7 @@ export function CustomerProfileSection({
         setProfile(profileData);
         setCities(cityList);
         populateForm(profileData);
-        onCountChange(1);
+        onCountChange(null);
       } catch (err) {
         if (!isMountedRef.current || seq !== seqRef.current) return;
         setLoadError(extractErrorMessage(err, 'Failed to load subscriber profile.'));
@@ -214,8 +217,9 @@ export function CustomerProfileSection({
       if (!isMountedRef.current) return;
       setProfile(updated);
       populateForm(updated);
+      await refreshSession().catch(() => {});
+      if (!isMountedRef.current) return;
       setIsEditOpen(false);
-      await refreshSession();
       toast({ body: 'Subscriber profile updated.' });
     } catch (err) {
       if (!isMountedRef.current) return;
@@ -242,10 +246,16 @@ export function CustomerProfileSection({
     }
   };
 
-  const openEditDrawer = () => {
+  const openEditDrawer = (initialTab: 'details' | 'password' = 'details') => {
     if (!profile) return;
     populateForm(profile);
     setSaveError(null);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setPasswordFieldErrors({});
+    setPasswordError(null);
+    setEditTab(initialTab);
     setIsEditOpen(true);
   };
 
@@ -277,6 +287,7 @@ export function CustomerProfileSection({
       setConfirmNewPassword('');
       setPasswordFieldErrors({});
       setPasswordError(null);
+      setIsEditOpen(false);
       toast({ body: 'Password updated successfully.' });
     } catch (err) {
       if (!isMountedRef.current) return;
@@ -303,372 +314,403 @@ export function CustomerProfileSection({
 
   if (loading && !profile) {
     return (
-      <Card padding={6}>
-        <Center padding={6}>
-          <VStack gap={3} hAlign="center">
-            <Spinner size="lg" label="Loading subscriber profile..." />
-            <Text type="supporting">Loading account profile and territory data...</Text>
-          </VStack>
-        </Center>
-      </Card>
+      <Center axis="horizontal" width="100%">
+        <Card padding={6} width="100%" maxWidth={720}>
+          <Center padding={6}>
+            <VStack gap={3} hAlign="center">
+              <Spinner size="lg" label="Loading subscriber profile..." />
+              <Text type="supporting">Loading account profile and territory data...</Text>
+            </VStack>
+          </Center>
+        </Card>
+      </Center>
     );
   }
 
+  const showCorporateFields = Boolean(
+    profile &&
+      (profile.contactPerson ||
+        profile.taxId ||
+        (profile.customerType && profile.customerType !== 'Individual')),
+  );
+  const isDrawerBusy = saving || changingPassword;
+
   return (
-    <VStack gap={5}>
-      <ApiErrorBanner
-        title="Failed to load profile"
-        error={loadError}
-        onDismiss={() => setLoadError(null)}
-      />
-
-      {isSuspended && (
-        <Banner
-          status="warning"
-          container="card"
-          collapsible={false}
-          title="Account Suspended"
-          description="Your subscriber account is suspended. You can inspect your records in read-only mode, but profile edits, online payments, plan changes, queries, and feedback are blocked until an administrator reactivates your account."
+    <Center axis="horizontal" width="100%">
+      <VStack gap={4} width="100%" maxWidth={720}>
+        <ApiErrorBanner
+          title="Failed to load profile"
+          error={loadError}
+          onDismiss={() => setLoadError(null)}
         />
-      )}
 
-      {profile && (
-        <Card padding={5}>
-          <VStack gap={4}>
-            <Heading level={2}>Account Overview</Heading>
-            <MetadataList columns={2}>
-              <MetadataListItem label="Customer Code">
-                <CopyableId value={profile.code} label="Customer Code" />
-              </MetadataListItem>
-              <MetadataListItem label="Customer Status">
-                <CustomerStatusPill status={profile.status} />
-              </MetadataListItem>
-              <MetadataListItem label="Login Status">
-                <StatusLabel
-                  variant={profile.active ? 'success' : 'error'}
-                  label={profile.active ? 'Active' : 'Deactivated'}
-                />
-              </MetadataListItem>
-              <MetadataListItem label="Username">
-                <Code>{profile.username}</Code>
-              </MetadataListItem>
-            </MetadataList>
-          </VStack>
-        </Card>
-      )}
+        {isSuspended && (
+          <Banner
+            status="warning"
+            container="card"
+            collapsible={false}
+            title="Account Suspended"
+            description="Your subscriber account is suspended. You can inspect your records in read-only mode, but profile edits, online payments, plan changes, queries, and feedback are blocked until an administrator reactivates your account."
+          />
+        )}
 
-      {profile && (
-        <Card padding={5}>
-          <VStack gap={4}>
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-              <VStack gap={0.5}>
-                <Heading level={2}>Contact & Installation Details</Heading>
-                <Text type="supporting">
-                  Keep your installation address, phone, and billing contact details up to date.
-                </Text>
-              </VStack>
-              <Button
-                variant="secondary"
-                label="Edit Profile"
-                isDisabled={isSuspended || !profile}
-                onClick={openEditDrawer}
-              />
-            </HStack>
-
-            <MetadataList columns={2}>
-              <MetadataListItem label="Full Name or Organization">{profile.name}</MetadataListItem>
-              <MetadataListItem label="Phone">{profile.phone}</MetadataListItem>
-              <MetadataListItem label="Email">{profile.email || '—'}</MetadataListItem>
-              <MetadataListItem label="Territory City">{cityLabel}</MetadataListItem>
-              <MetadataListItem label="Installation Address">{profile.address}</MetadataListItem>
-              <MetadataListItem label="Customer Type">{profile.customerType || '—'}</MetadataListItem>
-              <MetadataListItem label="Contact Person">{profile.contactPerson || '—'}</MetadataListItem>
-              <MetadataListItem label="Tax ID">{profile.taxId || '—'}</MetadataListItem>
-            </MetadataList>
-          </VStack>
-        </Card>
-      )}
-
-      {profile && (
-        <Card padding={5}>
-          <VStack gap={4}>
-            <VStack gap={0.5}>
-              <Heading level={2}>Change Password</Heading>
-              <Text type="supporting">
-                Update your account password. Choose a strong password between 12 and 128 characters.
-              </Text>
-            </VStack>
-
-            <ApiErrorBanner
-              title="Could not change password"
-              error={passwordError}
-              onDismiss={() => setPasswordError(null)}
-            />
-
-            <form onSubmit={(e) => void handleChangePasswordSubmit(e)}>
-              <FormLayout>
-                <Grid columns={{ minWidth: 220, max: 3 }} gap={4}>
-                  <TextInput
-                    label="Current Password"
-                    htmlName="currentPassword"
-                    type="password"
-                    autoComplete="current-password"
-                    isRequired
-                    isDisabled={isSuspended || changingPassword}
-                    value={currentPassword}
-                    onChange={(val) => {
-                      setCurrentPassword(val);
-                      setPasswordFieldErrors((prev) => ({ ...prev, currentPassword: undefined }));
-                    }}
-                    status={
-                      passwordFieldErrors.currentPassword
-                        ? { type: 'error', message: passwordFieldErrors.currentPassword }
-                        : undefined
-                    }
-                  />
-                  <TextInput
-                    label="New Password"
-                    htmlName="newPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    description="12–128 characters, different from current password."
-                    isRequired
-                    isDisabled={isSuspended || changingPassword}
-                    value={newPassword}
-                    onChange={(val) => {
-                      setNewPassword(val);
-                      setPasswordFieldErrors((prev) => ({
-                        ...prev,
-                        newPassword: undefined,
-                        confirmNewPassword: undefined,
-                      }));
-                    }}
-                    status={
-                      passwordFieldErrors.newPassword
-                        ? { type: 'error', message: passwordFieldErrors.newPassword }
-                        : undefined
-                    }
-                  />
-                  <TextInput
-                    label="Confirm New Password"
-                    htmlName="confirmNewPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    isRequired
-                    isDisabled={isSuspended || changingPassword}
-                    value={confirmNewPassword}
-                    onChange={(val) => {
-                      setConfirmNewPassword(val);
-                      setPasswordFieldErrors((prev) => ({
-                        ...prev,
-                        confirmNewPassword: undefined,
-                      }));
-                    }}
-                    status={
-                      passwordFieldErrors.confirmNewPassword
-                        ? { type: 'error', message: passwordFieldErrors.confirmNewPassword }
-                        : undefined
-                    }
-                  />
-                </Grid>
-
-                <HStack hAlign="end">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    label="Update Password"
-                    isLoading={changingPassword}
-                    isDisabled={isSuspended || changingPassword}
-                  />
-                </HStack>
-              </FormLayout>
-            </form>
-          </VStack>
-        </Card>
-      )}
-
-      <Drawer
-        isOpen={isEditOpen}
-        onOpenChange={(open) => {
-          if (!saving) setIsEditOpen(open);
-        }}
-        side="end"
-        width={540}
-        purpose="form"
-        label="Edit Profile"
-      >
-        <Layout
-          header={
-            <DrawerHeader
-              title="Edit Profile"
-              subtitle="Update your installation address, phone, and contact preferences."
-              onOpenChange={(open) => {
-                if (!saving) setIsEditOpen(open);
-              }}
-            />
-          }
-          content={
-            <LayoutContent>
-              <VStack gap={4}>
-                <ApiErrorBanner
-                  title="Could not save profile"
-                  error={saveError}
-                  onDismiss={() => setSaveError(null)}
-                />
-
-                <form id="customer-profile-edit-form" onSubmit={(e) => void handleSubmit(e)}>
-                  <FormLayout>
-                    <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
-                      <TextInput
-                        label="Full Name or Organization"
-                        htmlName="name"
-                        isRequired
-                        isDisabled={isSuspended || saving}
-                        value={name}
-                        onChange={(val) => {
-                          setName(val);
-                          setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                        }}
-                        status={
-                          fieldErrors.name ? { type: 'error', message: fieldErrors.name } : undefined
-                        }
-                      />
-                      <TextInput
-                        label="Phone"
-                        htmlName="phone"
-                        type="tel"
-                        isRequired
-                        isDisabled={isSuspended || saving}
-                        value={phone}
-                        onChange={(val) => {
-                          setPhone(val);
-                          setFieldErrors((prev) => ({ ...prev, phone: undefined }));
-                        }}
-                        status={
-                          fieldErrors.phone ? { type: 'error', message: fieldErrors.phone } : undefined
-                        }
-                      />
-                      <TextInput
-                        label="Email"
-                        htmlName="email"
-                        type="email"
-                        isOptional
-                        isDisabled={isSuspended || saving}
-                        value={email}
-                        onChange={(val) => {
-                          setEmail(val);
-                          setFieldErrors((prev) => ({ ...prev, email: undefined }));
-                        }}
-                        status={
-                          fieldErrors.email ? { type: 'error', message: fieldErrors.email } : undefined
-                        }
-                      />
-                      <Selector
-                        label="Territory City"
-                        htmlName="cityCode"
-                        hasSearch
-                        isRequired
-                        isDisabled={isSuspended || saving}
-                        options={cityOptions}
-                        value={cityCode}
-                        onChange={(val) => {
-                          setCityCode(val);
-                          setFieldErrors((prev) => ({ ...prev, cityCode: undefined }));
-                        }}
-                        status={
-                          fieldErrors.cityCode
-                            ? { type: 'error', message: fieldErrors.cityCode }
-                            : undefined
-                        }
-                      />
-                    </Grid>
-
-                    <TextArea
-                      label="Installation Address"
-                      htmlName="address"
-                      rows={2}
-                      maxLength={240}
-                      isRequired
-                      isDisabled={isSuspended || saving}
-                      value={address}
-                      onChange={(val) => {
-                        setAddress(val);
-                        setFieldErrors((prev) => ({ ...prev, address: undefined }));
-                      }}
-                      status={
-                        fieldErrors.address ? { type: 'error', message: fieldErrors.address } : undefined
-                      }
+        {profile && (
+          <Card padding={5}>
+            <VStack gap={4}>
+              <HStack hAlign="between" vAlign="start" wrap="wrap" gap={3}>
+                <VStack gap={1.5}>
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Heading level={1}>{profile.name}</Heading>
+                    <CustomerStatusPill status={profile.status} />
+                  </HStack>
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <CopyableId value={profile.code} label="Customer Code" />
+                    <Code>{profile.username}</Code>
+                    <StatusLabel
+                      variant={profile.active ? 'success' : 'error'}
+                      label={profile.active ? 'Login Active' : 'Login Deactivated'}
                     />
+                  </HStack>
+                </VStack>
 
-                    <Grid columns={{ minWidth: 150, max: 3 }} gap={3}>
-                      <TextInput
-                        label="Customer Type"
-                        htmlName="customerType"
-                        description="Managed by Nexus Retail or Admin."
-                        isDisabled
-                        value={profile?.customerType || '—'}
-                        onChange={() => {}}
-                      />
-                      <TextInput
-                        label="Contact Person"
-                        htmlName="contactPerson"
-                        placeholder="Optional"
-                        isOptional
-                        isDisabled={isSuspended || saving}
-                        value={contactPerson}
-                        onChange={(val) => {
-                          setContactPerson(val);
-                          setFieldErrors((prev) => ({ ...prev, contactPerson: undefined }));
-                        }}
-                        status={
-                          fieldErrors.contactPerson
-                            ? { type: 'error', message: fieldErrors.contactPerson }
-                            : undefined
-                        }
-                      />
-                      <TextInput
-                        label="Tax ID"
-                        htmlName="taxId"
-                        placeholder="Optional"
-                        isOptional
-                        isDisabled={isSuspended || saving}
-                        value={taxId}
-                        onChange={(val) => {
-                          setTaxId(val);
-                          setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
-                        }}
-                        status={
-                          fieldErrors.taxId ? { type: 'error', message: fieldErrors.taxId } : undefined
-                        }
-                      />
-                    </Grid>
-                  </FormLayout>
-                </form>
-              </VStack>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
                 <Button
-                  variant="ghost"
-                  label="Cancel"
-                  isDisabled={saving}
-                  onClick={() => setIsEditOpen(false)}
-                />
-                <Button
-                  type="submit"
-                  form="customer-profile-edit-form"
+                  size="sm"
                   variant="primary"
-                  label="Save Changes"
-                  isLoading={saving}
-                  isDisabled={isSuspended || saving || !profile}
+                  label="Edit Profile"
+                  isDisabled={isSuspended || !profile}
+                  onClick={() => openEditDrawer('details')}
                 />
               </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Drawer>
-    </VStack>
+
+              <Divider />
+
+              <MetadataList columns={2}>
+                <MetadataListItem label="Phone">{profile.phone}</MetadataListItem>
+                <MetadataListItem label="Email">{profile.email || '—'}</MetadataListItem>
+                <MetadataListItem label="Territory City">{cityLabel}</MetadataListItem>
+                <MetadataListItem label="Customer Type">{profile.customerType || '—'}</MetadataListItem>
+                <MetadataListItem label="Installation Address">{profile.address}</MetadataListItem>
+                {showCorporateFields && (
+                  <>
+                    <MetadataListItem label="Contact Person">
+                      {profile.contactPerson || '—'}
+                    </MetadataListItem>
+                    <MetadataListItem label="Tax ID">{profile.taxId || '—'}</MetadataListItem>
+                  </>
+                )}
+              </MetadataList>
+            </VStack>
+          </Card>
+        )}
+
+        <Drawer
+          isOpen={isEditOpen}
+          onOpenChange={(open) => {
+            if (!isDrawerBusy) setIsEditOpen(open);
+          }}
+          side="end"
+          width={540}
+          purpose="form"
+          label="Edit Profile"
+        >
+          <Layout
+            header={
+              <DrawerHeader
+                title="Edit Profile"
+                subtitle={
+                  editTab === 'details'
+                    ? 'Update your installation address, phone, and contact preferences.'
+                    : 'Choose a strong password between 12 and 128 characters.'
+                }
+                onOpenChange={(open) => {
+                  if (!isDrawerBusy) setIsEditOpen(open);
+                }}
+              />
+            }
+            content={
+              <LayoutContent>
+                <VStack gap={4}>
+                  <SegmentedControl
+                    label="Edit profile section"
+                    value={editTab}
+                    onChange={(val) => {
+                      if (isDrawerBusy) return;
+                      setEditTab(val as 'details' | 'password');
+                    }}
+                  >
+                    <SegmentedControlItem value="details" label="Profile Details" />
+                    <SegmentedControlItem value="password" label="Change Password" />
+                  </SegmentedControl>
+
+                  {editTab === 'details' ? (
+                    <>
+                      <ApiErrorBanner
+                        title="Could not save profile"
+                        error={saveError}
+                        onDismiss={() => setSaveError(null)}
+                      />
+
+                      <form id="customer-profile-edit-form" onSubmit={(e) => void handleSubmit(e)}>
+                        <FormLayout>
+                          <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
+                            <TextInput
+                              label="Full Name or Organization"
+                              htmlName="name"
+                              isRequired
+                              isDisabled={isSuspended || saving}
+                              value={name}
+                              onChange={(val) => {
+                                setName(val);
+                                setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                              }}
+                              status={
+                                fieldErrors.name
+                                  ? { type: 'error', message: fieldErrors.name }
+                                  : undefined
+                              }
+                            />
+                            <TextInput
+                              label="Phone"
+                              htmlName="phone"
+                              type="tel"
+                              isRequired
+                              isDisabled={isSuspended || saving}
+                              value={phone}
+                              onChange={(val) => {
+                                setPhone(val);
+                                setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                              }}
+                              status={
+                                fieldErrors.phone
+                                  ? { type: 'error', message: fieldErrors.phone }
+                                  : undefined
+                              }
+                            />
+                            <TextInput
+                              label="Email"
+                              htmlName="email"
+                              type="email"
+                              isOptional
+                              isDisabled={isSuspended || saving}
+                              value={email}
+                              onChange={(val) => {
+                                setEmail(val);
+                                setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                              }}
+                              status={
+                                fieldErrors.email
+                                  ? { type: 'error', message: fieldErrors.email }
+                                  : undefined
+                              }
+                            />
+                            <Selector
+                              label="Territory City"
+                              htmlName="cityCode"
+                              hasSearch
+                              isRequired
+                              isDisabled={isSuspended || saving}
+                              options={cityOptions}
+                              value={cityCode}
+                              onChange={(val) => {
+                                setCityCode(val);
+                                setFieldErrors((prev) => ({ ...prev, cityCode: undefined }));
+                              }}
+                              status={
+                                fieldErrors.cityCode
+                                  ? { type: 'error', message: fieldErrors.cityCode }
+                                  : undefined
+                              }
+                            />
+                          </Grid>
+
+                          <TextArea
+                            label="Installation Address"
+                            htmlName="address"
+                            rows={2}
+                            maxLength={240}
+                            isRequired
+                            isDisabled={isSuspended || saving}
+                            value={address}
+                            onChange={(val) => {
+                              setAddress(val);
+                              setFieldErrors((prev) => ({ ...prev, address: undefined }));
+                            }}
+                            status={
+                              fieldErrors.address
+                                ? { type: 'error', message: fieldErrors.address }
+                                : undefined
+                            }
+                          />
+
+                          <Grid columns={{ minWidth: 150, max: 3 }} gap={3}>
+                            <TextInput
+                              label="Customer Type"
+                              htmlName="customerType"
+                              description="Managed by Nexus Retail or Admin."
+                              isDisabled
+                              value={profile?.customerType || '—'}
+                              onChange={() => {}}
+                            />
+                            <TextInput
+                              label="Contact Person"
+                              htmlName="contactPerson"
+                              placeholder="Optional"
+                              isOptional
+                              isDisabled={isSuspended || saving}
+                              value={contactPerson}
+                              onChange={(val) => {
+                                setContactPerson(val);
+                                setFieldErrors((prev) => ({ ...prev, contactPerson: undefined }));
+                              }}
+                              status={
+                                fieldErrors.contactPerson
+                                  ? { type: 'error', message: fieldErrors.contactPerson }
+                                  : undefined
+                              }
+                            />
+                            <TextInput
+                              label="Tax ID"
+                              htmlName="taxId"
+                              placeholder="Optional"
+                              isOptional
+                              isDisabled={isSuspended || saving}
+                              value={taxId}
+                              onChange={(val) => {
+                                setTaxId(val);
+                                setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
+                              }}
+                              status={
+                                fieldErrors.taxId
+                                  ? { type: 'error', message: fieldErrors.taxId }
+                                  : undefined
+                              }
+                            />
+                          </Grid>
+                        </FormLayout>
+                      </form>
+                    </>
+                  ) : (
+                    <>
+                      <ApiErrorBanner
+                        title="Could not change password"
+                        error={passwordError}
+                        onDismiss={() => setPasswordError(null)}
+                      />
+
+                      <form
+                        id="customer-password-edit-form"
+                        onSubmit={(e) => void handleChangePasswordSubmit(e)}
+                      >
+                        <FormLayout>
+                          <TextInput
+                            label="Current Password"
+                            htmlName="currentPassword"
+                            type="password"
+                            autoComplete="current-password"
+                            isRequired
+                            isDisabled={isSuspended || changingPassword}
+                            value={currentPassword}
+                            onChange={(val) => {
+                              setCurrentPassword(val);
+                              setPasswordFieldErrors((prev) => ({
+                                ...prev,
+                                currentPassword: undefined,
+                              }));
+                            }}
+                            status={
+                              passwordFieldErrors.currentPassword
+                                ? { type: 'error', message: passwordFieldErrors.currentPassword }
+                                : undefined
+                            }
+                          />
+                          <TextInput
+                            label="New Password"
+                            htmlName="newPassword"
+                            type="password"
+                            autoComplete="new-password"
+                            description="12–128 characters, different from current password."
+                            isRequired
+                            isDisabled={isSuspended || changingPassword}
+                            value={newPassword}
+                            onChange={(val) => {
+                              setNewPassword(val);
+                              setPasswordFieldErrors((prev) => ({
+                                ...prev,
+                                newPassword: undefined,
+                                confirmNewPassword: undefined,
+                              }));
+                            }}
+                            status={
+                              passwordFieldErrors.newPassword
+                                ? { type: 'error', message: passwordFieldErrors.newPassword }
+                                : undefined
+                            }
+                          />
+                          <TextInput
+                            label="Confirm New Password"
+                            htmlName="confirmNewPassword"
+                            type="password"
+                            autoComplete="new-password"
+                            isRequired
+                            isDisabled={isSuspended || changingPassword}
+                            value={confirmNewPassword}
+                            onChange={(val) => {
+                              setConfirmNewPassword(val);
+                              setPasswordFieldErrors((prev) => ({
+                                ...prev,
+                                confirmNewPassword: undefined,
+                              }));
+                            }}
+                            status={
+                              passwordFieldErrors.confirmNewPassword
+                                ? {
+                                    type: 'error',
+                                    message: passwordFieldErrors.confirmNewPassword,
+                                  }
+                                : undefined
+                            }
+                          />
+                        </FormLayout>
+                      </form>
+                    </>
+                  )}
+                </VStack>
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter hasDivider>
+                <HStack hAlign="end" gap={2}>
+                  <Button
+                    variant="ghost"
+                    label="Cancel"
+                    isDisabled={isDrawerBusy}
+                    onClick={() => setIsEditOpen(false)}
+                  />
+                  {editTab === 'details' ? (
+                    <Button
+                      type="submit"
+                      form="customer-profile-edit-form"
+                      variant="primary"
+                      label="Save Changes"
+                      isLoading={saving}
+                      isDisabled={isSuspended || saving || !profile}
+                    />
+                  ) : (
+                    <Button
+                      type="submit"
+                      form="customer-password-edit-form"
+                      variant="primary"
+                      label="Update Password"
+                      isLoading={changingPassword}
+                      isDisabled={isSuspended || changingPassword || !profile}
+                    />
+                  )}
+                </HStack>
+              </LayoutFooter>
+            }
+          />
+        </Drawer>
+      </VStack>
+    </Center>
   );
 }

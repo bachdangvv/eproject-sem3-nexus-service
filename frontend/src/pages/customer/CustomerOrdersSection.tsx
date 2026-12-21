@@ -8,14 +8,12 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -36,14 +34,15 @@ import {
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
 import { getOrderDetail, getOrders, getProfile, submitFeedback } from '../../services/customerApi';
+import { getCustomerOrderWorkflow } from '../../services/orderWorkflowApi';
 import type {
   CustomerProfileView,
-  FeedbackInput,
   OrderDetailView,
   OrderStatus,
   OrderView,
+  OrderWorkflowView,
 } from '../../types/nexus';
-import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
+import { WorkflowReportsPanel } from '../shared/OrderWorkflowDrawer';
 import {
   FEEDBACK_RATING_OPTIONS,
   extractErrorMessage,
@@ -86,9 +85,9 @@ export function CustomerOrdersSection({
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [orderDetail, setOrderDetail] = useState<OrderDetailView | null>(null);
+  const [orderWorkflow, setOrderWorkflow] = useState<OrderWorkflowView | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [workflowCode, setWorkflowCode] = useState<string | null>(null);
 
   const [feedbackDialogOrder, setFeedbackDialogOrder] = useState<OrderView | null>(null);
   const [feedbackRating, setFeedbackRating] = useState('5');
@@ -102,6 +101,7 @@ export function CustomerOrdersSection({
   const hasLoadedRef = useRef(false);
   const seqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const submittingFeedbackRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -177,10 +177,15 @@ export function CustomerOrdersSection({
     setDetailError(null);
     setFeedbackError(null);
     setOrderDetail(null);
+    setOrderWorkflow(null);
     try {
-      const detail = await getOrderDetail(order.code);
+      const [detail, workflow] = await Promise.all([
+        getOrderDetail(order.code),
+        getCustomerOrderWorkflow(order.code).catch(() => null),
+      ]);
       if (!isMountedRef.current || seq !== detailSeqRef.current) return;
       setOrderDetail(detail);
+      setOrderWorkflow(workflow);
       if (detail.feedback.length > 0) {
         setSubmittedFeedbackCodes((prev) => ({ ...prev, [order.code]: true }));
       }
@@ -194,37 +199,9 @@ export function CustomerOrdersSection({
     }
   };
 
-  const handleDrawerFeedbackSubmit = async (
-    orderCode: string,
-    input: FeedbackInput,
-  ): Promise<boolean> => {
-    if (submittingFeedback) return false;
-    setSubmittingFeedback(true);
-    setFeedbackError(null);
-    try {
-      await submitFeedback(orderCode, input);
-      if (!isMountedRef.current) return true;
-      setSubmittedFeedbackCodes((prev) => ({ ...prev, [orderCode]: true }));
-      toast({ body: `Thank you for rating order ${orderCode} (${input.rating}/5).` });
-      const refreshed = await getOrderDetail(orderCode);
-      if (isMountedRef.current) {
-        setOrderDetail(refreshed);
-      }
-      return true;
-    } catch (err) {
-      if (!isMountedRef.current) return false;
-      setFeedbackError(extractErrorMessage(err, 'Could not submit order feedback.'));
-      return false;
-    } finally {
-      if (isMountedRef.current) {
-        setSubmittingFeedback(false);
-      }
-    }
-  };
-
   const handleDialogFeedbackSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!feedbackDialogOrder || submittingFeedback) return;
+    if (!feedbackDialogOrder || submittingFeedbackRef.current || submittingFeedback) return;
     const trimmed = feedbackComment.trim();
     if (!trimmed) {
       setFeedbackCommentError('Please enter a feedback comment.');
@@ -234,30 +211,38 @@ export function CustomerOrdersSection({
       setFeedbackCommentError('Comment must be 600 characters or fewer.');
       return;
     }
+    const code = feedbackDialogOrder.code;
     setFeedbackCommentError(null);
     setFeedbackError(null);
+    submittingFeedbackRef.current = true;
     setSubmittingFeedback(true);
     try {
-      await submitFeedback(feedbackDialogOrder.code, {
+      await submitFeedback(code, {
         rating: Number(feedbackRating) || 5,
         comment: trimmed,
       });
       if (!isMountedRef.current) return;
-      const code = feedbackDialogOrder.code;
       setSubmittedFeedbackCodes((prev) => ({ ...prev, [code]: true }));
+      setOrders((prev) => prev.map((item) => (item.code === code ? { ...item, hasFeedback: true } : item)));
       setFeedbackDialogOrder(null);
       setFeedbackComment('');
       toast({ body: `Feedback submitted for order ${code}.` });
       if (orderDetail?.order.code === code) {
-        const refreshed = await getOrderDetail(code);
-        if (isMountedRef.current) {
-          setOrderDetail(refreshed);
+        const refreshSeq = ++detailSeqRef.current;
+        try {
+          const refreshed = await getOrderDetail(code);
+          if (isMountedRef.current && refreshSeq === detailSeqRef.current) {
+            setOrderDetail(refreshed);
+          }
+        } catch {
+          // Non-fatal: feedback was already persisted and flagged locally
         }
       }
     } catch (err) {
       if (!isMountedRef.current) return;
       setFeedbackError(extractErrorMessage(err, 'Could not submit order feedback.'));
     } finally {
+      submittingFeedbackRef.current = false;
       if (isMountedRef.current) {
         setSubmittingFeedback(false);
       }
@@ -268,13 +253,13 @@ export function CustomerOrdersSection({
     {
       key: 'code',
       header: 'Order Code',
-      width: pixel(190),
+      width: pixel(175),
       renderCell: (o) => <CopyableId value={o.code} label="Order Code" />,
     },
     {
       key: 'plan',
       header: 'Service Plan',
-      width: proportional(1.5, { minWidth: 190 }),
+      width: proportional(1.5, { minWidth: 175 }),
       renderCell: (o) => (
         <VStack gap={1}>
           <HStack gap={2} vAlign="center" wrap="wrap">
@@ -294,7 +279,7 @@ export function CustomerOrdersSection({
     {
       key: 'price',
       header: 'Cycle Price',
-      width: pixel(110),
+      width: pixel(98),
       align: 'end',
       renderCell: (o) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -305,13 +290,13 @@ export function CustomerOrdersSection({
     {
       key: 'status',
       header: 'Status',
-      width: pixel(145),
+      width: pixel(136),
       renderCell: (o) => <OrderStatusPill status={o.status} />,
     },
     {
       key: 'accountId',
       header: 'Account ID',
-      width: pixel(215),
+      width: pixel(198),
       renderCell: (o) =>
         o.accountId ? (
           <CopyableId value={o.accountId} label="Account ID" />
@@ -322,7 +307,7 @@ export function CustomerOrdersSection({
     {
       key: 'createdAt',
       header: 'Created',
-      width: pixel(125),
+      width: pixel(112),
       renderCell: (o) => <Timestamp value={o.createdAt} format="date" />,
     },
     {
@@ -331,51 +316,31 @@ export function CustomerOrdersSection({
       width: pixel(165),
       align: 'end',
       renderCell: (o) => {
-        const alreadySubmitted = Boolean(submittedFeedbackCodes[o.code]);
-        const menuItems: DropdownMenuOption[] = [
-          {
-            id: 'details',
-            label: 'View Details',
-            onClick: () => void handleOpenDetail(o),
-          },
-        ];
-        if (o.status === 'Connected') {
-          menuItems.push(
-            alreadySubmitted
-              ? {
-                  id: 'feedback',
-                  label: 'Feedback Submitted',
-                  isDisabled: true,
-                }
-              : {
-                  id: 'feedback',
-                  label: 'Leave Feedback',
-                  isDisabled: isSuspended,
-                  onClick: () => {
-                    setFeedbackDialogOrder(o);
-                    setFeedbackRating('5');
-                    setFeedbackComment('');
-                    setFeedbackCommentError(null);
-                    setFeedbackError(null);
-                  },
-                },
-          );
-        }
+        const alreadySubmitted = Boolean(o.hasFeedback || submittedFeedbackCodes[o.code]);
+        const canGiveFeedback = o.status === 'Connected' && !alreadySubmitted;
 
         return (
           <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            {canGiveFeedback && (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Feedback"
+                isDisabled={isSuspended}
+                onClick={() => {
+                  setFeedbackDialogOrder(o);
+                  setFeedbackRating('5');
+                  setFeedbackComment('');
+                  setFeedbackCommentError(null);
+                  setFeedbackError(null);
+                }}
+              />
+            )}
             <Button
               size="sm"
               variant="secondary"
-              label="Workflow"
-              onClick={() => setWorkflowCode(o.code)}
-            />
-            <MoreMenu
-              size="sm"
-              variant="ghost"
-              alignment="end"
-              label="More actions"
-              items={menuItems}
+              label="View"
+              onClick={() => void handleOpenDetail(o)}
             />
           </HStack>
         );
@@ -479,11 +444,30 @@ export function CustomerOrdersSection({
         onOpenChange={setDetailOpen}
         isLoading={detailLoading}
         error={detailError}
-        onSubmitFeedback={handleDrawerFeedbackSubmit}
-        feedbackSubmitting={submittingFeedback}
-        feedbackError={feedbackError}
-        onDismissFeedbackError={() => setFeedbackError(null)}
-        isSuspended={isSuspended}
+        workflowSummary={
+          orderWorkflow
+            ? {
+                requestedProductName: orderWorkflow.requestedProductName,
+                depositCollected: orderWorkflow.depositCollected,
+                depositRequired: orderWorkflow.depositRequired,
+                depositStatus: orderWorkflow.depositStatus,
+                additionalChargePaid: orderWorkflow.additionalChargePaid,
+                additionalChargeTotal: orderWorkflow.additionalChargeTotal,
+              }
+            : null
+        }
+        reportsCount={
+          orderWorkflow
+            ? orderWorkflow.stagePayments.length +
+              orderWorkflow.surveyReports.length +
+              orderWorkflow.installationReports.length
+            : 0
+        }
+        reportsTabContent={
+          orderWorkflow ? (
+            <WorkflowReportsPanel workflow={orderWorkflow} customerMode omitEmptySections />
+          ) : null
+        }
       />
 
       <Dialog
@@ -572,12 +556,6 @@ export function CustomerOrdersSection({
           }
         />
       </Dialog>
-
-      <OrderWorkflowDrawer
-        orderCode={workflowCode}
-        customerMode
-        onClose={() => setWorkflowCode(null)}
-      />
     </VStack>
   );
 }

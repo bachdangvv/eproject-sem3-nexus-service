@@ -9,7 +9,6 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -17,13 +16,13 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
@@ -51,11 +50,16 @@ import {
 import { OrderWorkflowDrawer, WorkflowAttachmentPreview } from '../shared/OrderWorkflowDrawer';
 import { PlanChangesSection } from '../shared/PlanChangesSection';
 import { TechnicalLifecycleSection } from '../technical/TechnicalLifecycleSection';
-import { TechnicalOrdersSection } from '../technical/TechnicalOrdersSection';
 
-export type TechLeadSection = 'surveys' | 'activations' | 'lifecycle' | 'orders' | 'plan-changes';
+export type TechLeadSection = 'surveys' | 'activations' | 'lifecycle' | 'plan-changes';
 
-type WorkflowQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+type ReviewStageFilter = 'ALL' | 'survey' | 'activation';
+
+type WorkflowQueueRow = OrderWorkflowView &
+  Record<string, unknown> & {
+    code: string;
+    reviewKind: 'survey' | 'activation';
+  };
 
 function isSurveyFeasible(r: SurveyReportView): boolean {
   return r.distanceOk && r.serverAvailable && r.landlineFeasible !== false;
@@ -66,28 +70,22 @@ const SECTION_META: Record<
   { title: string; tokenLabel: string; singularLabel: string; pluralLabel: string }
 > = {
   surveys: {
-    title: 'Survey Reviews',
-    tokenLabel: 'Surveys',
-    singularLabel: 'pending survey',
-    pluralLabel: 'pending surveys',
+    title: 'Review Queue',
+    tokenLabel: 'Reviews',
+    singularLabel: 'pending review',
+    pluralLabel: 'pending reviews',
   },
   activations: {
-    title: 'Installation Activations',
-    tokenLabel: 'Activations',
-    singularLabel: 'pending activation',
-    pluralLabel: 'pending activations',
+    title: 'Review Queue',
+    tokenLabel: 'Reviews',
+    singularLabel: 'pending review',
+    pluralLabel: 'pending reviews',
   },
   lifecycle: {
     title: 'Connections',
     tokenLabel: 'Lifecycle',
     singularLabel: 'connection',
     pluralLabel: 'connections',
-  },
-  orders: {
-    title: 'All Orders',
-    tokenLabel: 'Orders',
-    singularLabel: 'order',
-    pluralLabel: 'orders',
   },
   'plan-changes': {
     title: 'Plan Changes',
@@ -101,7 +99,12 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
   const { navigate } = useRouter();
   const toast = useToast();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const [queue, setQueue] = useState<OrderWorkflowView[]>([]);
+  const [surveyQueue, setSurveyQueue] = useState<OrderWorkflowView[]>([]);
+  const [activationQueue, setActivationQueue] = useState<OrderWorkflowView[]>([]);
+  const [reviewFilter, setReviewFilter] = useState<ReviewStageFilter>(
+    section === 'activations' ? 'activation' : 'ALL',
+  );
+  const [reviewSearch, setReviewSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sectionCount, setSectionCount] = useState<number | null>(null);
@@ -131,36 +134,49 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     };
   }, []);
 
+  const isReviewQueueSection = section === 'surveys' || section === 'activations';
   const [prevSection, setPrevSection] = useState<TechLeadSection>(section);
   if (prevSection !== section) {
     setPrevSection(section);
     setError(null);
-    setQueue([]);
-    setSectionCount(null);
+    setLoading(false);
+    if (section === 'activations') {
+      setReviewFilter('activation');
+    } else if (section === 'surveys') {
+      if (prevSection !== 'activations') {
+        setReviewFilter('ALL');
+      }
+    } else {
+      setSectionCount(null);
+    }
   }
 
   const loadQueue = useCallback(async () => {
-    if (section !== 'surveys' && section !== 'activations') return;
+    if (!isReviewQueueSection) return;
     const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await getTechLeadWorkflowQueue(section);
+      const [surveys, activations] = await Promise.all([
+        getTechLeadWorkflowQueue('surveys'),
+        getTechLeadWorkflowQueue('activations'),
+      ]);
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setQueue(data);
-      setSectionCount(data.length);
+      setSurveyQueue(surveys);
+      setActivationQueue(activations);
+      setSectionCount(surveys.length + activations.length);
     } catch (err) {
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setError(err instanceof Error ? err.message : 'Unable to load Tech Lead queue.');
+      setError(err instanceof Error ? err.message : 'Unable to load Tech Lead review queue.');
     } finally {
       if (isMountedRef.current && seq === requestSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [section]);
+  }, [isReviewQueueSection]);
 
   useEffect(() => {
-    if (section !== 'surveys' && section !== 'activations') return;
+    if (!isReviewQueueSection) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (!cancelled) void loadQueue();
@@ -169,15 +185,43 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       cancelled = true;
       requestSeqRef.current += 1;
     };
-  }, [loadQueue, refreshTrigger, section]);
+  }, [loadQueue, refreshTrigger, isReviewQueueSection]);
 
-  const queueRows: WorkflowQueueRow[] = useMemo(
-    () => queue.map((wf) => ({ ...wf, code: wf.order.code })),
-    [queue],
-  );
-  const queuePagination = useClientPagination(queueRows, {
+  const combinedQueueRows = useMemo<WorkflowQueueRow[]>(() => {
+    const rows: WorkflowQueueRow[] = [];
+    const seen = new Set<string>();
+    for (const wf of surveyQueue) {
+      if (seen.has(wf.order.code)) continue;
+      seen.add(wf.order.code);
+      rows.push({ ...wf, code: wf.order.code, reviewKind: 'survey' });
+    }
+    for (const wf of activationQueue) {
+      if (seen.has(wf.order.code)) continue;
+      seen.add(wf.order.code);
+      rows.push({ ...wf, code: wf.order.code, reviewKind: 'activation' });
+    }
+    return rows;
+  }, [surveyQueue, activationQueue]);
+
+  const filteredQueueRows = useMemo<WorkflowQueueRow[]>(() => {
+    const needle = reviewSearch.trim().toLowerCase();
+    return combinedQueueRows.filter((row) => {
+      if (reviewFilter !== 'ALL' && row.reviewKind !== reviewFilter) {
+        return false;
+      }
+      if (!needle) return true;
+      return (
+        row.code.toLowerCase().includes(needle) ||
+        row.order.request.customerName.toLowerCase().includes(needle) ||
+        row.order.request.address.toLowerCase().includes(needle) ||
+        row.order.request.planName.toLowerCase().includes(needle)
+      );
+    });
+  }, [combinedQueueRows, reviewFilter, reviewSearch]);
+
+  const queuePagination = useClientPagination(filteredQueueRows, {
     defaultPageSize: 10,
-    resetKey: section,
+    resetKey: `${reviewFilter}::${reviewSearch.trim().toLowerCase()}`,
   });
 
   const handlePrintSurvey = useCallback(
@@ -315,7 +359,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       header: 'Order',
       width: pixel(215),
       renderCell: (wf) => (
-        <VStack gap={1}>
+        <VStack gap={1} hAlign="start">
           <CopyableId value={wf.order.code} label="Order Code" />
           <HStack gap={1.5} vAlign="center" wrap="wrap">
             <ServiceTypeToken type={wf.order.request.type} />
@@ -325,9 +369,21 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       ),
     },
     {
+      key: 'reviewKind',
+      header: 'Review',
+      width: pixel(125),
+      renderCell: (wf) => (
+        <Token
+          size="sm"
+          color={wf.reviewKind === 'survey' ? 'blue' : 'purple'}
+          label={wf.reviewKind === 'survey' ? 'Survey' : 'Activation'}
+        />
+      ),
+    },
+    {
       key: 'customer',
       header: 'Customer & Plan',
-      width: proportional(1.4, { minWidth: 200 }),
+      width: proportional(1.3, { minWidth: 185 }),
       renderCell: (wf) => (
         <VStack gap={0.5}>
           <Text weight="medium">{wf.order.request.customerName}</Text>
@@ -340,10 +396,10 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     },
     {
       key: 'details',
-      header: section === 'surveys' ? 'Survey Report' : 'Installation & Handover',
-      width: proportional(1.7, { minWidth: 240 }),
+      header: 'Report Summary',
+      width: proportional(1.6, { minWidth: 220 }),
       renderCell: (wf) => {
-        if (section === 'surveys') {
+        if (wf.reviewKind === 'survey') {
           const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
           if (!latestSurvey) return <Text type="supporting">No survey report</Text>;
           return (
@@ -380,73 +436,16 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(195),
+      width: pixel(104),
       align: 'end',
-      renderCell: (wf) => {
-        const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
-        const latestInstall = wf.installationReports[wf.installationReports.length - 1];
-        const canReviewSurvey = section === 'surveys' && Boolean(latestSurvey);
-        const canReviewInstall = section === 'activations' && Boolean(latestInstall);
-
-        const menuItems: DropdownMenuOption[] = [];
-        if (canReviewSurvey || canReviewInstall) {
-          menuItems.push({
-            id: 'workflow',
-            label: 'View Workflow',
-            onClick: () => setDrawerOrderCode(wf.order.code),
-          });
-        }
-        if (latestSurvey) {
-          menuItems.push({
-            id: 'print-survey',
-            label: 'Print Survey',
-            onClick: () => handlePrintSurvey(wf, latestSurvey),
-          });
-        }
-        if (latestInstall) {
-          menuItems.push({
-            id: 'print-install',
-            label: 'Print Installation',
-            onClick: () => handlePrintInstallation(wf, latestInstall),
-          });
-        }
-
-        return (
-          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-            {canReviewSurvey ? (
-              <Button
-                size="sm"
-                variant="primary"
-                label="Review Survey"
-                onClick={() => openSurveyModal(wf)}
-              />
-            ) : canReviewInstall ? (
-              <Button
-                size="sm"
-                variant="primary"
-                label="Review Install"
-                onClick={() => openInstallModal(wf)}
-              />
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                label="Workflow"
-                onClick={() => setDrawerOrderCode(wf.order.code)}
-              />
-            )}
-            {menuItems.length > 0 && (
-              <MoreMenu
-                size="sm"
-                variant="ghost"
-                alignment="end"
-                label="More actions"
-                items={menuItems}
-              />
-            )}
-          </HStack>
-        );
-      },
+      renderCell: (wf) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => setDrawerOrderCode(wf.order.code)}
+        />
+      ),
     },
   ];
 
@@ -474,55 +473,124 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
               variant="secondary"
               label="Refresh"
               isLoading={loading}
+              isDisabled={loading}
               onClick={() => setRefreshTrigger((prev) => prev + 1)}
             />
           </HStack>
         </HStack>
       </Card>
 
-      {(section === 'surveys' || section === 'activations') && (
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <SegmentedControl
-            label="Tech Lead approval queue"
-            value={section}
-            onChange={(val) =>
-              navigate(val === 'activations' ? RoutePath.TECH_LEAD_ACTIVATIONS : RoutePath.TECH_LEAD_SURVEYS)
-            }
-          >
-            <SegmentedControlItem value="surveys" label="Survey Reviews" />
-            <SegmentedControlItem value="activations" label="Activations" />
-          </SegmentedControl>
-        </HStack>
-      )}
+      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+        <SegmentedControl
+          label="Tech Lead operations view"
+          value={isReviewQueueSection ? 'surveys' : section}
+          onChange={(val) => {
+            if (val === 'lifecycle') navigate(RoutePath.TECH_LEAD_LIFECYCLE);
+            else if (val === 'plan-changes') navigate(RoutePath.TECH_LEAD_PLAN_CHANGES);
+            else navigate(RoutePath.TECH_LEAD_SURVEYS);
+          }}
+        >
+          <SegmentedControlItem value="surveys" label="Review Queue" />
+          <SegmentedControlItem value="lifecycle" label="Connections" />
+          <SegmentedControlItem value="plan-changes" label="Plan Changes" />
+        </SegmentedControl>
+      </HStack>
 
       <ApiErrorBanner title="Queue error" error={error} onDismiss={() => setError(null)} />
 
-      {(section === 'surveys' || section === 'activations') && (
-        <>
-          {loading ? (
-            <HStack gap={2} vAlign="center">
-              <Spinner size="md" label="Loading..." />
-              <Text type="supporting">Loading...</Text>
-            </HStack>
-          ) : queue.length === 0 ? (
-            <Card padding={6}>
-              <EmptyState
-                title={section === 'surveys' ? 'No pending surveys' : 'No pending activations'}
-                icon={<Icon icon="info" />}
+      {isReviewQueueSection && (
+        <Card padding={6}>
+          <VStack gap={5}>
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+              <SegmentedControl
+                label="Filter review queue"
+                value={reviewFilter}
+                onChange={(val) => {
+                  const next = val as ReviewStageFilter;
+                  setReviewFilter(next);
+                  if (section === 'activations' && next !== 'activation') {
+                    navigate(RoutePath.TECH_LEAD_SURVEYS);
+                  }
+                }}
+              >
+                <SegmentedControlItem
+                  value="ALL"
+                  label={
+                    combinedQueueRows.length > 0 ? `All (${combinedQueueRows.length})` : 'All'
+                  }
+                />
+                <SegmentedControlItem
+                  value="survey"
+                  label={
+                    surveyQueue.length > 0 ? `Surveys (${surveyQueue.length})` : 'Surveys'
+                  }
+                />
+                <SegmentedControlItem
+                  value="activation"
+                  label={
+                    activationQueue.length > 0
+                      ? `Activations (${activationQueue.length})`
+                      : 'Activations'
+                  }
+                />
+              </SegmentedControl>
+
+              <TextInput
+                type="search"
+                label="Search Review Queue"
+                isLabelHidden
+                placeholder="Search order, customer, address..."
+                startIcon={<Icon icon="search" />}
+                hasClear
+                width={280}
+                value={reviewSearch}
+                onChange={setReviewSearch}
               />
-            </Card>
-          ) : (
-            <Card padding={4}>
-              <VStack gap={3}>
+            </HStack>
+
+            {loading && combinedQueueRows.length === 0 ? (
+              <HStack gap={2} vAlign="center">
+                <Spinner size="md" label="Loading..." />
+                <Text type="supporting">Loading review queue...</Text>
+              </HStack>
+            ) : (
+              <>
                 <Table<WorkflowQueueRow>
-                  aria-label={section === 'surveys' ? 'Pending Survey Reviews' : 'Pending Installation Activations'}
+                  aria-label="Tech Lead Review Queue"
                   idKey="code"
                   density="compact"
                   dividers="rows"
+                  hasHover
                   columns={queueColumns}
                   data={queuePagination.paginatedItems}
                   rowIndexStart={queuePagination.rowIndexStart}
                   rowCount={queuePagination.totalItems}
+                  emptyState={
+                    <EmptyState
+                      title={
+                        reviewFilter === 'survey'
+                          ? 'No pending survey reviews'
+                          : reviewFilter === 'activation'
+                            ? 'No pending activations'
+                            : 'No pending reviews'
+                      }
+                      description={
+                        reviewSearch.trim()
+                          ? 'No orders matched your search query.'
+                          : 'Submitted survey and installation reports awaiting Tech Lead approval will appear here.'
+                      }
+                      icon={<Icon icon="info" />}
+                      actions={
+                        reviewSearch.trim() ? (
+                          <Button
+                            variant="secondary"
+                            label="Clear Search"
+                            onClick={() => setReviewSearch('')}
+                          />
+                        ) : undefined
+                      }
+                    />
+                  }
                 />
                 <TablePaginationFooter
                   page={queuePagination.page}
@@ -530,24 +598,17 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
                   totalItems={queuePagination.totalItems}
                   onPageChange={queuePagination.setPage}
                   onPageSizeChange={queuePagination.setPageSize}
-                  label={section === 'surveys' ? 'Survey review pagination' : 'Activation review pagination'}
+                  label="Tech Lead review queue pagination"
                 />
-              </VStack>
-            </Card>
-          )}
-        </>
+              </>
+            )}
+          </VStack>
+        </Card>
       )}
 
       {section === 'lifecycle' && (
         <TechnicalLifecycleSection
-          refreshTrigger={refreshTrigger}
-          onCountChange={setSectionCount}
-          onRefreshingChange={setLoading}
-          hidePricing
-        />
-      )}
-      {section === 'orders' && (
-        <TechnicalOrdersSection
+          roleMode="techlead"
           refreshTrigger={refreshTrigger}
           onCountChange={setSectionCount}
           onRefreshingChange={setLoading}
@@ -556,7 +617,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
       )}
       {section === 'plan-changes' && (
         <PlanChangesSection
-          roleMode="technical"
+          roleMode="techlead"
           refreshTrigger={refreshTrigger}
           onCountChange={setSectionCount}
           onRefreshingChange={setLoading}
@@ -570,6 +631,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         onOpenChange={(open) => {
           if (!open && !submittingSurvey) setReviewingSurveyOrder(null);
         }}
+        purpose="form"
         width={700}
       >
         <Layout
@@ -819,6 +881,7 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         onOpenChange={(open) => {
           if (!open && !submittingInstall) setReviewingInstallOrder(null);
         }}
+        purpose="form"
         width={700}
       >
         <Layout
@@ -1064,6 +1127,35 @@ export function TechLeadPortal({ section = 'surveys' }: { section?: TechLeadSect
         orderCode={drawerOrderCode}
         hidePricing
         onClose={() => setDrawerOrderCode(null)}
+        renderFooterActions={(wf) => {
+          const latestSurvey = wf.surveyReports[wf.surveyReports.length - 1];
+          const latestInstall = wf.installationReports[wf.installationReports.length - 1];
+          if (wf.order.status === 'SurveySubmitted' && latestSurvey) {
+            return (
+              <Button
+                variant="primary"
+                label="Review Survey"
+                onClick={() => {
+                  setDrawerOrderCode(null);
+                  openSurveyModal(wf);
+                }}
+              />
+            );
+          }
+          if (wf.order.status === 'InstallationSubmitted' && latestInstall) {
+            return (
+              <Button
+                variant="primary"
+                label="Review Install"
+                onClick={() => {
+                  setDrawerOrderCode(null);
+                  openInstallModal(wf);
+                }}
+              />
+            );
+          }
+          return null;
+        }}
       />
     </VStack>
   );

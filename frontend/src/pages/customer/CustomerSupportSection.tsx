@@ -1,5 +1,5 @@
 /**
- * Customer support queries, plan change requests, FAQ catalog, and order feedback (/customer/support).
+ * Customer support queries, plan change requests, and FAQ catalog (/customer/support).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -29,10 +29,8 @@ import { VStack } from '@astryxdesign/core/VStack';
 import {
   ApiErrorBanner,
   CopyableId,
-  OrderStatusPill,
   PlanChangeStatusPill,
   QueryStatusPill,
-  ServiceTypeToken,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { formatPlanPriceWithCycle } from '../../data/tariffs';
@@ -45,7 +43,6 @@ import {
   getPlanChanges,
   getProfile,
   getQueries,
-  submitFeedback,
 } from '../../services/customerApi';
 import { getFaqCatalog } from '../../services/customerQueriesApi';
 import { getPublicPlans } from '../../services/publicApi';
@@ -60,16 +57,14 @@ import type {
   PlanView,
 } from '../../types/nexus';
 import {
-  FEEDBACK_RATING_OPTIONS,
   QUERY_CATEGORY_OPTIONS,
   extractErrorMessage,
   type CustomerQueryRow,
   type CustomerSectionProps,
-  type OrderRow,
   type PlanChangeRow,
 } from './customerTypes';
 
-type SupportTab = 'queries' | 'plan-changes' | 'faq' | 'feedback';
+type SupportTab = 'queries' | 'plan-changes' | 'faq';
 
 function getCategoryColor(category: string): TokenColor {
   switch (category) {
@@ -122,15 +117,6 @@ export function CustomerSupportSection({
   // FAQ filter state
   const [faqCategory, setFaqCategory] = useState('ALL');
   const [faqSearch, setFaqSearch] = useState('');
-
-  // Order feedback fallback form state
-  const [isFeedbackDialogOpen, setIsFeedbackDialogOpen] = useState(false);
-  const [selectedOrderCode, setSelectedOrderCode] = useState('');
-  const [feedbackRating, setFeedbackRating] = useState('5');
-  const [feedbackComment, setFeedbackComment] = useState('');
-  const [feedbackError, setFeedbackError] = useState<string | null>(null);
-  const [submittingFeedback, setSubmittingFeedback] = useState(false);
-  const [submittedCodes, setSubmittedCodes] = useState<Record<string, boolean>>({});
 
   const isMountedRef = useRef(true);
   const hasLoadedRef = useRef(false);
@@ -246,20 +232,6 @@ export function CustomerSupportSection({
     [activeConnections],
   );
 
-  const connectedOrders = useMemo(
-    () => orders.filter((o) => o.status === 'Connected'),
-    [orders],
-  );
-
-  const connectedOrderOptions = useMemo(
-    () =>
-      connectedOrders.map((o) => ({
-        value: o.code,
-        label: `${o.code} — ${o.request.planName}`,
-      })),
-    [connectedOrders],
-  );
-
   const filteredFaq = useMemo(() => {
     const q = faqSearch.trim().toLowerCase();
     return faqItems.filter((item) => {
@@ -284,12 +256,6 @@ export function CustomerSupportSection({
     [planChanges],
   );
   const planChangePagination = useClientPagination(planChangeRows);
-
-  const connectedOrderRows = useMemo<OrderRow[]>(
-    () => connectedOrders.map((o) => ({ ...o })),
-    [connectedOrders],
-  );
-  const connectedOrderPagination = useClientPagination(connectedOrderRows);
 
   const plansById = useMemo(() => {
     const map = new Map<number, PlanView>();
@@ -376,42 +342,6 @@ export function CustomerSupportSection({
     } finally {
       if (isMountedRef.current) {
         setSubmittingPlanChange(false);
-      }
-    }
-  };
-
-  const handleFeedbackSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (submittingFeedback || isSuspended) return;
-    setFeedbackError(null);
-
-    if (!selectedOrderCode) {
-      setFeedbackError('Select a connected order.');
-      return;
-    }
-    if (!feedbackComment.trim()) {
-      setFeedbackError('Please enter your feedback comment.');
-      return;
-    }
-
-    setSubmittingFeedback(true);
-    try {
-      await submitFeedback(selectedOrderCode, {
-        rating: Number(feedbackRating) || 5,
-        comment: feedbackComment.trim(),
-      });
-      if (!isMountedRef.current) return;
-      setSubmittedCodes((prev) => ({ ...prev, [selectedOrderCode]: true }));
-      setFeedbackComment('');
-      setIsFeedbackDialogOpen(false);
-      toast({ body: `Feedback submitted for order ${selectedOrderCode}.` });
-      setSelectedOrderCode('');
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setFeedbackError(extractErrorMessage(err, 'Could not submit order feedback.'));
-    } finally {
-      if (isMountedRef.current) {
-        setSubmittingFeedback(false);
       }
     }
   };
@@ -558,51 +488,6 @@ export function CustomerSupportSection({
     },
   ];
 
-  const connectedOrderColumns: TableColumn<OrderRow>[] = [
-    {
-      key: 'code',
-      header: 'Order Code',
-      width: pixel(205),
-      renderCell: (o) => <CopyableId value={o.code} label="Order Code" />,
-    },
-    {
-      key: 'plan',
-      header: 'Service Plan',
-      width: proportional(1.4),
-      renderCell: (o) => (
-        <HStack gap={2} vAlign="center" wrap="wrap">
-          <Text weight="semibold">{o.request.planName}</Text>
-          <ServiceTypeToken type={o.request.type} />
-        </HStack>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      width: pixel(135),
-      renderCell: (o) => <OrderStatusPill status={o.status} />,
-    },
-    {
-      key: 'action',
-      header: 'Action',
-      width: pixel(150),
-      align: 'end',
-      renderCell: (o) => (
-        <Button
-          size="sm"
-          variant="secondary"
-          label={submittedCodes[o.code] ? 'Rated' : 'Rate Order'}
-          isDisabled={isSuspended || Boolean(submittedCodes[o.code])}
-          onClick={() => {
-            setSelectedOrderCode(o.code);
-            setFeedbackError(null);
-            setIsFeedbackDialogOpen(true);
-          }}
-        />
-      ),
-    },
-  ];
-
   return (
     <VStack gap={5}>
       <ApiErrorBanner
@@ -617,11 +502,11 @@ export function CustomerSupportSection({
           container="card"
           collapsible={false}
           title="Account Suspended"
-          description="Your account is suspended. Submitting new queries, plan change requests, or order feedback is disabled until an administrator reactivates your account."
+          description="Your account is suspended. Submitting new queries or plan change requests is disabled until an administrator reactivates your account."
         />
       )}
 
-      <Card padding={4}>
+      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
         <SegmentedControl
           label="Support and plan change sections"
           value={activeTab}
@@ -630,9 +515,8 @@ export function CustomerSupportSection({
           <SegmentedControlItem value="queries" label="Customer Queries" />
           <SegmentedControlItem value="plan-changes" label="Plan Changes" />
           <SegmentedControlItem value="faq" label="FAQ Catalog" />
-          <SegmentedControlItem value="feedback" label="Order Feedback" />
         </SegmentedControl>
-      </Card>
+      </HStack>
 
       {activeTab === 'queries' && (
         <Card padding={5}>
@@ -827,55 +711,6 @@ export function CustomerSupportSection({
         </Card>
       )}
 
-      {activeTab === 'feedback' && (
-        <Card padding={5}>
-          <VStack gap={4}>
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-              <HStack gap={2} vAlign="center">
-                <Heading level={2}>Connected Orders</Heading>
-                <Badge variant="neutral" label={connectedOrders.length} />
-              </HStack>
-              <Button
-                variant="primary"
-                label="Submit Feedback"
-                isDisabled={isSuspended || connectedOrders.length === 0}
-                onClick={() => {
-                  setFeedbackError(null);
-                  setIsFeedbackDialogOpen(true);
-                }}
-              />
-            </HStack>
-            <Table<OrderRow>
-              aria-label="Connected Orders for Feedback"
-              density="compact"
-              dividers="rows"
-              hasHover
-              idKey="code"
-              columns={connectedOrderColumns}
-              data={connectedOrderPagination.paginatedItems}
-              rowIndexStart={connectedOrderPagination.rowIndexStart}
-              rowCount={connectedOrderPagination.totalItems}
-              emptyState={
-                <EmptyState
-                  title="No connected orders yet"
-                  description="Feedback becomes available once an order is Connected."
-                  icon={<Icon icon="info" />}
-                  isCompact
-                />
-              }
-            />
-            <TablePaginationFooter
-              page={connectedOrderPagination.page}
-              pageSize={connectedOrderPagination.pageSize}
-              totalItems={connectedOrderPagination.totalItems}
-              onPageChange={connectedOrderPagination.setPage}
-              onPageSizeChange={connectedOrderPagination.setPageSize}
-              label="Connected orders feedback pagination"
-            />
-          </VStack>
-        </Card>
-      )}
-
       <Dialog
         isOpen={isQueryDialogOpen}
         onOpenChange={(open) => {
@@ -1064,94 +899,6 @@ export function CustomerSupportSection({
                     activeConnections.length === 0 ||
                     selectedHasPendingPlanChange
                   }
-                />
-              </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
-
-      <Dialog
-        isOpen={isFeedbackDialogOpen}
-        onOpenChange={(open) => {
-          if (!submittingFeedback) setIsFeedbackDialogOpen(open);
-        }}
-        purpose="form"
-        width={520}
-      >
-        <Layout
-          header={
-            <DialogHeader
-              title="Submit Order Feedback"
-              subtitle="Rate any connected service order on a 1-to-5 scale."
-              onOpenChange={(open) => {
-                if (!submittingFeedback) setIsFeedbackDialogOpen(open);
-              }}
-            />
-          }
-          content={
-            <LayoutContent>
-              <VStack gap={4}>
-                <ApiErrorBanner
-                  title="Feedback submission failed"
-                  error={feedbackError}
-                  onDismiss={() => setFeedbackError(null)}
-                />
-                <form id="customer-feedback-form" onSubmit={(e) => void handleFeedbackSubmit(e)}>
-                  <FormLayout>
-                    <Selector
-                      label="Connected Order"
-                      placeholder="Select a connected order"
-                      isRequired
-                      isDisabled={
-                        isSuspended || connectedOrders.length === 0 || submittingFeedback
-                      }
-                      options={connectedOrderOptions}
-                      value={selectedOrderCode}
-                      onChange={(val) => {
-                        setSelectedOrderCode(val);
-                        setFeedbackError(null);
-                      }}
-                    />
-                    <Selector
-                      label="Rating"
-                      isRequired
-                      isDisabled={isSuspended || submittingFeedback}
-                      options={FEEDBACK_RATING_OPTIONS}
-                      value={feedbackRating}
-                      onChange={setFeedbackRating}
-                    />
-                    <TextArea
-                      label="Comment"
-                      placeholder="Share your feedback on installation and service quality..."
-                      rows={3}
-                      maxLength={600}
-                      isRequired
-                      isDisabled={isSuspended || submittingFeedback}
-                      value={feedbackComment}
-                      onChange={setFeedbackComment}
-                    />
-                  </FormLayout>
-                </form>
-              </VStack>
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter hasDivider>
-              <HStack hAlign="end" gap={2}>
-                <Button
-                  variant="ghost"
-                  label="Cancel"
-                  isDisabled={submittingFeedback}
-                  onClick={() => setIsFeedbackDialogOpen(false)}
-                />
-                <Button
-                  type="submit"
-                  form="customer-feedback-form"
-                  variant="primary"
-                  label="Submit Feedback"
-                  isLoading={submittingFeedback}
-                  isDisabled={isSuspended || submittingFeedback || connectedOrders.length === 0}
                 />
               </HStack>
             </LayoutFooter>

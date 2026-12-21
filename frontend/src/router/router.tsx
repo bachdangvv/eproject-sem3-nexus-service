@@ -22,6 +22,7 @@ import type { UserRole } from '../types/nexus';
 export const RoutePath = {
   HOME: '/',
   LOGIN: '/login',
+  STAFF_PROFILE: '/profile',
 
   CUSTOMER: '/customer',
   CUSTOMER_PROFILE: '/customer/profile',
@@ -41,6 +42,7 @@ export const RoutePath = {
   ADMIN_VENDOR_PAYMENTS: '/admin/vendor-payments',
   ADMIN_DOCUMENTS: '/admin/documents',
   ADMIN_PLAN_CHANGES: '/admin/plan-changes',
+  ADMIN_LIFECYCLE_REQUESTS: '/admin/lifecycle-requests',
   ADMIN_QUERIES: '/admin/queries',
 
   RETAIL: '/retail',
@@ -70,13 +72,8 @@ export const RoutePath = {
   BILLING: '/billing',
   BILLING_ACCOUNTS: '/billing/accounts',
   BILLING_CONFIRMATIONS: '/billing/confirmations',
-  BILLING_PAYMENTS: '/billing/payments',
-  BILLING_REGISTRY: '/billing/registry',
   BILLING_DEPOSITS: '/billing/deposits',
-  BILLING_ADVANCES: '/billing/advances',
 } as const;
-
-export type RoutePathValue = (typeof RoutePath)[keyof typeof RoutePath];
 
 export function getTechnicalSurveyRoute(orderCode: string): string {
   return `${RoutePath.TECHNICAL_ASSESSMENTS}/${encodeURIComponent(orderCode.trim().toUpperCase())}`;
@@ -124,7 +121,7 @@ export function getDefaultRouteForRole(role: UserRole): string {
     case 'Billing':
       return RoutePath.BILLING_ACCOUNTS;
     case 'Customer':
-      return RoutePath.CUSTOMER_PROFILE;
+      return RoutePath.CUSTOMER_ORDERS;
   }
 }
 
@@ -246,7 +243,7 @@ export function RoleGuard({
   accessDenied,
   children,
 }: {
-  allowedRole: UserRole;
+  allowedRole: UserRole | readonly UserRole[];
   accessDenied: (currentRole: UserRole) => ReactNode;
   children: ReactNode;
 }) {
@@ -275,7 +272,11 @@ export function RoleGuard({
     return null;
   }
 
-  if (authenticatedRole !== allowedRole) {
+  const allowed = Array.isArray(allowedRole)
+    ? allowedRole.includes(authenticatedRole)
+    : authenticatedRole === allowedRole;
+
+  if (!allowed) {
     return <>{accessDenied(authenticatedRole)}</>;
   }
 

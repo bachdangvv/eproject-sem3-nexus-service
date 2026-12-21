@@ -43,10 +43,7 @@ import type {
   CityView,
   RecordPaymentInput,
 } from '../../types/nexus';
-import {
-  computeCollectedAmount,
-  validatePositiveCurrency,
-} from '../billing/billingTypes';
+import { computeCollectedAmount } from '../billing/billingTypes';
 import {
   extractErrorMessage,
   type RetailSectionProps,
@@ -57,7 +54,6 @@ export type RetailBillingRow = BillingView & Record<string, unknown>;
 const STATUS_FILTER_OPTIONS = [
   { value: 'ALL', label: 'All Accounts' },
   { value: 'Unpaid', label: 'Unpaid Accounts' },
-  { value: 'PartiallyPaid', label: 'Partially Paid' },
   { value: 'Paid', label: 'Fully Settled' },
   { value: 'NotBilled', label: 'Not Billed' },
 ];
@@ -86,13 +82,12 @@ export function RetailBillingSection({
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentAmountError, setPaymentAmountError] = useState<string | null>(null);
   const [paymentNote, setPaymentNote] = useState('');
   const [collecting, setCollecting] = useState(false);
 
   const isMountedRef = useRef(true);
   const collectingRef = useRef(false);
+  const drawerSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -177,26 +172,38 @@ export function RetailBillingSection({
     resetKey: `${statusFilter}::${cityFilter}::${debouncedSearch}`,
   });
 
+  const handleDrawerOpenChange = (open: boolean) => {
+    if (!open && collecting) return;
+    if (!open) {
+      drawerSeqRef.current += 1;
+      setDrawerLoading(false);
+      setShowPaymentForm(false);
+      setPaymentNote('');
+    }
+    setDrawerOpen(open);
+  };
+
   const handleOpenAccount = async (rec: BillingView) => {
+    const seq = ++drawerSeqRef.current;
     setSelectedRecord(rec);
     setDrawerError(null);
     setShowPaymentForm(false);
-    setPaymentAmountError(null);
+    setPaymentNote('');
     setDrawerOpen(true);
     setDrawerLoading(true);
 
     try {
       const fresh = await getRetailBillingAccount(rec.accountId);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || seq !== drawerSeqRef.current) return;
       setSelectedRecord(fresh);
       setAccounts((prev) =>
         prev.map((item) => (item.accountId === fresh.accountId ? fresh : item)),
       );
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || seq !== drawerSeqRef.current) return;
       setDrawerError(extractErrorMessage(err, 'Failed to refresh latest account details.'));
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === drawerSeqRef.current) {
         setDrawerLoading(false);
       }
     }
@@ -206,22 +213,22 @@ export function RetailBillingSection({
     e.preventDefault();
     if (!selectedRecord || collectingRef.current || collecting) return;
 
-    const { value: validatedAmount, error: validationError } =
-      validatePositiveCurrency(paymentAmount);
-    if (validationError || validatedAmount === null) {
-      setPaymentAmountError(validationError ?? 'Please enter a valid positive payment amount.');
+    const fullDue =
+      selectedRecord.dueAmount ??
+      (selectedRecord.status === 'Paid' ? 0 : selectedRecord.amount);
+    if (fullDue <= 0) {
+      setDrawerError('This invoice has no remaining balance due.');
       return;
     }
 
     const prevRecord = selectedRecord;
     collectingRef.current = true;
     setCollecting(true);
-    setPaymentAmountError(null);
     setDrawerError(null);
 
     const input: RecordPaymentInput = {
       invoiceId: selectedRecord.invoiceId,
-      amount: validatedAmount,
+      amount: fullDue,
       channel: 'RetailOutlet',
       note: paymentNote.trim() || 'In-store retail counter collection',
     };
@@ -229,21 +236,15 @@ export function RetailBillingSection({
     try {
       const updated = await recordRetailPayment(selectedRecord.accountId, input);
       if (!isMountedRef.current) return;
-      const collectedAmount = computeCollectedAmount(prevRecord, updated, validatedAmount);
+      const collectedAmount = computeCollectedAmount(prevRecord, updated, fullDue);
       setSelectedRecord(updated);
       setAccounts((prev) =>
         prev.map((item) => (item.accountId === updated.accountId ? updated : item)),
       );
       setShowPaymentForm(false);
-      setPaymentAmount('');
-      setPaymentAmountError(null);
       setPaymentNote('');
       toast({
-        body: `Collected in-store payment of ${formatUsd(collectedAmount)} for account ${updated.accountId}${
-          updated.status === 'PartiallyPaid'
-            ? ` (${formatUsd(updated.dueAmount ?? 0)} remaining)`
-            : ''
-        }.`,
+        body: `Collected full payment of ${formatUsd(collectedAmount)} for account ${updated.accountId}.`,
       });
       collectingRef.current = false;
       setCollecting(false);
@@ -281,7 +282,7 @@ export function RetailBillingSection({
       header: 'Plan',
       width: proportional(1.4, { minWidth: 150 }),
       renderCell: (r: RetailBillingRow) => (
-        <VStack gap={0.5}>
+        <VStack gap={0.5} hAlign="start">
           <Text>{r.planName}</Text>
           {r.connectionCount && r.connectionCount > 1 ? (
             <Token size="sm" color="purple" label={`${r.connectionCount} lines (Bulk)`} />
@@ -337,7 +338,7 @@ export function RetailBillingSection({
       width: pixel(120),
       align: 'end',
       renderCell: (r: RetailBillingRow) => {
-        const isCollectible = r.status === 'Unpaid' || r.status === 'PartiallyPaid';
+        const isCollectible = r.status === 'Unpaid';
         return (
           <HStack gap={1} hAlign="end" wrap="nowrap">
             <Button
@@ -451,9 +452,8 @@ export function RetailBillingSection({
       {/* Account Details & Till-Date Collection Drawer */}
       <Drawer
         isOpen={drawerOpen}
-        onOpenChange={(open) => {
-          if (!collecting) setDrawerOpen(open);
-        }}
+        onOpenChange={handleDrawerOpenChange}
+        purpose={showPaymentForm ? 'form' : 'info'}
         label={selectedRecord ? `Account ${selectedRecord.accountId}` : 'Retail Billing Details'}
         width={580}
       >
@@ -473,9 +473,7 @@ export function RetailBillingSection({
               endContent={
                 selectedRecord ? <BillingStatusPill status={selectedRecord.status} /> : undefined
               }
-              onOpenChange={(open) => {
-                if (!collecting) setDrawerOpen(open);
-              }}
+              onOpenChange={handleDrawerOpenChange}
             />
           }
           content={
@@ -612,14 +610,12 @@ export function RetailBillingSection({
                   </VStack>
 
                   {/* Payment Collection Form */}
-                  {(selectedRecord.status === 'Unpaid' ||
-                    selectedRecord.status === 'PartiallyPaid') &&
-                  showPaymentForm ? (
+                  {selectedRecord.status === 'Unpaid' && showPaymentForm ? (
                     <Card padding={4}>
                       <form onSubmit={(e) => void handlePaymentSubmit(e)}>
                         <VStack gap={3}>
                           <HStack hAlign="between" vAlign="center">
-                            <Heading level={4}>Collect In-Store Payment</Heading>
+                            <Heading level={4}>Collect Full In-Store Payment</Heading>
                             <Button
                               size="sm"
                               variant="ghost"
@@ -628,30 +624,13 @@ export function RetailBillingSection({
                             />
                           </HStack>
 
-                          <Text type="supporting">
-                            Collect cash or card payment at retail counter. Channel will be stamped
-                            as Retail Outlet.
-                          </Text>
+                          <Card variant="muted" padding={3}>
+                            <Text weight="bold" hasTabularNumbers>
+                              {formatUsd(activeDue)}
+                            </Text>
+                          </Card>
 
                           <FormLayout>
-                            <TextInput
-                              label="Amount to Collect ($)"
-                              placeholder={String(activeDue)}
-                              inputMode="decimal"
-                              hasClear
-                              value={paymentAmount}
-                              onChange={(val) => {
-                                setPaymentAmount(val);
-                                if (paymentAmountError) setPaymentAmountError(null);
-                              }}
-                              status={
-                                paymentAmountError
-                                  ? { type: 'error', message: paymentAmountError }
-                                  : undefined
-                              }
-                              description={`Outstanding balance: ${formatUsd(activeDue)}. Enter lesser amount for partial settlement.`}
-                              isRequired
-                            />
                             <TextInput
                               label="Receipt / Register Note"
                               placeholder="e.g. Retail POS #4, Cash Register 1"
@@ -665,7 +644,7 @@ export function RetailBillingSection({
                             <Button
                               type="submit"
                               variant="primary"
-                              label="Process In-Store Collection"
+                              label={`Collect ${formatUsd(activeDue)}`}
                               isLoading={collecting}
                               isDisabled={collecting}
                             />
@@ -702,26 +681,20 @@ export function RetailBillingSection({
                   )}
                 </HStack>
                 <HStack gap={2} wrap="wrap">
-                  {selectedRecord &&
-                  (selectedRecord.status === 'Unpaid' ||
-                    selectedRecord.status === 'PartiallyPaid') &&
-                  !showPaymentForm ? (
+                  {selectedRecord && selectedRecord.status === 'Unpaid' && !showPaymentForm ? (
                     <Button
                       variant="primary"
-                      label="Collect Payment"
+                      label="Collect Full Payment"
                       isLoading={collecting}
                       isDisabled={collecting || drawerLoading}
-                      onClick={() => {
-                        setPaymentAmount(String(activeDue));
-                        setPaymentAmountError(null);
-                        setShowPaymentForm(true);
-                      }}
+                      onClick={() => setShowPaymentForm(true)}
                     />
                   ) : null}
                   <Button
                     variant="ghost"
                     label="Close"
-                    onClick={() => setDrawerOpen(false)}
+                    isDisabled={collecting}
+                    onClick={() => handleDrawerOpenChange(false)}
                   />
                 </HStack>
               </HStack>

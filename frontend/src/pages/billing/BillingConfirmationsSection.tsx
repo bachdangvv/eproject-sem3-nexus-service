@@ -454,6 +454,7 @@ export function BillingConfirmationsSection({
             setDialogError(null);
           }
         }}
+        purpose="form"
         width={480}
       >
         <Layout
@@ -523,6 +524,7 @@ export function BillingConfirmationsSection({
             setDialogError(null);
           }
         }}
+        purpose="form"
         width={480}
       >
         <Layout

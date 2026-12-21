@@ -22,7 +22,6 @@ import { Link } from '@astryxdesign/core/Link';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -40,7 +39,6 @@ import {
   getCustomers,
   getDocumentDownloadUrl,
   getDocuments,
-  recordDocument,
   uploadDocument,
 } from '../../services/operationsApi';
 import {
@@ -52,7 +50,6 @@ import {
 } from '../../types/nexus';
 
 type DocumentRow = CustomerDocumentView & Record<string, unknown>;
-type SubmitMode = 'upload' | 'url';
 
 export interface DocumentsSectionProps {
   refreshTrigger: number;
@@ -155,16 +152,14 @@ export function DocumentsSection({
 
   const [detailTarget, setDetailTarget] = useState<CustomerDocumentView | null>(null);
 
-  // Record / Upload dialog state
+  // Upload dialog state
   const [isRecordOpen, setIsRecordOpen] = useState(false);
   const [customerLookupQuery, setCustomerLookupQuery] = useState('');
-  const [submitMode, setSubmitMode] = useState<SubmitMode>('upload');
   const [formCustomerId, setFormCustomerId] = useState<string>('');
   const [formDocType, setFormDocType] = useState<CustomerDocumentType>('AddressProof');
   const [formTitle, setFormTitle] = useState('');
   const [formYear, setFormYear] = useState<number>(CURRENT_YEAR);
   const [formCityCode, setFormCityCode] = useState('');
-  const [formFilePathOrUrl, setFormFilePathOrUrl] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -400,7 +395,6 @@ export function DocumentsSection({
         ? customers.find((c) => String(c.id) === customerFilter) ?? customers[0]
         : customers[0];
     setCustomerLookupQuery('');
-    setSubmitMode('upload');
     setFormCustomerId(defaultCustomer ? String(defaultCustomer.id) : '');
     setFormDocType('AddressProof');
     setFormTitle('');
@@ -413,7 +407,6 @@ export function DocumentsSection({
       defaultCustomer?.cityCode ??
         (cityFilter !== 'ALL' ? cityFilter : cities[0]?.code ?? ''),
     );
-    setFormFilePathOrUrl('');
     setSelectedFile(null);
     setFormError(null);
     setIsRecordOpen(true);
@@ -459,67 +452,35 @@ export function DocumentsSection({
       return;
     }
 
-    if (submitMode === 'upload') {
-      if (!selectedFile) {
-        setFormError('Select a document file to upload.');
-        return;
-      }
-      if (selectedFile.size <= 0) {
-        setFormError('Selected file cannot be empty (0 bytes).');
-        return;
-      }
-      if (selectedFile.size > MAX_DOCUMENT_SIZE_BYTES) {
-        setFormError('File exceeds the 10 MB upload limit.');
-        return;
-      }
-      if (!hasAllowedDocumentExtension(selectedFile.name)) {
-        setFormError(
-          'Unsupported file extension. Allowed: PDF, PNG, JPG, JPEG, WEBP, TXT, CSV, DOC, DOCX.',
-        );
-        return;
-      }
-    } else {
-      const trimmedPath = formFilePathOrUrl.trim();
-      if (!trimmedPath) {
-        setFormError('File path or URL is required.');
-        return;
-      }
-      if (trimmedPath.length > 500) {
-        setFormError('File path or URL must not exceed 500 characters.');
-        return;
-      }
-      if (trimmedPath.includes('..') || trimmedPath.includes('\\')) {
-        setFormError('File path or URL cannot contain ".." or backslash traversal characters.');
-        return;
-      }
-      if (!/^https?:\/\/\S+$/i.test(trimmedPath) && !hasAllowedDocumentExtension(trimmedPath)) {
-        setFormError(
-          'Provide an http(s):// URL or a document path ending with an allowed extension (.pdf, .png, .jpg, .jpeg, .webp, .txt, .csv, .doc, .docx).',
-        );
-        return;
-      }
+    if (!selectedFile) {
+      setFormError('Select a document file to upload.');
+      return;
+    }
+    if (selectedFile.size <= 0) {
+      setFormError('Selected file cannot be empty (0 bytes).');
+      return;
+    }
+    if (selectedFile.size > MAX_DOCUMENT_SIZE_BYTES) {
+      setFormError('File exceeds the 10 MB upload limit.');
+      return;
+    }
+    if (!hasAllowedDocumentExtension(selectedFile.name)) {
+      setFormError(
+        'Unsupported file extension. Allowed: PDF, PNG, JPG, JPEG, WEBP, TXT, CSV, DOC, DOCX.',
+      );
+      return;
     }
 
     setSubmitting(true);
     try {
-      const created =
-        submitMode === 'upload' && selectedFile
-          ? await uploadDocument({
-              customerId: parsedCustomerId,
-              documentType: formDocType,
-              title: trimmedTitle,
-              year: formYear,
-              cityCode: trimmedCity,
-              file: selectedFile,
-            })
-          : await recordDocument({
-              customerId: parsedCustomerId,
-              documentType: formDocType,
-              title: trimmedTitle,
-              filePathOrUrl: formFilePathOrUrl.trim(),
-              year: formYear,
-              cityCode: trimmedCity,
-            });
+      const created = await uploadDocument({
+        customerId: parsedCustomerId,
+        documentType: formDocType,
+        title: trimmedTitle,
+        year: formYear,
+        cityCode: trimmedCity,
+        file: selectedFile,
+      });
 
       if (!isMountedRef.current) return;
       setIsRecordOpen(false);
@@ -550,13 +511,13 @@ export function DocumentsSection({
     {
       key: 'id',
       header: 'ID',
-      width: pixel(72),
+      width: pixel(60),
       renderCell: (row) => <Code>{`#${row.id}`}</Code>,
     },
     {
       key: 'customer',
       header: 'Customer',
-      width: proportional(1.2, { minWidth: 185 }),
+      width: proportional(1.1, { minWidth: 160 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.customerName}</Text>
@@ -570,7 +531,7 @@ export function DocumentsSection({
     {
       key: 'documentType',
       header: 'Type',
-      width: pixel(145),
+      width: pixel(135),
       renderCell: (row) => (
         <Token
           size="sm"
@@ -582,7 +543,7 @@ export function DocumentsSection({
     {
       key: 'title',
       header: 'Document',
-      width: proportional(1.8, { minWidth: 200 }),
+      width: proportional(1.6, { minWidth: 175 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="medium">{row.title}</Text>
@@ -595,13 +556,13 @@ export function DocumentsSection({
     {
       key: 'year',
       header: 'Year',
-      width: pixel(70),
+      width: pixel(64),
       renderCell: (row) => <Code>{String(row.year)}</Code>,
     },
     {
       key: 'cityCode',
       header: 'City',
-      width: pixel(135),
+      width: pixel(120),
       renderCell: (row) => {
         const cityName = cityNameMap.get(row.cityCode);
         return (
@@ -616,7 +577,7 @@ export function DocumentsSection({
     {
       key: 'uploaded',
       header: 'Archived',
-      width: pixel(165),
+      width: pixel(150),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Timestamp value={row.uploadedAt} format="date_time" />
@@ -629,7 +590,7 @@ export function DocumentsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(160),
+      width: pixel(145),
       align: 'end',
       renderCell: (row) => {
         if (!row.hasStoredFile) {
@@ -637,7 +598,7 @@ export function DocumentsSection({
             <Button
               size="sm"
               variant="secondary"
-              label="Inspect"
+              label="View"
               onClick={() => setDetailTarget(row)}
             />
           );
@@ -652,7 +613,7 @@ export function DocumentsSection({
           },
           {
             id: 'inspect',
-            label: 'Inspect Details',
+            label: 'View Details',
             onClick: () => setDetailTarget(row),
           },
         ];
@@ -700,7 +661,7 @@ export function DocumentsSection({
               type="search"
               label="Search Archive"
               isLabelHidden
-              placeholder="Search title, customer, path..."
+              placeholder="Search title, customer, file..."
               startIcon={<Icon icon="search" />}
               value={searchInput}
               onChange={setSearchInput}
@@ -730,12 +691,9 @@ export function DocumentsSection({
                 }}
               />
             )}
-            <Text type="supporting" hasTabularNumbers>
-              {`Total: ${filteredDocuments.length} document${filteredDocuments.length === 1 ? '' : 's'}`}
-            </Text>
             <Button
               variant="primary"
-              label="Record Document"
+              label="Upload Document"
               icon={<Icon icon="upload" />}
               onClick={openRecordModal}
             />
@@ -804,7 +762,7 @@ export function DocumentsSection({
             actions={
               <Button
                 variant="primary"
-                label="Record First Document"
+                label="Upload First Document"
                 icon={<Icon icon="upload" />}
                 onClick={openRecordModal}
               />
@@ -847,8 +805,8 @@ export function DocumentsSection({
         <Layout
           header={
             <DialogHeader
-              title="Record Customer Document"
-              subtitle="Upload a scanned file or register an archival document path or URL."
+              title="Upload Customer Document"
+              subtitle="Upload a customer KYC, contract, or billing file to the archive."
               onOpenChange={(open) => {
                 if (!submitting) setIsRecordOpen(open);
               }}
@@ -862,18 +820,6 @@ export function DocumentsSection({
                   error={formError}
                   onDismiss={() => setFormError(null)}
                 />
-
-                <SegmentedControl
-                  label="Submission Mode"
-                  value={submitMode}
-                  onChange={(val) => {
-                    setSubmitMode(val as SubmitMode);
-                    setFormError(null);
-                  }}
-                >
-                  <SegmentedControlItem value="upload" label="Upload File" />
-                  <SegmentedControlItem value="url" label="Path / URL" />
-                </SegmentedControl>
 
                 <form id="record-document-form" onSubmit={handleSubmit}>
                   <FormLayout>
@@ -943,32 +889,21 @@ export function DocumentsSection({
                       width="100%"
                     />
 
-                    {submitMode === 'upload' ? (
-                      <FileInput
-                        label="Document File"
-                        mode="dropzone"
-                        accept={ACCEPTED_EXTENSIONS}
-                        maxSize={MAX_DOCUMENT_SIZE_BYTES}
-                        description="Max 10 MB. Accepted: PDF, PNG, JPG, WEBP, TXT, CSV, DOC, DOCX."
-                        isRequired
-                        value={selectedFile}
-                        onChange={(fileOrFiles) =>
-                          setSelectedFile(
-                            Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
-                          )
-                        }
-                        width="100%"
-                      />
-                    ) : (
-                      <TextInput
-                        label="File Path or URL"
-                        placeholder="/documents/2026/101/utility_bill.pdf"
-                        value={formFilePathOrUrl}
-                        onChange={setFormFilePathOrUrl}
-                        isRequired
-                        width="100%"
-                      />
-                    )}
+                    <FileInput
+                      label="Document File"
+                      mode="dropzone"
+                      accept={ACCEPTED_EXTENSIONS}
+                      maxSize={MAX_DOCUMENT_SIZE_BYTES}
+                      description="Max 10 MB. Accepted: PDF, PNG, JPG, WEBP, TXT, CSV, DOC, DOCX."
+                      isRequired
+                      value={selectedFile}
+                      onChange={(fileOrFiles) =>
+                        setSelectedFile(
+                          Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles,
+                        )
+                      }
+                      width="100%"
+                    />
                   </FormLayout>
                 </form>
               </VStack>
@@ -987,7 +922,7 @@ export function DocumentsSection({
                   type="submit"
                   form="record-document-form"
                   variant="primary"
-                  label={submitMode === 'upload' ? 'Upload & Archive' : 'Record Document'}
+                  label="Upload & Archive"
                   isLoading={submitting}
                   isDisabled={submitting}
                 />
@@ -1060,17 +995,11 @@ export function DocumentsSection({
                     <MetadataListItem label="Uploaded At">
                       <Timestamp value={detailTarget.uploadedAt} format="date_time" />
                     </MetadataListItem>
-                    <MetadataListItem label="Storage Mode">
-                      {detailTarget.hasStoredFile ? 'Stored Binary File' : 'Reference Path / URL'}
-                    </MetadataListItem>
-                    <MetadataListItem label="File Path or URL">
-                      <CopyableId value={detailTarget.filePathOrUrl} label="Path/URL" wrap />
+                    <MetadataListItem label="File Status">
+                      {detailTarget.hasStoredFile ? 'Uploaded File' : 'Reference Only'}
                     </MetadataListItem>
                     {detailTarget.hasStoredFile && (
                       <>
-                        <MetadataListItem label="Original Filename">
-                          {detailTarget.originalFileName || '—'}
-                        </MetadataListItem>
                         <MetadataListItem label="Content Type">
                           {detailTarget.contentType || '—'}
                         </MetadataListItem>
@@ -1083,32 +1012,50 @@ export function DocumentsSection({
 
                   {detailTarget.hasStoredFile ? (
                     <Card padding={4} variant="muted">
-                      <HStack gap={3} vAlign="center" wrap="wrap">
-                        <Link href={getDocumentDownloadUrl(detailTarget.id)} download isStandalone>
-                          Download Stored File
-                        </Link>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          label="Open Inline Preview"
-                          icon={<Icon icon="externalLink" />}
-                          onClick={() =>
-                            window.open(
-                              getDocumentDownloadUrl(detailTarget.id, true),
-                              '_blank',
-                              'noopener,noreferrer',
-                            )
-                          }
-                        />
-                      </HStack>
+                      <VStack gap={3}>
+                        <VStack gap={0.5}>
+                          <Text type="supporting" size="sm">
+                            Stored File
+                          </Text>
+                          <Text weight="medium">
+                            {detailTarget.originalFileName || detailTarget.filePathOrUrl}
+                          </Text>
+                        </VStack>
+                        <HStack gap={3} vAlign="center" wrap="wrap">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            label="Open Inline Preview"
+                            icon={<Icon icon="externalLink" />}
+                            onClick={() =>
+                              window.open(
+                                getDocumentDownloadUrl(detailTarget.id, true),
+                                '_blank',
+                                'noopener,noreferrer',
+                              )
+                            }
+                          />
+                          <Link href={getDocumentDownloadUrl(detailTarget.id)} download isStandalone>
+                            Download File
+                          </Link>
+                        </HStack>
+                      </VStack>
                     </Card>
-                  ) : /^https?:\/\//i.test(detailTarget.filePathOrUrl) ? (
+                  ) : (
                     <Card padding={4} variant="muted">
-                      <Link href={detailTarget.filePathOrUrl} isExternalLink isStandalone>
-                        Open External Document URL
-                      </Link>
+                      <VStack gap={2}>
+                        <Text type="supporting" size="sm">
+                          Archived Reference
+                        </Text>
+                        <CopyableId value={detailTarget.filePathOrUrl} label="Reference" wrap />
+                        {/^https?:\/\//i.test(detailTarget.filePathOrUrl) && (
+                          <Link href={detailTarget.filePathOrUrl} isExternalLink isStandalone>
+                            Open External Document URL
+                          </Link>
+                        )}
+                      </VStack>
                     </Card>
-                  ) : null}
+                  )}
                 </VStack>
               )}
             </LayoutContent>

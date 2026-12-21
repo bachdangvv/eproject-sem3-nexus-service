@@ -5,12 +5,10 @@ import {
   ApiError,
   type BillingView,
   type CityView,
-  type ConnectionLifecycleView,
   type CustomerQueryCategory,
   type CustomerQueryView,
   type InvoiceItemView,
   type OrderView,
-  type PaymentItemView,
   type PlanChangeRequestView,
 } from '../../types/nexus';
 
@@ -61,19 +59,10 @@ export interface CustomerSectionProps {
 }
 
 export type OrderRow = OrderView & Record<string, unknown>;
-export type ConnectionRow = ConnectionLifecycleView & Record<string, unknown>;
 export type BillingRow = BillingView & Record<string, unknown>;
 export type InvoiceRow = InvoiceItemView & Record<string, unknown>;
-export type PaymentRow = PaymentItemView & Record<string, unknown>;
 export type PlanChangeRow = PlanChangeRequestView & Record<string, unknown>;
 export type CustomerQueryRow = CustomerQueryView & Record<string, unknown>;
-
-export const CUSTOMER_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'Individual', label: 'Individual' },
-  { value: 'Corporate', label: 'Corporate' },
-  { value: 'Enterprise', label: 'Enterprise' },
-  { value: 'Government', label: 'Government' },
-];
 
 export const QUERY_CATEGORY_OPTIONS: Array<{ value: CustomerQueryCategory; label: string }> = [
   { value: 'Billing', label: 'Billing' },
@@ -116,32 +105,4 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
 export function formatCityDisplay(cityCode: string, cities: CityView[]): string {
   const match = cities.find((c) => c.code === cityCode);
   return match ? `${match.code} — ${match.name}` : cityCode;
-}
-
-export function formatChannelLabel(channel: string): string {
-  if (channel === 'CustomerPortal') return 'Customer Online';
-  if (channel === 'RetailOutlet') return 'Retail Outlet';
-  if (channel === 'CityOffice') return 'City Office';
-  if (channel === 'Advance') return 'Advance Credit';
-  return channel || 'City Office';
-}
-
-export function validatePositiveCurrency(
-  raw: string,
-): { value: number | null; error: string | null } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { value: null, error: 'Payment amount is required.' };
-  }
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
-    return {
-      value: null,
-      error: 'Enter a valid positive amount with up to two decimal places.',
-    };
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0.01) {
-    return { value: null, error: 'Payment amount must be at least $0.01.' };
-  }
-  return { value: parsed, error: null };
 }

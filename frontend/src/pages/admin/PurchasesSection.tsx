@@ -1,13 +1,15 @@
 /**
- * Admin hardware purchase order lifecycle section (GET/POST /api/admin/purchases, receive/cancel).
+ * Admin hardware purchase order lifecycle, stock demand, and embedded vendor payment management
+ * (GET/POST /api/admin/purchases, receive/cancel, /api/admin/vendor-payments, /api/admin/equipment-demand).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -15,6 +17,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -24,7 +27,6 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ActionIconButton } from '../../components/ActionIconButton';
 import { ApiErrorBanner, CopyableId, formatUsd, StatusLabel } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
@@ -32,8 +34,10 @@ import { getProducts } from '../../services/catalogApi';
 import {
   cancelPurchase,
   createPurchase,
+  createVendorPayment,
   getEquipmentDemand,
   getPurchases,
+  getVendorPayments,
   getVendors,
   receivePurchase,
 } from '../../services/inventoryApi';
@@ -43,6 +47,9 @@ import type {
   PurchaseOrderInput,
   PurchaseOrderStatus,
   PurchaseOrderView,
+  VendorPaymentInput,
+  VendorPaymentMethod,
+  VendorPaymentView,
   VendorView,
 } from '../../types/nexus';
 import {
@@ -51,8 +58,10 @@ import {
   PURCHASE_STATUS_OPTIONS,
   validatePositiveInteger,
   validateUnitPrice,
+  VENDOR_PAYMENT_METHOD_OPTIONS,
   type AdminSectionProps,
   type PurchaseOrderRow,
+  type VendorPaymentRow,
 } from './adminTypes';
 
 interface PurchaseFormState {
@@ -71,6 +80,17 @@ interface PurchaseFieldErrors {
   note?: string;
 }
 
+interface PaymentFormState {
+  method: VendorPaymentMethod;
+  reference: string;
+  note: string;
+}
+
+interface PaymentFieldErrors {
+  reference?: string;
+  note?: string;
+}
+
 const DEFAULT_PURCHASE_FORM: PurchaseFormState = {
   vendorId: 0,
   productId: 0,
@@ -79,17 +99,35 @@ const DEFAULT_PURCHASE_FORM: PurchaseFormState = {
   note: '',
 };
 
-function formatDateTime(raw: string | null): string {
+const DEFAULT_PAYMENT_FORM: PaymentFormState = {
+  method: 'BankTransfer',
+  reference: '',
+  note: '',
+};
+
+function formatDate(raw: string | null): string {
   if (!raw) return '—';
   try {
-    const d = new Date(raw);
-    return d.toLocaleDateString(undefined, {
+    return new Date(raw).toLocaleDateString(undefined, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
     });
   } catch {
     return raw;
+  }
+}
+
+function formatPaymentMethod(method: string): string {
+  switch (method) {
+    case 'BankTransfer':
+      return 'Bank Transfer';
+    case 'Cheque':
+      return 'Cheque';
+    case 'Cash':
+      return 'Cash';
+    default:
+      return method;
   }
 }
 
@@ -109,6 +147,8 @@ export function PurchasesSection({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [isDemandDrawerOpen, setIsDemandDrawerOpen] = useState(false);
+
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<PurchaseFormState>(DEFAULT_PURCHASE_FORM);
   const [createFieldErrors, setCreateFieldErrors] = useState<PurchaseFieldErrors>({});
@@ -121,9 +161,21 @@ export function PurchasesSection({
   const [cancellingPo, setCancellingPo] = useState<PurchaseOrderView | null>(null);
   const [cancelling, setCancelling] = useState(false);
 
+  // Embedded Vendor Payments Drawer state
+  const [paymentDrawerPoId, setPaymentDrawerPoId] = useState<number | null>(null);
+  const [poPayments, setPoPayments] = useState<VendorPaymentView[]>([]);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+  const [paymentsLoadError, setPaymentsLoadError] = useState<string | null>(null);
+  const [paymentForm, setPaymentForm] = useState<PaymentFormState>(DEFAULT_PAYMENT_FORM);
+  const [paymentFieldErrors, setPaymentFieldErrors] = useState<PaymentFieldErrors>({});
+  const [paymentSubmitError, setPaymentSubmitError] = useState<string | null>(null);
+  const [submittingPayment, setSubmittingPayment] = useState(false);
+
   const hasLoadedOnceRef = useRef(false);
+  const lastRefreshTriggerRef = useRef(refreshTrigger);
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const paymentsReqSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -169,7 +221,9 @@ export function PurchasesSection({
   );
 
   useEffect(() => {
-    const isSilent = hasLoadedOnceRef.current && refreshTrigger > 0;
+    const isSilent =
+      hasLoadedOnceRef.current && refreshTrigger !== lastRefreshTriggerRef.current;
+    lastRefreshTriggerRef.current = refreshTrigger;
     hasLoadedOnceRef.current = true;
     void loadData(isSilent);
   }, [loadData, refreshTrigger]);
@@ -177,19 +231,28 @@ export function PurchasesSection({
   const activeVendors = useMemo(() => vendors.filter((v) => v.active), [vendors]);
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
 
-  const vendorSelectOptions = useMemo(() => {
-    return activeVendors.map((v) => ({
-      value: String(v.id),
-      label: `${v.code} - ${v.name}`,
-    }));
-  }, [activeVendors]);
+  const vendorSelectOptions = useMemo(
+    () =>
+      activeVendors.map((v) => ({
+        value: String(v.id),
+        label: `${v.code} - ${v.name}`,
+      })),
+    [activeVendors],
+  );
 
-  const productSelectOptions = useMemo(() => {
-    return activeProducts.map((p) => ({
-      value: String(p.id),
-      label: `${p.name} (Stock: ${p.quantityInStock})`,
-    }));
-  }, [activeProducts]);
+  const productSelectOptions = useMemo(
+    () =>
+      activeProducts.map((p) => ({
+        value: String(p.id),
+        label: `${p.name} (Stock: ${p.quantityInStock})`,
+      })),
+    [activeProducts],
+  );
+
+  const shortageItems = useMemo(
+    () => equipmentDemand.filter((d) => d.shortage > 0),
+    [equipmentDemand],
+  );
 
   const filteredPurchases = useMemo<PurchaseOrderRow[]>(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -214,14 +277,28 @@ export function PurchasesSection({
     resetKey: `${statusFilter}:${searchQuery.trim().toLowerCase()}`,
   });
 
-  const orderedCount = useMemo(() => purchases.filter((p) => p.status === 'Ordered').length, [purchases]);
-  const receivedCount = useMemo(() => purchases.filter((p) => p.status === 'Received').length, [purchases]);
-  const totalSpend = useMemo(
-    () => purchases.filter((p) => p.status !== 'Cancelled').reduce((sum, p) => sum + p.totalAmount, 0),
-    [purchases],
+  const activePaymentPo = useMemo(
+    () => (paymentDrawerPoId !== null ? purchases.find((p) => p.id === paymentDrawerPoId) ?? null : null),
+    [purchases, paymentDrawerPoId],
   );
 
-  // Live total calculation for purchase order form
+  const activePoRemaining = useMemo(() => {
+    if (!activePaymentPo) return 0;
+    return Math.max(0, Number((activePaymentPo.totalAmount - activePaymentPo.paidAmount).toFixed(2)));
+  }, [activePaymentPo]);
+
+  const poPaymentRows = useMemo<VendorPaymentRow[]>(
+    () =>
+      [...poPayments]
+        .sort((a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime())
+        .map((item) => ({ ...item })),
+    [poPayments],
+  );
+
+  const poPaymentsPagination = useClientPagination(poPaymentRows, {
+    resetKey: String(paymentDrawerPoId ?? ''),
+  });
+
   const parsedQty = Number(createForm.quantityText) || 0;
   const parsedPrice = Number(createForm.unitPriceText) || 0;
   const liveTotalAmount = parsedQty > 0 && parsedPrice > 0 ? parsedQty * parsedPrice : 0;
@@ -244,13 +321,60 @@ export function PurchasesSection({
     setIsCreateOpen(true);
   };
 
+  const openCreateFromDemand = (demand: EquipmentDemandView) => {
+    setIsDemandDrawerOpen(false);
+    setCreateForm({
+      vendorId: activeVendors[0]?.id ?? 0,
+      productId: demand.productId,
+      quantityText: String(Math.max(demand.shortage, 1)),
+      unitPriceText: demand.replacementPrice > 0 ? String(demand.replacementPrice) : '',
+      note: `Replenishment for ${demand.committedOrdersCount} active order(s).`,
+    });
+    setCreateFieldErrors({});
+    setCreateError(null);
+    setIsCreateOpen(true);
+  };
+
+  const loadPaymentsForPo = useCallback(async (poId: number) => {
+    const seq = ++paymentsReqSeqRef.current;
+    setLoadingPayments(true);
+    setPaymentsLoadError(null);
+    try {
+      const items = await getVendorPayments(poId);
+      if (!isMountedRef.current || seq !== paymentsReqSeqRef.current) return;
+      setPoPayments(items);
+    } catch (err) {
+      if (!isMountedRef.current || seq !== paymentsReqSeqRef.current) return;
+      setPaymentsLoadError(extractErrorMessage(err, 'Failed to load vendor payments.'));
+    } finally {
+      if (isMountedRef.current && seq === paymentsReqSeqRef.current) {
+        setLoadingPayments(false);
+      }
+    }
+  }, []);
+
+  const openPaymentsDrawer = (po: PurchaseOrderView) => {
+    setPaymentDrawerPoId(po.id);
+    setPoPayments([]);
+    setPaymentsLoadError(null);
+    setPaymentFieldErrors({});
+    setPaymentSubmitError(null);
+    setPaymentForm({
+      method: 'BankTransfer',
+      reference: '',
+      note: '',
+    });
+    void loadPaymentsForPo(po.id);
+  };
+
   const handleProductChange = (productIdStr: string) => {
     const prodId = Number(productIdStr);
     const prod = activeProducts.find((p) => p.id === prodId);
     setCreateForm((prev) => ({
       ...prev,
       productId: prodId,
-      unitPriceText: prod && prod.replacementPrice > 0 ? String(prod.replacementPrice) : prev.unitPriceText,
+      unitPriceText:
+        prod && prod.replacementPrice > 0 ? String(prod.replacementPrice) : prev.unitPriceText,
     }));
     setCreateFieldErrors((prev) => ({ ...prev, productId: undefined }));
   };
@@ -327,7 +451,7 @@ export function PurchasesSection({
       if (!isMountedRef.current) return;
       setReceivingPo(null);
       toast({
-        body: `Purchase order ${updated.orderNumber} marked as Received. Stock increased by ${updated.quantity} units!`,
+        body: `Purchase order ${updated.orderNumber} received. Stock increased by ${updated.quantity} units.`,
       });
       pagination.focusItem((item) => item.id === updated.id);
       await loadData(true);
@@ -360,12 +484,64 @@ export function PurchasesSection({
     }
   };
 
+  const handleRecordPaymentSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submittingPayment || !activePaymentPo || activePoRemaining <= 0) return;
+
+    const errors: PaymentFieldErrors = {};
+    if (paymentForm.reference.trim().length > 100) {
+      errors.reference = 'Reference must be 100 characters or fewer.';
+    }
+    if (paymentForm.note.trim().length > 300) {
+      errors.note = 'Note must be 300 characters or fewer.';
+    }
+
+    setPaymentFieldErrors(errors);
+    setPaymentSubmitError(null);
+    if (Object.keys(errors).length > 0) return;
+
+    const payload: VendorPaymentInput = {
+      purchaseOrderId: activePaymentPo.id,
+      amount: activePoRemaining,
+      method: paymentForm.method,
+      reference: paymentForm.reference.trim() || null,
+      note: paymentForm.note.trim() || null,
+    };
+
+    setSubmittingPayment(true);
+    try {
+      const recorded = await createVendorPayment(payload);
+      if (!isMountedRef.current) return;
+      toast({
+        body: `Recorded full payment of ${formatUsd(recorded.amount)} (${recorded.paymentNumber}) for ${activePaymentPo.orderNumber}.`,
+      });
+      setPaymentForm({
+        method: paymentForm.method,
+        reference: '',
+        note: '',
+      });
+      setPaymentFieldErrors({});
+      await Promise.all([loadPaymentsForPo(activePaymentPo.id), loadData(true)]);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const serverFields = extractFieldErrors(err);
+      setPaymentFieldErrors((prev) => ({
+        ...prev,
+        reference: serverFields.reference ?? prev.reference,
+        note: serverFields.note ?? prev.note,
+      }));
+      setPaymentSubmitError(extractErrorMessage(err, 'Could not record vendor payment.'));
+    } finally {
+      if (isMountedRef.current) setSubmittingPayment(false);
+    }
+  };
+
   const renderStatus = (status: PurchaseOrderStatus) => {
     switch (status) {
       case 'Ordered':
         return <Token size="sm" color="orange" label="Ordered" />;
       case 'Received':
-        return <Token size="sm" color="green" label="Received (Stock In)" />;
+        return <Token size="sm" color="green" label="Received" />;
       case 'Cancelled':
         return <Token size="sm" color="gray" label="Cancelled" />;
     }
@@ -373,20 +549,17 @@ export function PurchasesSection({
 
   const renderPaymentStatus = (row: PurchaseOrderRow) => {
     const isPaid = row.paymentStatus === 'Paid';
-    const isPartial = row.paymentStatus === 'PartiallyPaid';
     return (
       <VStack gap={0.5}>
         <HStack gap={1.5} vAlign="center" wrap="nowrap">
           {isPaid ? (
-            <StatusLabel variant="success" label="Fully Paid" />
-          ) : isPartial ? (
-            <StatusLabel variant="warning" label="Partially Paid" />
+            <StatusLabel variant="success" label="Paid" />
           ) : (
             <StatusLabel variant="error" label="Unpaid" />
           )}
         </HStack>
         <Text type="supporting" size="sm" hasTabularNumbers>
-          {`${formatUsd(row.paidAmount)} / ${formatUsd(row.totalAmount)}`}
+          {formatUsd(row.totalAmount)}
         </Text>
       </VStack>
     );
@@ -401,7 +574,7 @@ export function PurchasesSection({
         <VStack gap={0.5}>
           <CopyableId value={row.orderNumber} label="PO" />
           <Text type="supporting" size="sm">
-            {formatDateTime(row.orderedAt)}
+            {formatDate(row.orderedAt)}
           </Text>
         </VStack>
       ),
@@ -409,7 +582,7 @@ export function PurchasesSection({
     {
       key: 'vendor',
       header: 'Vendor & Product',
-      width: proportional(1.4, { minWidth: 150 }),
+      width: proportional(1.4, { minWidth: 160 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold">{row.vendorName}</Text>
@@ -422,7 +595,7 @@ export function PurchasesSection({
     {
       key: 'quantity',
       header: 'Qty / Total',
-      width: pixel(130),
+      width: pixel(135),
       renderCell: (row) => (
         <VStack gap={0.5}>
           <Text weight="semibold" hasTabularNumbers>
@@ -436,14 +609,14 @@ export function PurchasesSection({
     },
     {
       key: 'status',
-      header: 'Order Status',
-      width: pixel(140),
+      header: 'Status',
+      width: pixel(135),
       renderCell: (row) => (
-        <VStack gap={0.5}>
+        <VStack gap={0.5} hAlign="start">
           {renderStatus(row.status)}
           {row.receivedAt && (
             <Text type="supporting" size="sm">
-              {`In: ${formatDateTime(row.receivedAt)}`}
+              {`In: ${formatDate(row.receivedAt)}`}
             </Text>
           )}
         </VStack>
@@ -452,167 +625,126 @@ export function PurchasesSection({
     {
       key: 'paymentStatus',
       header: 'Payment',
-      width: pixel(150),
+      width: pixel(155),
       renderCell: (row) => renderPaymentStatus(row),
     },
     {
       key: 'actions',
       header: 'Actions',
+      width: pixel(245),
+      align: 'end',
+      renderCell: (row) => {
+        const moreItems: DropdownMenuOption[] =
+          row.status === 'Ordered'
+            ? [
+                {
+                  id: 'cancel',
+                  label: 'Cancel Order',
+                  variant: 'destructive',
+                  onClick: () => setCancellingPo(row),
+                },
+              ]
+            : [];
+
+        return (
+          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
+            {row.status === 'Ordered' && (
+              <Button
+                size="sm"
+                variant="primary"
+                label="Receive"
+                onClick={() => setReceivingPo(row)}
+              />
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              label="Payments"
+              onClick={() => openPaymentsDrawer(row)}
+            />
+            {moreItems.length > 0 && (
+              <MoreMenu
+                size="sm"
+                variant="ghost"
+                alignment="end"
+                label="More order actions"
+                items={moreItems}
+              />
+            )}
+          </HStack>
+        );
+      },
+    },
+  ];
+
+  const paymentHistoryColumns: TableColumn<VendorPaymentRow>[] = [
+    {
+      key: 'paymentNumber',
+      header: 'Payment',
+      width: proportional(1.2, { minWidth: 145 }),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <CopyableId value={row.paymentNumber} label="Payment" />
+          <Text type="supporting" size="sm">
+            {formatDate(row.paidAt)}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'method',
+      header: 'Method & Ref',
+      width: proportional(1.2, { minWidth: 140 }),
+      renderCell: (row) => (
+        <VStack gap={0.5}>
+          <Text weight="medium">{formatPaymentMethod(row.method)}</Text>
+          {(row.reference || row.note) && (
+            <Text type="supporting" size="sm">
+              {[row.reference, row.note].filter(Boolean).join(' · ')}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
       width: pixel(105),
       align: 'end',
       renderCell: (row) => (
-        <HStack gap={1.5} hAlign="end" wrap="nowrap">
-          {row.status === 'Ordered' ? (
-            <>
-              <ActionIconButton
-                action="receive"
-                variant="primary"
-                label="Receive into Stock"
-                onClick={() => setReceivingPo(row)}
-              />
-              <ActionIconButton
-                action="cancel"
-                variant="ghost"
-                label="Cancel Purchase Order"
-                onClick={() => setCancellingPo(row)}
-              />
-            </>
-          ) : (
-            <Text type="supporting" size="sm">
-              {row.status === 'Received' ? 'Stock Added' : 'Closed'}
-            </Text>
-          )}
-        </HStack>
+        <Text weight="semibold" hasTabularNumbers>
+          {formatUsd(row.amount)}
+        </Text>
       ),
     },
   ];
 
   return (
-    <VStack gap={5}>
-      <Grid columns={{ minWidth: 200, max: 4 }} gap={4}>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Total Purchase Orders
-            </Text>
-            <Heading level={2} type="display-3">
-              {purchases.length}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Equipment procurement lists
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Pending Delivery
-            </Text>
-            <Heading level={2} type="display-3">
-              {orderedCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Ordered, waiting for stock-in
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Received into Stock
-            </Text>
-            <Heading level={2} type="display-3">
-              {receivedCount}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Inventory replenished
-            </Text>
-          </VStack>
-        </Card>
-        <Card padding={4}>
-          <VStack gap={1}>
-            <Text type="supporting" size="sm">
-              Procurement Value
-            </Text>
-            <Heading level={2} type="display-3">
-              {formatUsd(totalSpend)}
-            </Heading>
-            <Text type="supporting" size="sm">
-              Committed hardware spend
-            </Text>
-          </VStack>
-        </Card>
-      </Grid>
-
-      {equipmentDemand.length > 0 && (
-        <Card padding={5}>
-          <VStack gap={3}>
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-              <Heading level={3}>Equipment Demand vs Stock</Heading>
-              <Badge
-                variant="neutral"
-                label={`${equipmentDemand.filter((d) => d.shortage > 0).length} shortage`}
-              />
-            </HStack>
-            <Grid columns={{ minWidth: 320, max: 2 }} gap={3}>
-              {equipmentDemand.map((d) => (
-                <Card key={d.productId} variant="muted" padding={3}>
-                  <VStack gap={2}>
-                    <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
-                      <Text weight="semibold">{d.productName}</Text>
-                      <Token
-                        size="sm"
-                        color={d.shortage > 0 ? 'red' : 'green'}
-                        label={d.shortage > 0 ? `Short ${d.shortage}` : 'In Stock'}
-                      />
-                    </HStack>
-                    <HStack gap={3} wrap="wrap">
-                      <Text type="supporting" hasTabularNumbers>
-                        Stock: {d.quantityInStock}
-                      </Text>
-                      <Text type="supporting" hasTabularNumbers>
-                        Needed: {d.committedQuantity} ({d.committedOrdersCount})
-                      </Text>
-                      <Text type="supporting" hasTabularNumbers>
-                        Incoming PO: {d.incomingPurchaseOrderQty}
-                      </Text>
-                    </HStack>
-                    {d.shortage > 0 && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        label={`Create PO (${Math.max(d.shortage, 1)})`}
-                        onClick={() => {
-                          setCreateForm({
-                            vendorId: activeVendors[0]?.id ?? 0,
-                            productId: d.productId,
-                            quantityText: String(Math.max(d.shortage, 1)),
-                            unitPriceText: d.replacementPrice > 0 ? String(d.replacementPrice) : '',
-                            note: `Replenishment for ${d.committedOrdersCount} active order(s).`,
-                          });
-                          setCreateFieldErrors({});
-                          setCreateError(null);
-                          setIsCreateOpen(true);
-                        }}
-                      />
-                    )}
-                  </VStack>
-                </Card>
-              ))}
-            </Grid>
-          </VStack>
-        </Card>
+    <VStack gap={4}>
+      {shortageItems.length > 0 && (
+        <Banner
+          status="warning"
+          container="card"
+          collapsible={false}
+          title={`${shortageItems.length} equipment item${shortageItems.length > 1 ? 's' : ''} below active order demand`}
+          description={shortageItems
+            .map((item) => `${item.productName} (short ${item.shortage})`)
+            .join(', ')}
+          endContent={
+            <Button
+              size="sm"
+              variant="secondary"
+              label="View Stock Demand"
+              onClick={() => setIsDemandDrawerOpen(true)}
+            />
+          }
+        />
       )}
 
       <Card padding={6}>
         <VStack gap={5}>
-          <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-            <HStack gap={2} vAlign="center">
-              <Heading level={2}>Equipment Purchases & Orders</Heading>
-              <Badge variant="neutral" label={`${filteredPurchases.length} orders`} />
-            </HStack>
-
-            <HStack gap={2} vAlign="end" wrap="wrap">
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+            <HStack gap={2} vAlign="center" wrap="wrap">
               <Selector
                 label="Status Filter"
                 isLabelHidden
@@ -627,10 +759,24 @@ export function PurchasesSection({
                 placeholder="Search PO #, vendor, product..."
                 startIcon={<Icon icon="search" />}
                 hasClear
-                width={250}
+                width={260}
                 value={searchQuery}
                 onChange={setSearchQuery}
               />
+            </HStack>
+
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              {equipmentDemand.length > 0 && (
+                <Button
+                  variant="secondary"
+                  label={
+                    shortageItems.length > 0
+                      ? `Stock Demand (${shortageItems.length})`
+                      : 'Stock Demand'
+                  }
+                  onClick={() => setIsDemandDrawerOpen(true)}
+                />
+              )}
               <Button variant="primary" label="New Purchase Order" onClick={openCreateDialog} />
             </HStack>
           </HStack>
@@ -666,7 +812,7 @@ export function PurchasesSection({
                     description={
                       searchQuery.trim() || statusFilter !== 'ALL'
                         ? 'No purchase orders match your current filters.'
-                        : 'Place equipment orders to suppliers to stock modems, routers, and installation hardware.'
+                        : 'Place equipment orders to suppliers to restock modems, routers, and hardware.'
                     }
                     icon={<Icon icon="info" />}
                     actions={
@@ -698,6 +844,309 @@ export function PurchasesSection({
           )}
         </VStack>
 
+        {/* Stock Demand vs Inventory Drawer */}
+        <Drawer
+          isOpen={isDemandDrawerOpen}
+          onOpenChange={setIsDemandDrawerOpen}
+          purpose="info"
+          side="end"
+          width={560}
+          label="Equipment Demand vs Stock"
+        >
+          <Layout
+            header={
+              <DrawerHeader
+                title="Equipment Demand vs Stock"
+                subtitle="Compare warehouse inventory against committed orders and incoming POs."
+                onOpenChange={setIsDemandDrawerOpen}
+              />
+            }
+            content={
+              <LayoutContent>
+                {equipmentDemand.length === 0 ? (
+                  <EmptyState
+                    title="No active equipment demand"
+                    description="Active hardware demand metrics will appear here."
+                    icon={<Icon icon="info" />}
+                    isCompact
+                  />
+                ) : (
+                  <VStack gap={3}>
+                    {equipmentDemand.map((d) => (
+                      <Card key={d.productId} variant="muted" padding={3}>
+                        <VStack gap={2}>
+                          <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+                            <Text weight="semibold">{d.productName}</Text>
+                            <Token
+                              size="sm"
+                              color={d.shortage > 0 ? 'red' : 'green'}
+                              label={d.shortage > 0 ? `Short ${d.shortage}` : 'In Stock'}
+                            />
+                          </HStack>
+                          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+                            <HStack gap={3} wrap="wrap">
+                              <Text type="supporting" size="sm" hasTabularNumbers>
+                                Stock: {d.quantityInStock}
+                              </Text>
+                              <Text type="supporting" size="sm" hasTabularNumbers>
+                                Needed: {d.committedQuantity} ({d.committedOrdersCount})
+                              </Text>
+                              <Text type="supporting" size="sm" hasTabularNumbers>
+                                Incoming PO: {d.incomingPurchaseOrderQty}
+                              </Text>
+                            </HStack>
+                            {d.shortage > 0 && (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                label={`Create PO (${Math.max(d.shortage, 1)})`}
+                                onClick={() => openCreateFromDemand(d)}
+                              />
+                            )}
+                          </HStack>
+                        </VStack>
+                      </Card>
+                    ))}
+                  </VStack>
+                )}
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter hasDivider>
+                <HStack hAlign="end">
+                  <Button
+                    variant="secondary"
+                    label="Close"
+                    onClick={() => setIsDemandDrawerOpen(false)}
+                  />
+                </HStack>
+              </LayoutFooter>
+            }
+          />
+        </Drawer>
+
+        {/* Embedded PO Vendor Payments Drawer */}
+        <Drawer
+          isOpen={activePaymentPo !== null}
+          onOpenChange={(open) => {
+            if (!open && !submittingPayment) setPaymentDrawerPoId(null);
+          }}
+          purpose="form"
+          side="end"
+          width={560}
+          label="Purchase Order Payments"
+        >
+          <Layout
+            header={
+              <DrawerHeader
+                title={
+                  activePaymentPo
+                    ? `Payments · ${activePaymentPo.orderNumber}`
+                    : 'Purchase Order Payments'
+                }
+                subtitle={
+                  activePaymentPo
+                    ? `${activePaymentPo.vendorName} · ${activePaymentPo.productName}`
+                    : undefined
+                }
+                onOpenChange={(open) => {
+                  if (!open && !submittingPayment) setPaymentDrawerPoId(null);
+                }}
+              />
+            }
+            content={
+              <LayoutContent>
+                {activePaymentPo && (
+                  <VStack gap={5}>
+                    <Card variant="muted" padding={3}>
+                      <Grid columns={{ minWidth: 120, max: 3 }} gap={3}>
+                        <VStack gap={0.5}>
+                          <Text type="supporting" size="sm">
+                            PO Total
+                          </Text>
+                          <Text weight="semibold" hasTabularNumbers>
+                            {formatUsd(activePaymentPo.totalAmount)}
+                          </Text>
+                        </VStack>
+                        <VStack gap={0.5}>
+                          <Text type="supporting" size="sm">
+                            Paid
+                          </Text>
+                          <Text weight="semibold" hasTabularNumbers>
+                            {formatUsd(activePaymentPo.paidAmount)}
+                          </Text>
+                        </VStack>
+                        <VStack gap={0.5}>
+                          <Text type="supporting" size="sm">
+                            Balance Due
+                          </Text>
+                          <Text weight="semibold" hasTabularNumbers>
+                            {formatUsd(activePoRemaining)}
+                          </Text>
+                        </VStack>
+                      </Grid>
+                    </Card>
+
+                    {activePaymentPo.status === 'Cancelled' ? (
+                      <Banner
+                        status="info"
+                        container="section"
+                        collapsible={false}
+                        title="Order Cancelled"
+                        description="Payments cannot be recorded against a cancelled purchase order."
+                      />
+                    ) : activePoRemaining > 0 ? (
+                      <Card padding={4}>
+                        <VStack gap={4}>
+                          <Heading level={3}>Settle Vendor Payment (Full Balance)</Heading>
+                          <ApiErrorBanner
+                            title="Could not record payment"
+                            error={paymentSubmitError}
+                            onDismiss={() => setPaymentSubmitError(null)}
+                          />
+                          <form
+                            id="po-vendor-payment-form"
+                            onSubmit={(e) => void handleRecordPaymentSubmit(e)}
+                          >
+                            <FormLayout>
+                              <Card variant="muted" padding={3}>
+                                <Text weight="bold" hasTabularNumbers>
+                                  {formatUsd(activePoRemaining)}
+                                </Text>
+                              </Card>
+                              <Selector
+                                label="Method"
+                                isRequired
+                                options={VENDOR_PAYMENT_METHOD_OPTIONS}
+                                value={paymentForm.method}
+                                onChange={(value) =>
+                                  setPaymentForm((prev) => ({
+                                    ...prev,
+                                    method: value as VendorPaymentMethod,
+                                  }))
+                                }
+                              />
+                              <TextInput
+                                label="Reference"
+                                placeholder="Bank transfer ref, cheque #, or receipt"
+                                isOptional
+                                value={paymentForm.reference}
+                                onChange={(value) => {
+                                  setPaymentForm((prev) => ({ ...prev, reference: value }));
+                                  setPaymentFieldErrors((prev) => ({
+                                    ...prev,
+                                    reference: undefined,
+                                  }));
+                                }}
+                                status={
+                                  paymentFieldErrors.reference
+                                    ? { type: 'error', message: paymentFieldErrors.reference }
+                                    : undefined
+                                }
+                              />
+                              <TextArea
+                                label="Note"
+                                placeholder="Optional settlement note..."
+                                isOptional
+                                rows={2}
+                                maxLength={300}
+                                value={paymentForm.note}
+                                onChange={(value) => {
+                                  setPaymentForm((prev) => ({ ...prev, note: value }));
+                                  setPaymentFieldErrors((prev) => ({ ...prev, note: undefined }));
+                                }}
+                                status={
+                                  paymentFieldErrors.note
+                                    ? { type: 'error', message: paymentFieldErrors.note }
+                                    : undefined
+                                }
+                              />
+                              <HStack hAlign="end">
+                                <Button
+                                  type="submit"
+                                  variant="primary"
+                                  size="sm"
+                                  label={`Pay Full Balance (${formatUsd(activePoRemaining)})`}
+                                  isLoading={submittingPayment}
+                                  isDisabled={submittingPayment}
+                                />
+                              </HStack>
+                            </FormLayout>
+                          </form>
+                        </VStack>
+                      </Card>
+                    ) : (
+                      <Banner
+                        status="success"
+                        container="section"
+                        collapsible={false}
+                        title="Purchase Order Settled"
+                        description="Full balance has been paid to this vendor."
+                      />
+                    )}
+
+                    <VStack gap={3}>
+                      <Heading level={3}>Payment History</Heading>
+                      <ApiErrorBanner
+                        title="Payment history error"
+                        error={paymentsLoadError}
+                        onDismiss={() => setPaymentsLoadError(null)}
+                      />
+                      {loadingPayments ? (
+                        <Center padding={6}>
+                          <Spinner size="md" label="Loading payments..." />
+                        </Center>
+                      ) : (
+                        <>
+                          <Table<VendorPaymentRow>
+                            aria-label="Purchase Order Payment History"
+                            density="compact"
+                            dividers="rows"
+                            idKey="id"
+                            columns={paymentHistoryColumns}
+                            data={poPaymentsPagination.paginatedItems}
+                            rowIndexStart={poPaymentsPagination.rowIndexStart}
+                            rowCount={poPaymentsPagination.totalItems}
+                            emptyState={
+                              <EmptyState
+                                title="No payments recorded"
+                                description="Disbursements recorded for this purchase order will appear here."
+                                icon={<Icon icon="info" />}
+                                isCompact
+                              />
+                            }
+                          />
+                          <TablePaginationFooter
+                            page={poPaymentsPagination.page}
+                            pageSize={poPaymentsPagination.pageSize}
+                            totalItems={poPaymentsPagination.totalItems}
+                            onPageChange={poPaymentsPagination.setPage}
+                            onPageSizeChange={poPaymentsPagination.setPageSize}
+                            label="Purchase order payment history pagination"
+                          />
+                        </>
+                      )}
+                    </VStack>
+                  </VStack>
+                )}
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter hasDivider>
+                <HStack hAlign="end">
+                  <Button
+                    variant="secondary"
+                    label="Close"
+                    isDisabled={submittingPayment}
+                    onClick={() => setPaymentDrawerPoId(null)}
+                  />
+                </HStack>
+              </LayoutFooter>
+            }
+          />
+        </Drawer>
+
+        {/* Create PO Drawer */}
         <Drawer
           isOpen={isCreateOpen}
           onOpenChange={(open) => {
@@ -790,11 +1239,11 @@ export function PurchasesSection({
                         }
                       />
 
-                      <Card padding={4}>
+                      <Card variant="muted" padding={4}>
                         <HStack hAlign="between" vAlign="center">
                           <VStack gap={0.5}>
                             <Text type="supporting" size="sm">
-                              Calculated Total Order Amount
+                              Total Order Amount
                             </Text>
                             <Heading level={2} type="display-3">
                               {formatUsd(liveTotalAmount)}
@@ -861,7 +1310,7 @@ export function PurchasesSection({
           title="Receive Equipment into Inventory?"
           description={
             receivingPo
-              ? `Confirming receipt of purchase order "${receivingPo.orderNumber}" will add ${receivingPo.quantity} units of "${receivingPo.productName}" directly to the warehouse inventory stock.`
+              ? `Confirming receipt of purchase order "${receivingPo.orderNumber}" will add ${receivingPo.quantity} units of "${receivingPo.productName}" directly to warehouse inventory.`
               : ''
           }
           cancelLabel="Cancel"

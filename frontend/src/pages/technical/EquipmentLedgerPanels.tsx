@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -143,13 +142,10 @@ export function StockLedgerPanel({ refreshTrigger }: { refreshTrigger: number })
 
   return (
     <VStack gap={4}>
-      <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-        <HStack gap={2} vAlign="center">
-          <Badge variant="neutral" label={`${items.length} movements`} />
-          <Text type="supporting">Immutable audit log of PO receipts, connection issues, returns, and replacements.</Text>
-        </HStack>
+      <HStack hAlign="start" vAlign="center" wrap="wrap" gap={2}>
         <Selector
           label="Movement Type"
+          isLabelHidden
           value={movementType}
           onChange={setMovementType}
           options={[
@@ -221,6 +217,7 @@ export function EquipmentAssignmentsPanel({
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const actionBusyRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -278,27 +275,37 @@ export function EquipmentAssignmentsPanel({
   }, [load, refreshTrigger]);
 
   async function handleReturnConfirm() {
-    if (!returningItem) return;
+    if (!returningItem || actionBusyRef.current || actionBusy) return;
+    const target = returningItem;
+    actionBusyRef.current = true;
     setActionBusy(true);
     setDialogError(null);
     try {
-      await returnEquipmentAssignment(returningItem.id, { restock: returnRestock, note: returnNote });
+      await returnEquipmentAssignment(target.id, { restock: returnRestock, note: returnNote });
+      if (!isMountedRef.current) return;
       toast({
-        body: `Assignment #${returningItem.id} marked Returned${returnRestock ? ' and restocked' : ''}.`,
+        body: `Assignment #${target.id} marked Returned${returnRestock ? ' and restocked' : ''}.`,
       });
       setReturningItem(null);
       setReturnNote('');
       await load();
-      onMutated();
+      if (isMountedRef.current) {
+        onMutated();
+      }
     } catch (err) {
-      setDialogError(err instanceof ApiError ? err.message : 'Unable to return equipment.');
+      if (isMountedRef.current) {
+        setDialogError(err instanceof ApiError ? err.message : 'Unable to return equipment.');
+      }
     } finally {
-      setActionBusy(false);
+      actionBusyRef.current = false;
+      if (isMountedRef.current) {
+        setActionBusy(false);
+      }
     }
   }
 
   async function handleReplaceConfirm() {
-    if (!replacingItem) return;
+    if (!replacingItem || actionBusyRef.current || actionBusy) return;
     const prodId = Number(newProductId);
     const fee = Number(replacementFee.trim() || '0');
     if (!Number.isInteger(prodId) || prodId <= 0) {
@@ -309,28 +316,38 @@ export function EquipmentAssignmentsPanel({
       setDialogError('Replacement fee must be 0 or greater.');
       return;
     }
+    const target = replacingItem;
+    actionBusyRef.current = true;
     setActionBusy(true);
     setDialogError(null);
     try {
-      await replaceEquipmentAssignment(replacingItem.id, {
+      await replaceEquipmentAssignment(target.id, {
         newProductId: prodId,
         newSerialNumber: newSerialNumber.trim() || null,
         replacementFee: fee,
         restockOld,
         note: replaceNote.trim() || null,
       });
+      if (!isMountedRef.current) return;
       toast({
-        body: `Issued replacement for ${replacingItem.accountId}${fee > 0 ? ` with $${fee.toFixed(2)} billing fee` : ''}.`,
+        body: `Issued replacement for ${target.accountId}${fee > 0 ? ` with $${fee.toFixed(2)} billing fee` : ''}.`,
       });
       setReplacingItem(null);
       setNewSerialNumber('');
       setReplaceNote('');
       await load();
-      onMutated();
+      if (isMountedRef.current) {
+        onMutated();
+      }
     } catch (err) {
-      setDialogError(err instanceof ApiError ? err.message : 'Unable to replace equipment.');
+      if (isMountedRef.current) {
+        setDialogError(err instanceof ApiError ? err.message : 'Unable to replace equipment.');
+      }
     } finally {
-      setActionBusy(false);
+      actionBusyRef.current = false;
+      if (isMountedRef.current) {
+        setActionBusy(false);
+      }
     }
   }
 
@@ -438,32 +455,30 @@ export function EquipmentAssignmentsPanel({
 
   return (
     <VStack gap={4}>
-      <HStack hAlign="between" vAlign="end" wrap="wrap" gap={3}>
-        <HStack gap={2} vAlign="center">
-          <Badge variant="neutral" label={`${items.length} assignments`} />
-          <Text type="supporting">Track hardware allocated per Connection with return, restock, and replacement billing.</Text>
-        </HStack>
-        <HStack gap={2} vAlign="end" wrap="wrap">
-          <TextInput
-            label="Filter by Account ID"
-            placeholder="e.g. B101000000000001"
-            value={accountSearch}
-            onChange={setAccountSearch}
-            hasClear
-            width={220}
-          />
-          <Selector
-            label="Status"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { value: 'ALL', label: 'All Statuses' },
-              { value: 'Assigned', label: 'Assigned' },
-              { value: 'Returned', label: 'Returned' },
-              { value: 'Replaced', label: 'Replaced' },
-            ]}
-          />
-        </HStack>
+      <HStack hAlign="start" vAlign="center" wrap="wrap" gap={2}>
+        <TextInput
+          type="search"
+          label="Filter by Account ID"
+          isLabelHidden
+          placeholder="Search Account ID..."
+          startIcon={<Icon icon="search" />}
+          value={accountSearch}
+          onChange={setAccountSearch}
+          hasClear
+          width={240}
+        />
+        <Selector
+          label="Status"
+          isLabelHidden
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: 'ALL', label: 'All Statuses' },
+            { value: 'Assigned', label: 'Assigned' },
+            { value: 'Returned', label: 'Returned' },
+            { value: 'Replaced', label: 'Replaced' },
+          ]}
+        />
       </HStack>
 
       <ApiErrorBanner title="Equipment assignments error" error={error} onDismiss={() => setError(null)} />

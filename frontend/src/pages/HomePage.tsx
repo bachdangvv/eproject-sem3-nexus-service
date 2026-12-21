@@ -295,7 +295,7 @@ export function HomePage(): JSX.Element {
                 <Heading level={3}>Sign in to view your installation &amp; invoices</Heading>
                 <Text type="supporting">
                   Every subscriber receives personal login credentials at the Retail counter upon
-                  ordering. Sign in to follow your 8-step installation progress, pay service bills
+                  ordering. Sign in to follow your installation progress, pay service bills
                   online, request plan changes, and contact support.
                 </Text>
                 <Button variant="primary" size="sm" label="Sign In" href={RoutePath.LOGIN} />

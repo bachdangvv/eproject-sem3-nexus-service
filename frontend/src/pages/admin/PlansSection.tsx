@@ -58,7 +58,6 @@ interface PlanFormState {
   type: ServiceTypeCode;
   validityMonths: string;
   priceText: string;
-  advanceText: string;
   hoursAllowanceText: string;
   speedKbpsText: string;
   localCallRateText: string;
@@ -73,7 +72,6 @@ interface PlanFieldErrors {
   type?: string;
   validityMonths?: string;
   price?: string;
-  advancePerConnection?: string;
   hoursAllowance?: string;
   speedKbps?: string;
   localCallRate?: string;
@@ -87,7 +85,6 @@ const DEFAULT_CREATE_FORM: PlanFormState = {
   type: 'B',
   validityMonths: '1',
   priceText: '',
-  advanceText: '',
   hoursAllowanceText: '',
   speedKbpsText: '',
   localCallRateText: '0',
@@ -131,7 +128,6 @@ function parseCallRateField(raw: string, label: string): { valid: true; value: n
 function validatePlanForm(form: PlanFormState): {
   errors: PlanFieldErrors;
   parsedPrice: number | null;
-  parsedAdvance: number | null;
   parsedValidityMonths: number;
   parsedHoursAllowance: number | null;
   parsedSpeedKbps: number | null;
@@ -165,11 +161,6 @@ function validatePlanForm(form: PlanFormState): {
   if (!priceCheck.valid) {
     errors.price = priceCheck.message;
   }
-
-  const advanceCheck = form.advanceText.trim() ? validatePlanPrice(form.advanceText) : { valid: true as const, value: null };
-  if (!advanceCheck.valid) errors.advancePerConnection = advanceCheck.message;
-  else if (advanceCheck.value !== null && advanceCheck.value > 999999.99)
-    errors.advancePerConnection = 'Advance per connection must not exceed $999,999.99.';
 
   const hoursCheck = parseOptionalPositiveInt(
     form.hoursAllowanceText,
@@ -216,7 +207,6 @@ function validatePlanForm(form: PlanFormState): {
   return {
     errors,
     parsedPrice: priceCheck.valid ? priceCheck.value : null,
-    parsedAdvance: advanceCheck.valid ? advanceCheck.value : null,
     parsedValidityMonths: Number.isInteger(parsedValidityMonths) ? parsedValidityMonths : 1,
     parsedHoursAllowance: hoursCheck.valid ? hoursCheck.value : null,
     parsedSpeedKbps: speedCheck.valid ? speedCheck.value : null,
@@ -331,7 +321,6 @@ export function PlansSection({
       type: plan.type,
       validityMonths: String(plan.validityMonths ?? 1),
       priceText: String(plan.price),
-      advanceText: plan.advancePerConnection == null ? '' : String(plan.advancePerConnection),
       hoursAllowanceText: plan.hoursAllowance != null ? String(plan.hoursAllowance) : '',
       speedKbpsText: plan.speedKbps != null ? String(plan.speedKbps) : '',
       localCallRateText: String(plan.localCallRate ?? 0),
@@ -350,7 +339,6 @@ export function PlansSection({
     const {
       errors,
       parsedPrice,
-      parsedAdvance,
       parsedValidityMonths,
       parsedHoursAllowance,
       parsedSpeedKbps,
@@ -369,7 +357,6 @@ export function PlansSection({
       type: createForm.type,
       description: createForm.description.trim() || null,
       price: parsedPrice,
-      advancePerConnection: parsedAdvance,
       active: createForm.active,
       localCallRate: parsedLocalRate,
       stdCallRate: parsedStdRate,
@@ -396,7 +383,6 @@ export function PlansSection({
         type: serverFields.type ?? prev.type,
         validityMonths: serverFields.validitymonths ?? prev.validityMonths,
         price: serverFields.price ?? prev.price,
-        advancePerConnection: serverFields.advanceperconnection ?? prev.advancePerConnection,
         hoursAllowance: serverFields.hoursallowance ?? prev.hoursAllowance,
         speedKbps: serverFields.speedkbps ?? prev.speedKbps,
         localCallRate: serverFields.localcallrate ?? prev.localCallRate,
@@ -419,7 +405,6 @@ export function PlansSection({
     const {
       errors,
       parsedPrice,
-      parsedAdvance,
       parsedValidityMonths,
       parsedHoursAllowance,
       parsedSpeedKbps,
@@ -438,7 +423,6 @@ export function PlansSection({
       type: editForm.type,
       description: editForm.description.trim() || null,
       price: parsedPrice,
-      advancePerConnection: parsedAdvance,
       active: editForm.active,
       localCallRate: parsedLocalRate,
       stdCallRate: parsedStdRate,
@@ -465,7 +449,6 @@ export function PlansSection({
         type: serverFields.type ?? prev.type,
         validityMonths: serverFields.validitymonths ?? prev.validityMonths,
         price: serverFields.price ?? prev.price,
-        advancePerConnection: serverFields.advanceperconnection ?? prev.advancePerConnection,
         hoursAllowance: serverFields.hoursallowance ?? prev.hoursAllowance,
         speedKbps: serverFields.speedkbps ?? prev.speedKbps,
         localCallRate: serverFields.localcallrate ?? prev.localCallRate,
@@ -492,7 +475,6 @@ export function PlansSection({
         description: plan.description || null,
         price: plan.price,
         active: nextActive,
-        advancePerConnection: plan.advancePerConnection ?? null,
         localCallRate: plan.localCallRate ?? 0,
         stdCallRate: plan.stdCallRate ?? 0,
         mobileMsgRate: plan.mobileMsgRate ?? 0,
@@ -546,19 +528,19 @@ export function PlansSection({
     {
       key: 'name',
       header: 'Plan',
-      width: proportional(1.4, { minWidth: 150 }),
+      width: proportional(1.4, { minWidth: 140 }),
       renderCell: (row) => <Text weight="semibold">{row.name}</Text>,
     },
     {
       key: 'type',
       header: 'Type',
-      width: pixel(125),
+      width: pixel(112),
       renderCell: (row) => <ServiceTypeToken type={row.type} />,
     },
     {
       key: 'description',
       header: 'Description',
-      width: proportional(1.8, { minWidth: 160 }),
+      width: proportional(1.8, { minWidth: 145 }),
       renderCell: (row) => (
         <Text type="supporting">{row.description ? row.description : '—'}</Text>
       ),
@@ -566,7 +548,7 @@ export function PlansSection({
     {
       key: 'validityMonths',
       header: 'Cycle',
-      width: pixel(120),
+      width: pixel(105),
       renderCell: (row) => (
         <Text type="supporting">{formatPlanCycleLabel(row.validityMonths)}</Text>
       ),
@@ -574,7 +556,7 @@ export function PlansSection({
     {
       key: 'price',
       header: 'Price',
-      width: pixel(120),
+      width: pixel(110),
       align: 'end',
       renderCell: (row) => (
         <Text weight="semibold" hasTabularNumbers>
@@ -587,7 +569,7 @@ export function PlansSection({
           {
             key: 'specs',
             header: 'Specs',
-            width: pixel(125),
+            width: pixel(120),
             renderCell: (row: PlanRow) => {
               const parts: string[] = [];
               if (row.hoursAllowance != null) parts.push(`${row.hoursAllowance} hrs`);
@@ -597,18 +579,12 @@ export function PlansSection({
           } satisfies TableColumn<PlanRow>,
         ]
       : []),
-    {
-      key: 'advancePerConnection',
-      header: 'Advance',
-      width: pixel(125),
-      renderCell: row => <Text type="supporting">{row.advancePerConnection == null ? 'Not configured' : formatUsd(row.advancePerConnection)}</Text>,
-    },
     ...(typeFilter === 'T'
       ? [
           {
             key: 'callRates',
             header: 'Call Rates',
-            width: pixel(200),
+            width: pixel(185),
             renderCell: (row: PlanRow) => (
               <Text type="supporting">
                 {`Local ${formatUsd(row.localCallRate ?? 0)} · STD ${formatUsd(row.stdCallRate ?? 0)} · Msg ${formatUsd(row.mobileMsgRate ?? 0)}`}
@@ -620,7 +596,7 @@ export function PlansSection({
     {
       key: 'active',
       header: 'Status',
-      width: pixel(145),
+      width: pixel(135),
       renderCell: (row) => (
         <HStack gap={2} vAlign="center" wrap="nowrap">
           <Switch
@@ -644,7 +620,7 @@ export function PlansSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(140),
+      width: pixel(130),
       align: 'end',
       renderCell: (row) => {
         const menuItems: DropdownMenuOption[] = row.active
@@ -877,18 +853,6 @@ export function PlansSection({
                             ? { type: 'error', message: createFieldErrors.price }
                             : undefined
                         }
-                      />
-                      <TextInput
-                        label="Optional Advance / Line (USD)"
-                        inputMode="decimal"
-                        isOptional
-                        description="Optional prepayment before bulk discount."
-                        value={createForm.advanceText}
-                        onChange={value => {
-                          setCreateForm(prev => ({ ...prev, advanceText: value }));
-                          setCreateFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
-                        }}
-                        status={createFieldErrors.advancePerConnection ? { type: 'error', message: createFieldErrors.advancePerConnection } : undefined}
                       />
                     </Grid>
                     {createForm.type !== 'T' && (
@@ -1137,18 +1101,6 @@ export function PlansSection({
                             ? { type: 'error', message: editFieldErrors.price }
                             : undefined
                         }
-                      />
-                      <TextInput
-                        label="Optional Advance / Line (USD)"
-                        inputMode="decimal"
-                        isOptional
-                        description="Optional prepayment before bulk discount."
-                        value={editForm.advanceText}
-                        onChange={value => {
-                          setEditForm(prev => ({ ...prev, advanceText: value }));
-                          setEditFieldErrors(prev => ({ ...prev, advancePerConnection: undefined }));
-                        }}
-                        status={editFieldErrors.advancePerConnection ? { type: 'error', message: editFieldErrors.advancePerConnection } : undefined}
                       />
                     </Grid>
                     {editForm.type !== 'T' && (

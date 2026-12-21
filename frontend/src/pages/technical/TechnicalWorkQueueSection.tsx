@@ -1,13 +1,13 @@
 /**
- * Step 7 (Technical): Field Installation Queue (ReadyForInstallation) and structured Installation & Handover Report
- * submission with equipment serial, delivered materials, signal test, and optional attachment archived in CustomerDocuments.
+ * Unified Technical field work queue combining pending Field Surveys (SurveyPending) and
+ * Installations (ReadyForInstallation) into a single filterable table, with contextual
+ * Submit Survey / Submit Install actions inside the View Drawer.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
@@ -15,7 +15,7 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
@@ -30,10 +30,10 @@ import {
   CopyableId,
   OrderStatusPill,
   ServiceTypeToken,
-  formatUsd,
 } from '../../components/StatusViews';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
+import { getTechnicalSurveyRoute } from '../../router/router';
 import { getTechnicalEquipment } from '../../services/inventoryApi';
 import {
   getTechnicalWorkflowQueue,
@@ -43,22 +43,37 @@ import type { EquipmentStockView, OrderWorkflowView } from '../../types/nexus';
 import { OrderWorkflowDrawer } from '../shared/OrderWorkflowDrawer';
 import type { TechnicalSectionProps } from './technicalTypes';
 
-type InstallationQueueRow = OrderWorkflowView & Record<string, unknown> & { code: string };
+type QueueStageFilter = 'ALL' | 'survey' | 'installation';
+
+type WorkQueueRow = OrderWorkflowView &
+  Record<string, unknown> & {
+    code: string;
+    taskKind: 'survey' | 'installation';
+  };
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
-export function TechnicalConnectionsSection({
+export function TechnicalWorkQueueSection({
   refreshTrigger,
   onCountChange,
   onRefreshingChange,
-}: TechnicalSectionProps): JSX.Element {
+  initialFilter = 'ALL',
+  onStageFilterChange,
+}: TechnicalSectionProps & {
+  initialFilter?: QueueStageFilter;
+  onStageFilterChange?: (next: QueueStageFilter) => void;
+}): JSX.Element {
   const toast = useToast();
-  const [queue, setQueue] = useState<OrderWorkflowView[]>([]);
+  const [stageFilter, setStageFilter] = useState<QueueStageFilter>(initialFilter);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [surveyQueue, setSurveyQueue] = useState<OrderWorkflowView[]>([]);
+  const [installQueue, setInstallQueue] = useState<OrderWorkflowView[]>([]);
   const [products, setProducts] = useState<EquipmentStockView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [drawerCode, setDrawerCode] = useState<string | null>(null);
 
+  // Installation Report Dialog state
   const [activeOrder, setActiveOrder] = useState<OrderWorkflowView | null>(null);
   const [assignedProductId, setAssignedProductId] = useState<string>('');
   const [serialNumber, setSerialNumber] = useState('');
@@ -77,6 +92,7 @@ export function TechnicalConnectionsSection({
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const submittingRef = useRef(false);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -85,23 +101,33 @@ export function TechnicalConnectionsSection({
     };
   }, []);
 
+  const [prevInitialFilter, setPrevInitialFilter] = useState<QueueStageFilter>(initialFilter);
+  if (prevInitialFilter !== initialFilter) {
+    setPrevInitialFilter(initialFilter);
+    if (initialFilter === 'installation') {
+      setStageFilter('installation');
+    }
+  }
+
   const load = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     setLoading(true);
     onRefreshingChange(true);
     setError(null);
     try {
-      const [ordersData, equipData] = await Promise.all([
+      const [surveys, installs, equipData] = await Promise.all([
+        getTechnicalWorkflowQueue('survey'),
         getTechnicalWorkflowQueue('installation'),
         getTechnicalEquipment().catch(() => [] as EquipmentStockView[]),
       ]);
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setQueue(ordersData);
+      setSurveyQueue(surveys);
+      setInstallQueue(installs);
       setProducts(equipData.filter((p) => p.active));
-      onCountChange(ordersData.length);
+      onCountChange(surveys.length + installs.length);
     } catch (err) {
       if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setError(err instanceof Error ? err.message : 'Unable to load installation queue.');
+      setError(err instanceof Error ? err.message : 'Unable to load field work queue.');
     } finally {
       if (isMountedRef.current && seq === requestSeqRef.current) {
         setLoading(false);
@@ -121,16 +147,45 @@ export function TechnicalConnectionsSection({
     };
   }, [load, refreshTrigger]);
 
-  const queueRows: InstallationQueueRow[] = useMemo(
-    () => queue.map((wf) => ({ ...wf, code: wf.order.code })),
-    [queue],
-  );
-  const pagination = useClientPagination(queueRows, { defaultPageSize: 10 });
+  const combinedRows = useMemo<WorkQueueRow[]>(() => {
+    const rows: WorkQueueRow[] = [];
+    const seen = new Set<string>();
+    for (const wf of surveyQueue) {
+      if (seen.has(wf.order.code)) continue;
+      seen.add(wf.order.code);
+      rows.push({ ...wf, code: wf.order.code, taskKind: 'survey' });
+    }
+    for (const wf of installQueue) {
+      if (seen.has(wf.order.code)) continue;
+      seen.add(wf.order.code);
+      rows.push({ ...wf, code: wf.order.code, taskKind: 'installation' });
+    }
+    return rows;
+  }, [surveyQueue, installQueue]);
+
+  const filteredRows = useMemo<WorkQueueRow[]>(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return combinedRows.filter((row) => {
+      if (stageFilter !== 'ALL' && row.taskKind !== stageFilter) {
+        return false;
+      }
+      if (!needle) return true;
+      return (
+        row.code.toLowerCase().includes(needle) ||
+        row.order.request.customerName.toLowerCase().includes(needle) ||
+        row.order.request.address.toLowerCase().includes(needle) ||
+        row.order.request.planName.toLowerCase().includes(needle)
+      );
+    });
+  }, [combinedRows, stageFilter, searchQuery]);
+
+  const pagination = useClientPagination(filteredRows, {
+    defaultPageSize: 10,
+    resetKey: `${stageFilter}::${searchQuery.trim().toLowerCase()}`,
+  });
 
   const openInstallModal = (wf: OrderWorkflowView) => {
-    const approvedSurvey = wf.surveyReports
-      .filter((r) => r.decision === 'Approved')
-      .slice(-1)[0];
+    const approvedSurvey = wf.surveyReports.filter((r) => r.decision === 'Approved').slice(-1)[0];
     const lastInstall = wf.installationReports[wf.installationReports.length - 1];
     const isRework = lastInstall?.decision === 'RejectedForRework';
     const isLockedEquipment = wf.requestedProductId != null;
@@ -170,7 +225,7 @@ export function TechnicalConnectionsSection({
     setSubmitError(null);
   };
 
-  const handleSubmit = async () => {
+  const handleSubmitInstall = async () => {
     if (!activeOrder || submittingRef.current || submitting) return;
 
     const repName = customerRep.trim();
@@ -182,7 +237,10 @@ export function TechnicalConnectionsSection({
     const isLockedEquipment = activeOrder.requestedProductId != null;
     const lockedOrderQty = Math.max(1, activeOrder.order.request.connectionCount ?? 1);
     const parsedEqQty = isLockedEquipment ? lockedOrderQty : Number(equipmentQuantity.trim());
-    if (!isLockedEquipment && (!equipmentQuantity.trim() || !Number.isInteger(parsedEqQty) || parsedEqQty < 1)) {
+    if (
+      !isLockedEquipment &&
+      (!equipmentQuantity.trim() || !Number.isInteger(parsedEqQty) || parsedEqQty < 1)
+    ) {
       setSubmitError('Equipment Quantity must be a positive whole number.');
       return;
     }
@@ -210,7 +268,8 @@ export function TechnicalConnectionsSection({
       }));
 
     if (!attachmentFile) {
-      const msg = 'Please upload an installation handover photo or signed PDF report before submitting.';
+      const msg =
+        'Please upload an installation handover photo or signed PDF report before submitting.';
       setAttachmentError(msg);
       setSubmitError(msg);
       return;
@@ -262,21 +321,25 @@ export function TechnicalConnectionsSection({
     }
   };
 
-  const columns: TableColumn<InstallationQueueRow>[] = [
+  const columns: TableColumn<WorkQueueRow>[] = [
     {
       key: 'code',
       header: 'Order',
-      width: pixel(215),
+      width: pixel(220),
       renderCell: (wf) => {
+        const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
         const lastInstall = wf.installationReports[wf.installationReports.length - 1];
         return (
-          <VStack gap={1}>
+          <VStack gap={1} hAlign="start">
             <CopyableId value={wf.order.code} label="Order Code" />
             <HStack gap={1.5} vAlign="center" wrap="wrap">
               <ServiceTypeToken type={wf.order.request.type} />
               <OrderStatusPill status={wf.order.status} />
-              {lastInstall?.decision === 'RejectedForRework' && (
-                <Token size="sm" color="red" label="Rework Requested" />
+              {wf.taskKind === 'survey' && lastSurvey?.decision === 'RejectedForResurvey' && (
+                <Token size="sm" color="red" label="Re-Survey" />
+              )}
+              {wf.taskKind === 'installation' && lastInstall?.decision === 'RejectedForRework' && (
+                <Token size="sm" color="red" label="Rework" />
               )}
             </HStack>
           </VStack>
@@ -284,9 +347,21 @@ export function TechnicalConnectionsSection({
       },
     },
     {
+      key: 'task',
+      header: 'Task',
+      width: pixel(120),
+      renderCell: (wf) => (
+        <Token
+          size="sm"
+          color={wf.taskKind === 'survey' ? 'blue' : 'purple'}
+          label={wf.taskKind === 'survey' ? 'Field Survey' : 'Installation'}
+        />
+      ),
+    },
+    {
       key: 'customer',
       header: 'Customer & Address',
-      width: proportional(1.4, { minWidth: 200 }),
+      width: proportional(1.4, { minWidth: 190 }),
       renderCell: (wf) => (
         <VStack gap={0.5}>
           <Text weight="medium">{wf.order.request.customerName}</Text>
@@ -297,22 +372,33 @@ export function TechnicalConnectionsSection({
       ),
     },
     {
-      key: 'equipment',
-      header: 'Equipment & Stage 2',
-      width: proportional(1.5, { minWidth: 210 }),
+      key: 'plan',
+      header: 'Plan & Equipment',
+      width: proportional(1.5, { minWidth: 200 }),
       renderCell: (wf) => {
+        const lastSurvey = wf.surveyReports[wf.surveyReports.length - 1];
         const lastInstall = wf.installationReports[wf.installationReports.length - 1];
-        const approvedSurvey = wf.surveyReports.filter((r) => r.decision === 'Approved').slice(-1)[0];
+        const approvedSurvey = wf.surveyReports
+          .filter((r) => r.decision === 'Approved')
+          .slice(-1)[0];
+        const equipmentLabel =
+          wf.taskKind === 'installation'
+            ? approvedSurvey?.recommendedProductName || wf.requestedProductName || 'None'
+            : wf.requestedProductName || 'None';
+        const techLeadNote =
+          wf.taskKind === 'survey' ? lastSurvey?.reviewNote : lastInstall?.reviewNote;
         return (
           <VStack gap={0.5}>
             <Text hasTabularNumbers>
-              {`${approvedSurvey?.recommendedProductName || wf.requestedProductName || 'None'} × ${wf.order.request.connectionCount ?? 1}`}
+              {`${wf.order.request.planName} × ${wf.order.request.connectionCount ?? 1}`}
             </Text>
-            <Text type="supporting" hasTabularNumbers>
-              {`Stage 2 Paid: ${formatUsd(wf.additionalChargePaid)}`}
+            <Text type="supporting">
+              {wf.taskKind === 'survey'
+                ? `Equipment: ${equipmentLabel} · Deposit verified`
+                : `Equipment: ${equipmentLabel} · Post-survey settled`}
             </Text>
-            {lastInstall?.reviewNote && (
-              <Text type="supporting">{`Tech Lead rework note: ${lastInstall.reviewNote}`}</Text>
+            {techLeadNote && (
+              <Text type="supporting">{`Tech Lead note: ${techLeadNote}`}</Text>
             )}
           </VStack>
         );
@@ -321,64 +407,108 @@ export function TechnicalConnectionsSection({
     {
       key: 'actions',
       header: 'Actions',
-      width: pixel(195),
+      width: pixel(104),
       align: 'end',
-      renderCell: (wf) => {
-        const menuItems: DropdownMenuOption[] = [
-          {
-            id: 'workflow',
-            label: 'View Workflow',
-            onClick: () => setDrawerCode(wf.order.code),
-          },
-        ];
-        return (
-          <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-            <Button
-              size="sm"
-              variant="primary"
-              label="Submit Installation"
-              onClick={() => openInstallModal(wf)}
-            >
-              Submit Install
-            </Button>
-            <MoreMenu
-              size="sm"
-              variant="ghost"
-              alignment="end"
-              label="More actions"
-              items={menuItems}
-            />
-          </HStack>
-        );
-      },
+      renderCell: (wf) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          label="View"
+          onClick={() => setDrawerCode(wf.order.code)}
+        />
+      ),
     },
   ];
 
   return (
-    <VStack gap={4}>
-      <ApiErrorBanner title="Installation queue error" error={error} onDismiss={() => setError(null)} />
+    <Card padding={6}>
+      <VStack gap={5}>
+        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <SegmentedControl
+            label="Filter work queue by stage"
+            value={stageFilter}
+            onChange={(val) => {
+              const next = val as QueueStageFilter;
+              setStageFilter(next);
+              onStageFilterChange?.(next);
+            }}
+          >
+            <SegmentedControlItem
+              value="ALL"
+              label={combinedRows.length > 0 ? `All (${combinedRows.length})` : 'All'}
+            />
+            <SegmentedControlItem
+              value="survey"
+              label={surveyQueue.length > 0 ? `Surveys (${surveyQueue.length})` : 'Surveys'}
+            />
+            <SegmentedControlItem
+              value="installation"
+              label={
+                installQueue.length > 0
+                  ? `Installations (${installQueue.length})`
+                  : 'Installations'
+              }
+            />
+          </SegmentedControl>
 
-      {loading ? (
-        <HStack gap={2} vAlign="center">
-          <Spinner size="md" label="Loading..." />
-          <Text type="supporting">Loading...</Text>
+          <TextInput
+            type="search"
+            label="Search Work Queue"
+            isLabelHidden
+            placeholder="Search order, customer, address..."
+            startIcon={<Icon icon="search" />}
+            hasClear
+            width={280}
+            value={searchQuery}
+            onChange={setSearchQuery}
+          />
         </HStack>
-      ) : queue.length === 0 ? (
-        <Card padding={6}>
-          <EmptyState title="No pending installations" icon={<Icon icon="info" />} />
-        </Card>
-      ) : (
-        <Card padding={4}>
-          <VStack gap={3}>
-            <Table<InstallationQueueRow>
-              aria-label="Pending Installations"
+
+        <ApiErrorBanner title="Work queue error" error={error} onDismiss={() => setError(null)} />
+
+        {loading && combinedRows.length === 0 ? (
+          <HStack gap={2} vAlign="center">
+            <Spinner size="md" label="Loading..." />
+            <Text type="supporting">Loading field work queue...</Text>
+          </HStack>
+        ) : (
+          <>
+            <Table<WorkQueueRow>
+              aria-label="Technical Field Work Queue"
               idKey="code"
               density="compact"
               dividers="rows"
+              hasHover
               columns={columns}
               data={pagination.paginatedItems}
               rowIndexStart={pagination.rowIndexStart}
               rowCount={pagination.totalItems}
+              emptyState={
+                <EmptyState
+                  title={
+                    stageFilter === 'survey'
+                      ? 'No pending field surveys'
+                      : stageFilter === 'installation'
+                        ? 'No pending installations'
+                        : 'No pending field tasks'
+                  }
+                  description={
+                    searchQuery.trim()
+                      ? 'No orders matched your search query.'
+                      : 'Orders dispatched for field survey or installation will appear here.'
+                  }
+                  icon={<Icon icon="info" />}
+                  actions={
+                    searchQuery.trim() ? (
+                      <Button
+                        variant="secondary"
+                        label="Clear Search"
+                        onClick={() => setSearchQuery('')}
+                      />
+                    ) : undefined
+                  }
+                />
+              }
             />
             <TablePaginationFooter
               page={pagination.page}
@@ -386,18 +516,19 @@ export function TechnicalConnectionsSection({
               totalItems={pagination.totalItems}
               onPageChange={pagination.setPage}
               onPageSizeChange={pagination.setPageSize}
-              label="Installation queue pagination"
+              label="Field work queue pagination"
             />
-          </VStack>
-        </Card>
-      )}
+          </>
+        )}
+      </VStack>
 
-      {/* Step 7 Installation Report Dialog */}
+      {/* Installation Report Submission Dialog */}
       <Dialog
         isOpen={Boolean(activeOrder)}
         onOpenChange={(open) => {
           if (!open && !submitting) setActiveOrder(null);
         }}
+        purpose="form"
         width={720}
       >
         <Layout
@@ -463,7 +594,9 @@ export function TechnicalConnectionsSection({
                         }
                         isDisabled={activeOrder.requestedProductId != null || submitting}
                         onChange={
-                          activeOrder.requestedProductId != null ? () => {} : setEquipmentQuantity
+                          activeOrder.requestedProductId != null
+                            ? () => {}
+                            : setEquipmentQuantity
                         }
                       />
                     </Grid>
@@ -525,10 +658,14 @@ export function TechnicalConnectionsSection({
                       isRequired
                       isDisabled={submitting}
                       description="Required. Max 10 MB (PDF, JPG, PNG, WEBP)."
-                      status={attachmentError ? { type: 'error', message: attachmentError } : undefined}
+                      status={
+                        attachmentError ? { type: 'error', message: attachmentError } : undefined
+                      }
                       value={attachmentFile}
                       onChange={(fileOrFiles) => {
-                        const nextFile = Array.isArray(fileOrFiles) ? (fileOrFiles[0] ?? null) : fileOrFiles;
+                        const nextFile = Array.isArray(fileOrFiles)
+                          ? (fileOrFiles[0] ?? null)
+                          : fileOrFiles;
                         setAttachmentFile(nextFile);
                         if (nextFile) setAttachmentError(null);
                       }}
@@ -553,7 +690,7 @@ export function TechnicalConnectionsSection({
                   label="Submit Installation Report"
                   isLoading={submitting}
                   isDisabled={submitting}
-                  onClick={() => void handleSubmit()}
+                  onClick={() => void handleSubmitInstall()}
                 />
               </HStack>
             </LayoutFooter>
@@ -561,7 +698,35 @@ export function TechnicalConnectionsSection({
         />
       </Dialog>
 
-      <OrderWorkflowDrawer orderCode={drawerCode} onClose={() => setDrawerCode(null)} />
-    </VStack>
+      <OrderWorkflowDrawer
+        orderCode={drawerCode}
+        hidePricing
+        onClose={() => setDrawerCode(null)}
+        renderFooterActions={(wf) => {
+          if (wf.order.status === 'SurveyPending') {
+            return (
+              <Button
+                variant="primary"
+                label="Submit Survey"
+                href={getTechnicalSurveyRoute(wf.order.code)}
+              />
+            );
+          }
+          if (wf.order.status === 'ReadyForInstallation') {
+            return (
+              <Button
+                variant="primary"
+                label="Submit Install"
+                onClick={() => {
+                  setDrawerCode(null);
+                  openInstallModal(wf);
+                }}
+              />
+            );
+          }
+          return null;
+        }}
+      />
+    </Card>
   );
 }

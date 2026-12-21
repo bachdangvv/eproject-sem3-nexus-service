@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   FREE_CABLE_ALLOWANCE_METERS,
-  computeAdvanceQuote,
   computeBillAmounts,
   computeBillableExtraCableMeters,
   computeExtraCableFee,
@@ -71,28 +70,6 @@ test('bulk eligibility never discounts usage, equipment or carried debt', () => 
   assert.equal(result.serviceTaxUsd, 232.53);
   assert.equal(result.netDepositUsd, 1875);
   assert.equal(result.totalEstimatedUsd, 4107.28);
-});
-
-for (const fixture of cases) {
-  test(`advance quote at 100 per line: ${fixture.count} lines`, () => {
-    const quote = computeAdvanceQuote(100, fixture.count);
-    assert.equal(quote.quotedAmount, fixture.advanceAt100);
-    assert.equal(quote.discountPercent, fixture.percent);
-  });
-}
-
-test('advance distinguishes unconfigured, explicit zero and a 100% waiver', () => {
-  assert.equal(computeAdvanceQuote(null, 10).status, 'NotConfigured');
-  assert.equal(computeAdvanceQuote(0, 10).status, 'NotRequired');
-  assert.equal(computeAdvanceQuote(100, 51).status, 'Waived');
-});
-
-test('advance is a payment timing quote, never added to service charges or combined cost', () => {
-  const withAdvance = estimate('B', 10, true, { advancePerConnection: 100 });
-  assert.equal(withAdvance.advanceQuote.quotedAmount, 750);
-  assert.equal(withAdvance.serviceInvoiceTotalUsd, 2525.40);
-  assert.equal(withAdvance.totalEstimatedUsd, 6275.40);
-  assert.equal(withAdvance.totalEstimatedUsd, estimate('B', 10).totalEstimatedUsd);
 });
 
 test('computeExtraCableFee calculates $1 per 10m pro-rated ($0.10/m) and guards invalid inputs', () => {
