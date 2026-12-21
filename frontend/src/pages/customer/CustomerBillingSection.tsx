@@ -1,7 +1,7 @@
 /**
  * Customer connections lifecycle, itemized invoices, and online invoice payment (/customer/billing).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -41,10 +41,19 @@ import {
   formatUsd,
   lastPaymentAt,
 } from '../../components/StatusViews';
+import { PayPalCheckoutButtons } from '../../components/PayPalCheckoutButtons';
 import { PaymentHistory } from '../shared/PaymentHistory';
 import { TablePaginationFooter } from '../../components/TablePagination';
 import { useClientPagination } from '../../hooks/useClientPagination';
-import { getBilling, getConnections, getProfile, payBillingOnline } from '../../services/customerApi';
+import {
+  cancelPayPalBillingOrder,
+  capturePayPalBillingOrder,
+  createPayPalBillingOrder,
+  getBilling,
+  getConnections,
+  getPayPalConfig,
+  getProfile,
+} from '../../services/customerApi';
 import { getPublicCities } from '../../services/publicApi';
 import type {
   BillingStatus,
@@ -52,6 +61,7 @@ import type {
   CityView,
   ConnectionLifecycleView,
   CustomerProfileView,
+  PayPalConfigView,
 } from '../../types/nexus';
 import {
   extractErrorMessage,
@@ -104,6 +114,7 @@ export function CustomerBillingSection({
   const [billingAccounts, setBillingAccounts] = useState<BillingView[]>([]);
   const [cities, setCities] = useState<CityView[]>([]);
   const [profile, setProfile] = useState<CustomerProfileView | null>(null);
+  const [payPalConfig, setPayPalConfig] = useState<PayPalConfigView | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -143,17 +154,24 @@ export function CustomerBillingSection({
       }
       setLoadError(null);
       try {
-        const [connList, billList, cityList, profileData] = await Promise.all([
+        const [connList, billList, cityList, profileData, payPalCfg] = await Promise.all([
           getConnections(),
           getBilling(),
           getPublicCities(),
           getProfile(),
+          getPayPalConfig().catch(() => ({
+            enabled: false,
+            clientId: null,
+            environment: 'Sandbox',
+            currency: 'USD',
+          })),
         ]);
         if (!isMountedRef.current || seq !== seqRef.current) return;
         setConnections(connList);
         setBillingAccounts(billList);
         setCities(cityList);
         setProfile(profileData);
+        setPayPalConfig(payPalCfg);
         onCountChange(billList.length);
       } catch (err) {
         if (!isMountedRef.current || seq !== seqRef.current) return;
@@ -235,28 +253,59 @@ export function CustomerBillingSection({
     setPayError(null);
   };
 
-  const handlePaySubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!payTarget || paying) return;
+  const validatePayAmountInput = (): number | null => {
+    if (!payTarget) return null;
     setPayError(null);
-
     const { value: parsedAmount, error: validationError } = validatePositiveCurrency(payAmount);
     if (validationError || parsedAmount === null) {
       setPayAmountError(validationError ?? 'Enter a valid positive payment amount.');
-      return;
+      return null;
+    }
+    const maxDue = payTarget.dueAmount ?? payTarget.amount;
+    if (parsedAmount > maxDue) {
+      setPayAmountError(`Amount cannot exceed current balance due (${formatUsd(maxDue)}).`);
+      return null;
     }
     setPayAmountError(null);
-    setPaying(true);
+    return parsedAmount;
+  };
+
+  const handlePayPalCreateOrder = async (): Promise<string> => {
+    if (!payTarget) {
+      throw new Error('No billing account selected.');
+    }
+    const parsedAmount = validatePayAmountInput();
+    if (parsedAmount === null) {
+      throw new Error('Enter a valid payment amount before continuing with PayPal.');
+    }
+    setPayError(null);
     try {
-      const updated = await payBillingOnline(payTarget.accountId, {
+      const created = await createPayPalBillingOrder(payTarget.accountId, {
         invoiceId: payTarget.invoiceId ?? null,
         amount: parsedAmount,
         note: payNote.trim() || null,
       });
+      return created.payPalOrderId;
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Unable to initialize PayPal checkout order.');
+      if (isMountedRef.current) {
+        setPayError(msg);
+      }
+      throw new Error(msg);
+    }
+  };
+
+  const handlePayPalApprove = async (payPalOrderId: string): Promise<void> => {
+    if (!payTarget) return;
+    setPayError(null);
+    setPaying(true);
+    try {
+      const updated = await capturePayPalBillingOrder(payTarget.accountId, payPalOrderId);
       if (!isMountedRef.current) return;
       const prevDue = payTarget.dueAmount ?? 0;
       const nextDue = updated.dueAmount ?? 0;
-      const collected = Math.max(0, prevDue - nextDue) || parsedAmount;
+      const collected = Math.max(0, prevDue - nextDue);
+      const latestPayment = updated.payments?.[0];
       setBillingAccounts((prev) =>
         prev.map((b) => (b.accountId === updated.accountId ? updated : b)),
       );
@@ -265,15 +314,26 @@ export function CustomerBillingSection({
       }
       setPayTarget(null);
       toast({
-        body: `Online payment of ${formatUsd(collected)} recorded for account ${updated.accountId}.`,
+        body: latestPayment?.reference
+          ? `PayPal payment of ${formatUsd(collected)} captured (Ref: ${latestPayment.reference}).`
+          : `PayPal payment of ${formatUsd(collected)} recorded for account ${updated.accountId}.`,
       });
     } catch (err) {
       if (!isMountedRef.current) return;
-      setPayError(extractErrorMessage(err, 'Online payment could not be processed.'));
+      setPayError(extractErrorMessage(err, 'PayPal payment could not be captured.'));
     } finally {
       if (isMountedRef.current) {
         setPaying(false);
       }
+    }
+  };
+
+  const handlePayPalCancel = async (payPalOrderId?: string): Promise<void> => {
+    if (payTarget && payPalOrderId) {
+      await cancelPayPalBillingOrder(payTarget.accountId, payPalOrderId).catch(() => undefined);
+    }
+    if (isMountedRef.current) {
+      toast({ body: 'PayPal checkout was cancelled.' });
     }
   };
 
@@ -767,40 +827,74 @@ export function CustomerBillingSection({
                   error={payError}
                   onDismiss={() => setPayError(null)}
                 />
-                <form id="customer-online-pay-form" onSubmit={(e) => void handlePaySubmit(e)}>
-                  <FormLayout>
-                    <TextInput
-                      label="Payment Amount ($)"
-                      inputMode="decimal"
-                      hasClear
-                      isRequired
-                      value={payAmount}
-                      onChange={(val) => {
-                        setPayAmount(val);
-                        setPayAmountError(null);
-                      }}
-                      description={
-                        payTarget
-                          ? `Current balance due: ${formatUsd(payTarget.dueAmount ?? payTarget.amount)}. Partial payments are accepted.`
-                          : undefined
-                      }
-                      status={
-                        payAmountError
-                          ? { type: 'error', message: payAmountError }
-                          : undefined
-                      }
-                    />
-                    <TextArea
-                      label="Payment Note (Optional)"
-                      placeholder="e.g. Online payment"
-                      rows={2}
-                      maxLength={250}
-                      isOptional
-                      value={payNote}
-                      onChange={setPayNote}
-                    />
-                  </FormLayout>
-                </form>
+                <FormLayout>
+                  <TextInput
+                    label="Payment Amount ($)"
+                    inputMode="decimal"
+                    hasClear
+                    isRequired
+                    isDisabled={paying}
+                    value={payAmount}
+                    onChange={(val) => {
+                      setPayAmount(val);
+                      setPayAmountError(null);
+                    }}
+                    description={
+                      payTarget
+                        ? `Current balance due: ${formatUsd(payTarget.dueAmount ?? payTarget.amount)}. Partial payments are accepted.`
+                        : undefined
+                    }
+                    status={
+                      payAmountError
+                        ? { type: 'error', message: payAmountError }
+                        : undefined
+                    }
+                  />
+                  <TextArea
+                    label="Payment Note (Optional)"
+                    placeholder="e.g. Online payment via PayPal"
+                    rows={2}
+                    maxLength={250}
+                    isOptional
+                    isDisabled={paying}
+                    value={payNote}
+                    onChange={setPayNote}
+                  />
+                </FormLayout>
+                <Divider />
+                {payPalConfig?.enabled && payPalConfig.clientId ? (
+                  <VStack gap={2}>
+                    <HStack hAlign="between" vAlign="center">
+                      <Text weight="semibold">PayPal {payPalConfig.environment} Checkout</Text>
+                      <Token size="sm" color="blue" label={payPalConfig.currency} />
+                    </HStack>
+                    {paying ? (
+                      <HStack gap={2} vAlign="center">
+                        <Spinner size="sm" />
+                        <Text type="supporting">Capturing PayPal payment and updating invoice...</Text>
+                      </HStack>
+                    ) : (
+                      <PayPalCheckoutButtons
+                        clientId={payPalConfig.clientId}
+                        currency={payPalConfig.currency}
+                        disabled={paying || isSuspended}
+                        onValidate={() => validatePayAmountInput() !== null}
+                        onCreateOrder={handlePayPalCreateOrder}
+                        onApprove={handlePayPalApprove}
+                        onCancel={handlePayPalCancel}
+                        onError={(msg) => setPayError(msg)}
+                      />
+                    )}
+                  </VStack>
+                ) : (
+                  <Banner
+                    status="warning"
+                    container="card"
+                    collapsible={false}
+                    title="PayPal Sandbox Not Configured"
+                    description="Online invoice payments require PayPal Sandbox credentials on the server. Please pay at a Nexus Retail Outlet or contact Billing support."
+                  />
+                )}
               </VStack>
             </LayoutContent>
           }
@@ -809,17 +903,9 @@ export function CustomerBillingSection({
               <HStack hAlign="end" gap={2}>
                 <Button
                   variant="ghost"
-                  label="Cancel"
+                  label="Close"
                   isDisabled={paying}
                   onClick={() => setPayTarget(null)}
-                />
-                <Button
-                  type="submit"
-                  form="customer-online-pay-form"
-                  variant="primary"
-                  label="Submit Payment"
-                  isLoading={paying}
-                  isDisabled={paying || isSuspended}
                 />
               </HStack>
             </LayoutFooter>

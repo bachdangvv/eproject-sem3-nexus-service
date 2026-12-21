@@ -26,6 +26,7 @@ public partial class Program
         // Configure ASP.NET Core services: ProblemDetails, Antiforgery CSRF, Cookie Auth, and Rate Limiting.
         var demo = args.Contains("--demo");
         var builder = WebApplication.CreateBuilder(args.Where(argument => argument != "--demo").ToArray());
+        LoadDotEnvOverrides(builder);
         var seedDemoData = string.Equals(builder.Configuration["NexusSeedDemoData"], "true", StringComparison.OrdinalIgnoreCase);
         var allowHttpCookies = demo || string.Equals(builder.Configuration["NexusAllowHttpCookies"], "true", StringComparison.OrdinalIgnoreCase);
         builder.Services.AddProblemDetails();
@@ -103,7 +104,22 @@ public partial class Program
         builder.Services.AddScoped<OperationsService>();
         builder.Services.AddScoped<BillingService>();
         builder.Services.AddScoped<InventoryService>();
+        var payPalOptions = new PayPalOptions();
+        builder.Configuration.GetSection(PayPalOptions.SectionName).Bind(payPalOptions);
+        builder.Services.AddSingleton(payPalOptions);
+        if (payPalOptions.IsConfigured)
+        {
+            builder.Services.AddHttpClient<IPayPalGateway, PayPalHttpGateway>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(20);
+            });
+        }
+        else
+        {
+            builder.Services.AddSingleton<IPayPalGateway>(NullPayPalGateway.Instance);
+        }
         builder.Services.AddScoped<CustomerPortalService>();
+        builder.Services.AddScoped<PayPalCheckoutService>();
         builder.Services.AddScoped<DepositService>();
         builder.Services.AddScoped<AdvanceService>();
         builder.Services.AddScoped<OrderWorkflowService>();
@@ -214,5 +230,67 @@ public partial class Program
         api.MapNotifications();
         api.MapPushTokens();
         return app;
+    }
+
+    /// <summary>Loads optional PayPal keys from the nearest repo-root .env file when not already set in the environment.</summary>
+    private static void LoadDotEnvOverrides(WebApplicationBuilder builder)
+    {
+        var envFile = FindDotEnvFile(builder.Environment.ContentRootPath);
+        if (envFile is null) return;
+
+        var raw = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in File.ReadLines(envFile))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+            var sep = trimmed.IndexOf('=');
+            if (sep <= 0) continue;
+            var key = trimmed[..sep].Trim();
+            var value = trimmed[(sep + 1)..].Trim();
+            if (value.Length >= 2 &&
+                ((value.StartsWith('"') && value.EndsWith('"')) ||
+                 (value.StartsWith('\'') && value.EndsWith('\''))))
+            {
+                value = value[1..^1];
+            }
+            raw[key] = value;
+        }
+
+        var mapped = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        void TryMap(string configKey, params string[] envKeys)
+        {
+            if (!string.IsNullOrEmpty(builder.Configuration[configKey])) return;
+            foreach (var envKey in envKeys)
+            {
+                if (raw.TryGetValue(envKey, out var value) && !string.IsNullOrWhiteSpace(value))
+                {
+                    mapped[configKey] = value;
+                    return;
+                }
+            }
+        }
+
+        TryMap("PayPal:Enabled", "PayPal__Enabled", "NEXUS_PAYPAL_ENABLED");
+        TryMap("PayPal:Environment", "PayPal__Environment", "NEXUS_PAYPAL_ENVIRONMENT");
+        TryMap("PayPal:ClientId", "PayPal__ClientId", "NEXUS_PAYPAL_CLIENT_ID");
+        TryMap("PayPal:ClientSecret", "PayPal__ClientSecret", "NEXUS_PAYPAL_CLIENT_SECRET");
+        TryMap("PayPal:BaseUrl", "PayPal__BaseUrl", "NEXUS_PAYPAL_BASE_URL");
+
+        if (mapped.Count > 0)
+        {
+            builder.Configuration.AddInMemoryCollection(mapped);
+        }
+    }
+
+    private static string? FindDotEnvFile(string startDirectory)
+    {
+        var current = new DirectoryInfo(startDirectory);
+        for (var depth = 0; depth < 5 && current is not null; depth++)
+        {
+            var candidate = Path.Combine(current.FullName, ".env");
+            if (File.Exists(candidate)) return candidate;
+            current = current.Parent;
+        }
+        return null;
     }
 }

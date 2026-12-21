@@ -24,7 +24,8 @@ public sealed class CustomerPortalService(
     IOperationsStore operations,
     BillingService billing,
     OperationsService operationsService,
-    IPasswordService passwords)
+    IPasswordService passwords,
+    PayPalOptions? payPalOptions = null)
 {
     /// <summary>Changes the authenticated customer's portal password after verifying current credentials and rotating the security stamp.</summary>
     public async Task<AuthenticatedEmployee> ChangePasswordAsync(int actorId, ChangeCustomerPasswordInput input)
@@ -179,6 +180,8 @@ public sealed class CustomerPortalService(
     public async Task<BillingView> PayOnlineAsync(int actorId, string accountId, CustomerPaymentInput? input)
     {
         var (employee, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false);
+        if (payPalOptions?.Enabled == true)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Direct online payments are disabled. Complete payment through PayPal checkout.");
         var order = await operations.FindOrderByAccountIdAsync(accountId);
         if (order is null || order.Request.CustomerId != customer.Id || order.Connection is null)
             throw new UseCaseException(UseCaseFailure.NotFound);

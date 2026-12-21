@@ -7,6 +7,7 @@ import type {
   ChangeCustomerPasswordInput,
   ConnectionLifecycleView,
   CreatedFeedbackView,
+  CreatePayPalBillingOrderInput,
   CustomerPaymentInput,
   CustomerProfileInput,
   CustomerProfileView,
@@ -15,6 +16,8 @@ import type {
   FeedbackInput,
   OrderDetailView,
   OrderView,
+  PayPalConfigView,
+  PayPalCreatedOrderView,
   PlanChangeRequestInput,
   PlanChangeRequestView,
 } from '../types/nexus';
@@ -84,6 +87,52 @@ export function getConnections(): Promise<ConnectionLifecycleView[]> {
 
 export function getBilling(): Promise<BillingView[]> {
   return apiRequest<BillingView[]>('/customer/billing');
+}
+
+export function getPayPalConfig(): Promise<PayPalConfigView> {
+  return apiRequest<PayPalConfigView>('/customer/billing/paypal-config');
+}
+
+export function createPayPalBillingOrder(
+  accountId: string,
+  input?: CreatePayPalBillingOrderInput,
+): Promise<PayPalCreatedOrderView> {
+  return apiRequest<PayPalCreatedOrderView>(
+    `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/paypal/orders`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        invoiceId: input?.invoiceId ?? null,
+        amount: input?.amount ?? null,
+        note: normalizeOptionalString(input?.note),
+      }),
+    },
+  );
+}
+
+export function capturePayPalBillingOrder(
+  accountId: string,
+  payPalOrderId: string,
+): Promise<BillingView> {
+  return apiRequest<BillingView>(
+    `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/paypal/orders/${encodeURIComponent(payPalOrderId.trim())}/capture`,
+    {
+      method: 'POST',
+      timeoutMs: 25_000,
+    },
+  );
+}
+
+export function cancelPayPalBillingOrder(
+  accountId: string,
+  payPalOrderId: string,
+): Promise<void> {
+  return apiRequest<void>(
+    `/customer/billing/${encodeURIComponent(accountId.trim().toUpperCase())}/paypal/orders/${encodeURIComponent(payPalOrderId.trim())}/cancel`,
+    {
+      method: 'POST',
+    },
+  );
 }
 
 export async function payBillingOnline(

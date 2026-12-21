@@ -1109,3 +1109,28 @@ export interface ReviewInstallationReportInput {
   decision: 'Approved' | 'RejectedForRework';
   reviewNote?: string | null;
 }
+
+// ==================== PayPal Sandbox Online Billing Checkout ====================
+
+export interface PayPalConfigView {
+  enabled: boolean;
+  clientId: string | null;
+  environment: 'Sandbox' | 'Live' | string;
+  currency: string;
+}
+
+export interface CreatePayPalBillingOrderInput {
+  invoiceId?: number | null;
+  amount?: number | null;
+  note?: string | null;
+}
+
+export interface PayPalCreatedOrderView {
+  payPalOrderId: string;
+  accountId: string;
+  invoiceId: number;
+  invoiceNumber: string;
+  amount: number;
+  currency: string;
+  status: string;
+}
