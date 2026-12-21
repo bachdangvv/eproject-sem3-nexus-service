@@ -283,20 +283,6 @@ public sealed class BackendVerificationTests
         await SecurityStampHttpChecks.RunAsync();
     }
 
-    [Fact]
-    public async Task PayPalSandboxCheckout_EnforcesCaptureIdempotencyIdorAndStaleInvoiceSafety()
-    {
-        var (directory, createContext, actorId, customerId) = CreateMigratedFixture();
-        try
-        {
-            await PayPalCheckoutChecks.RunAsync(createContext, actorId, customerId);
-        }
-        finally
-        {
-            CleanupDirectory(directory);
-        }
-    }
-
     private static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
     {
         invoice.RentalAmount, invoice.Subtotal, invoice.TaxAmount, invoice.DepositAmount, invoice.DiscountAmount,

@@ -37,7 +37,6 @@ public static class InfrastructureRegistration
         services.AddScoped<IOrderWorkflowStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<INotificationStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IPushTokenStore>(provider => provider.GetRequiredService<EfNexusStore>());
-        services.AddScoped<IPayPalCheckoutStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddSingleton<INotificationStream, NotificationStreamHub>();
         services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
         services.AddScoped<IPasswordService, IdentityPasswordService>();

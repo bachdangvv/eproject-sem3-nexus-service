@@ -10,7 +10,6 @@ $dotnet = if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") { "$env:USERPROFI
 $origin = "http://127.0.0.1:$Port"
 $previousConnection = $env:ConnectionStrings__Demo
 $previousEventLogLevel = $env:Logging__EventLog__LogLevel__Default
-$previousPayPalEnabled = $env:PayPal__Enabled
 $server = $null
 $server2 = $null
 $data2 = $null
@@ -167,7 +166,6 @@ try {
     Assert-PortFree ($Port + 2)
     # Keep test logs in the isolated files; Windows Event Log can require elevated OS permissions.
     $env:Logging__EventLog__LogLevel__Default = 'None'
-    $env:PayPal__Enabled = 'false'
     $env:ConnectionStrings__Demo = "Data Source=$(Join-Path $data 'smoke.db');Foreign Keys=True"
     $server = Start-Process -FilePath $dotnet -ArgumentList @("`"$dll`"", '--demo', '--urls', $origin) `
         -WorkingDirectory (Join-Path $project 'Nexus.Api') -WindowStyle Hidden -PassThru `
@@ -913,7 +911,6 @@ try {
 } finally {
     $env:ConnectionStrings__Demo = $previousConnection
     $env:Logging__EventLog__LogLevel__Default = $previousEventLogLevel
-    $env:PayPal__Enabled = $previousPayPalEnabled
     if ($server -and !$server.HasExited) {
         Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
         $null = $server.WaitForExit(3000)

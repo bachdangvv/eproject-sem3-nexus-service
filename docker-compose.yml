@@ -40,10 +40,6 @@ services:
       NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/keys"
       Firebase__Enabled: "${NEXUS_FIREBASE_ENABLED:-false}"
       FIREBASE_CREDENTIALS_PATH: "/app/secrets/firebase-service-account.json"
-      PayPal__Enabled: "${NEXUS_PAYPAL_ENABLED:-false}"
-      PayPal__Environment: "${NEXUS_PAYPAL_ENVIRONMENT:-Sandbox}"
-      PayPal__ClientId: "${NEXUS_PAYPAL_CLIENT_ID:-}"
-      PayPal__ClientSecret: "${NEXUS_PAYPAL_CLIENT_SECRET:-}"
     ports:
       - "127.0.0.1:${NEXUS_API_PORT:-5168}:5168"
     volumes:
@@ -78,10 +74,6 @@ services:
       NEXUS_DATA_PROTECTION_KEYS_PATH: "/app/data/demo-keys"
       Firebase__Enabled: "false"
       FIREBASE_CREDENTIALS_PATH: "/app/secrets/firebase-service-account.json"
-      PayPal__Enabled: "${NEXUS_PAYPAL_ENABLED:-false}"
-      PayPal__Environment: "${NEXUS_PAYPAL_ENVIRONMENT:-Sandbox}"
-      PayPal__ClientId: "${NEXUS_PAYPAL_CLIENT_ID:-}"
-      PayPal__ClientSecret: "${NEXUS_PAYPAL_CLIENT_SECRET:-}"
     ports:
       - "127.0.0.1:${NEXUS_DEMO_PORT:-5169}:5168"
     volumes:

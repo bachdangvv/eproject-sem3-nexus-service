@@ -73,49 +73,6 @@ public static class CustomerEndpoints
             return service.BillingAsync(EndpointHelpers.ActorId(user));
         });
 
-        customer.MapGet("/billing/paypal-config", (PayPalCheckoutService payPalService, ClaimsPrincipal user) =>
-        {
-            _ = EndpointHelpers.CustomerId(user);
-            return payPalService.GetConfigAsync(EndpointHelpers.ActorId(user));
-        });
-
-        customer.MapPost("/billing/{accountId}/paypal/orders", async (
-            string accountId,
-            HttpContext httpContext,
-            PayPalCheckoutService payPalService,
-            ClaimsPrincipal user,
-            CancellationToken cancellationToken) =>
-        {
-            _ = EndpointHelpers.CustomerId(user);
-            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<CreatePayPalBillingOrderInput>(httpContext, cancellationToken);
-            if (!ok) return error!;
-            var created = await payPalService.CreateBillingOrderAsync(EndpointHelpers.ActorId(user), accountId, input, cancellationToken);
-            return Results.Json(created, statusCode: 201);
-        });
-
-        customer.MapPost("/billing/{accountId}/paypal/orders/{payPalOrderId}/capture", async (
-            string accountId,
-            string payPalOrderId,
-            PayPalCheckoutService payPalService,
-            ClaimsPrincipal user,
-            CancellationToken cancellationToken) =>
-        {
-            _ = EndpointHelpers.CustomerId(user);
-            return await payPalService.CaptureBillingOrderAsync(EndpointHelpers.ActorId(user), accountId, payPalOrderId, cancellationToken);
-        });
-
-        customer.MapPost("/billing/{accountId}/paypal/orders/{payPalOrderId}/cancel", async (
-            string accountId,
-            string payPalOrderId,
-            PayPalCheckoutService payPalService,
-            ClaimsPrincipal user,
-            CancellationToken cancellationToken) =>
-        {
-            _ = EndpointHelpers.CustomerId(user);
-            await payPalService.CancelBillingOrderAsync(EndpointHelpers.ActorId(user), accountId, payPalOrderId, cancellationToken);
-            return Results.NoContent();
-        });
-
         customer.MapPost("/billing/{accountId}/payments", async (
             string accountId,
             HttpContext httpContext,
