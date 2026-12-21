@@ -220,7 +220,10 @@ internal static class HardeningRegressionChecks
             db.Vendors.Add(vendor);
             await db.SaveChangesAsync();
             var po = await invSvc.CreatePurchaseOrderAsync(new(vendor.Id, productId, 5, 40m, "Test PO"));
-            await invSvc.CreateVendorPaymentAsync(new(po.Id, 100m, "Cash", "VP-1", "Advance"));
+            var partialPoEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                invSvc.CreateVendorPaymentAsync(new(po.Id, 100m, "Cash", "VP-PART", "Partial rejected")));
+            Assert.Equal(UseCaseFailure.InvalidInput, partialPoEx.Failure);
+            await invSvc.CreateVendorPaymentAsync(new(po.Id, 200m, "Cash", "VP-1", "Full payment"));
             await Assert.ThrowsAsync<DomainRuleException>(() => invSvc.CancelPurchaseOrderAsync(po.Id));
 
             // Terminate connection -> blocks BOTH new invoice issuance AND Stage 2 installation fee refund
@@ -1129,6 +1132,141 @@ internal static class HardeningRegressionChecks
                 Assert.Equal("Individual", c1.CustomerType);
                 Assert.Null(c2.CustomerType);
                 Assert.Equal("Individual", c3.CustomerType);
+
+                // R09: Real PayPal Sandbox Orders v2 service checks (unconfigured 503, create order + custom_id, capture + replay, custom_id mismatch 409)
+                using (var ppDb = new DemoDb(backfillOpts))
+                {
+                    var s = new EfNexusStore(ppDb);
+                    var passwords = new IdentityPasswordService(new PasswordHasher<Employee>());
+                    var catalog = new CatalogService(s, s);
+                    var ops = new OperationsService(s, s, new TrackingDocuments(), s, null, s, passwords);
+                    var billing = new BillingService(s, s);
+                    var wf = new OrderWorkflowService(s, s, s, s, new TrackingDocuments());
+
+                    var adminEmp = new Employee { Username = "pp.admin", PasswordHash = "h", DisplayName = "Admin", Role = Roles.Admin, Active = true };
+                    var retailEmp = new Employee { Username = "pp.retail", PasswordHash = "h", DisplayName = "Retail", Role = Roles.Retail, Active = true };
+                    var techEmp = new Employee { Username = "pp.tech", PasswordHash = "h", DisplayName = "Tech", Role = Roles.Technical, Active = true };
+                    var leadEmp = new Employee { Username = "pp.lead", PasswordHash = "h", DisplayName = "Lead", Role = Roles.TechLead, Active = true };
+                    var billEmp = new Employee { Username = "pp.bill", PasswordHash = "h", DisplayName = "Bill", Role = Roles.Billing, Active = true };
+                    ppDb.Employees.AddRange(adminEmp, retailEmp, techEmp, leadEmp, billEmp);
+                    await ppDb.SaveChangesAsync();
+
+                    var plan = await catalog.CreatePlanAsync(new("PP Broadband", "B", "Test", 100m, true, ValidityMonths: 1));
+                    var router = await catalog.CreateProductAsync(new("PP Router", "Router", true, 5, 50m));
+                    var cust = await ops.CreateCustomerAsync(new("PP Buyer", "0900777888", "88 PP St", "101", CustomerType: "Individual", CreatePortalLogin: true));
+                    var custEmp = await ppDb.Employees.AsNoTracking().SingleAsync(e => e.CustomerId == cust.Id);
+
+                    var ord = await ops.CreateAndConfirmOrderAsync(new(cust.Id, plan.Id, false, 1, router.Id), retailEmp.Id);
+                    await wf.SubmitInitialPaymentAsync(ord.Code, new(500m, $"pp-s1-{Guid.NewGuid():N}", "Cash", "PP-DEP-1", "Deposit"), retailEmp.Id);
+                    await wf.ConfirmInitialPaymentAsync(ord.Code, null, billEmp.Id);
+                    await wf.SubmitSurveyReportAsync(ord.Code, new(50m, true, true, null, router.Id, 0m, 0m, "OK"), techEmp.Id);
+                    await wf.ReviewSurveyReportAsync(ord.Code, new("Approved", 0m, 0m, "OK"), leadEmp.Id);
+                    await wf.ConfirmFinalPaymentAsync(ord.Code, null, billEmp.Id);
+                    await wf.SubmitInstallationReportAsync(ord.Code, new(router.Id, "SN-PP-01", 1, "P1", true, 100, "", "PP Buyer", true, "OK"), techEmp.Id);
+                    await wf.ReviewInstallationReportAsync(ord.Code, new("Approved", "OK"), leadEmp.Id);
+                    var ppAccountId = (await ppDb.Connections.AsNoTracking().SingleAsync()).AccountId;
+                    var billView = await billing.CreateAsync(ppAccountId, null, billEmp.Id);
+
+                    // Unconfigured gateway -> 503 ServiceUnavailable
+                    var unconfiguredPortal = new CustomerPortalService(s, s, s, billing, ops, passwords, s, new StubPayPalGateway(configured: false));
+                    var unconfEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        unconfiguredPortal.CreatePayPalOrderAsync(custEmp.Id, ppAccountId, new(billView.InvoiceId), "http://localhost:5173"));
+                    Assert.Equal(UseCaseFailure.ServiceUnavailable, unconfEx.Failure);
+
+                    // Configured gateway -> create returns approveUrl bound to custom_id = AccountId|InvoiceId
+                    var stubGateway = new StubPayPalGateway(configured: true);
+                    var ppPortal = new CustomerPortalService(s, s, s, billing, ops, passwords, s, stubGateway);
+                    var createdPp = await ppPortal.CreatePayPalOrderAsync(custEmp.Id, ppAccountId, new(billView.InvoiceId), "http://localhost:5173");
+                    Assert.StartsWith("https://www.sandbox.paypal.com/checkoutnow?token=", createdPp.ApproveUrl);
+                    Assert.Equal(billView.DueAmount, createdPp.Amount);
+                    Assert.Equal($"{ppAccountId}|{billView.InvoiceId}", stubGateway.LastCustomId);
+
+                    // Capture settles full balance with Method="PayPal" & Reference=CaptureId
+                    var capResult = await ppPortal.CapturePayPalOrderAsync(custEmp.Id, ppAccountId, new(createdPp.PayPalOrderId, billView.InvoiceId));
+                    Assert.Equal("Paid", capResult.Billing.Status);
+                    Assert.Equal(0m, capResult.Billing.DueAmount);
+                    Assert.Equal("CAP-SANDBOX-001", capResult.CaptureId);
+                    Assert.Equal("PayPal", capResult.Billing.Payments!.Single().Method);
+                    Assert.Equal("CAP-SANDBOX-001", capResult.Billing.Payments!.Single().Reference);
+
+                    // Idempotent replay on refresh returns saved capture without calling gateway twice
+                    var replayResult = await ppPortal.CapturePayPalOrderAsync(custEmp.Id, ppAccountId, new(createdPp.PayPalOrderId, billView.InvoiceId));
+                    Assert.Equal(1, stubGateway.CaptureCalls);
+                    Assert.Equal("CAP-SANDBOX-001", replayResult.CaptureId);
+                    Assert.Equal("Paid", replayResult.Billing.Status);
+
+                    // C1: Direct PayOnlineAsync bypass is blocked (409 Conflict) whenever PayPal gateway is configured
+                    var bypassEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        ppPortal.PayOnlineAsync(custEmp.Id, ppAccountId, new CustomerPaymentInput(InvoiceId: billView.InvoiceId, Amount: billView.TotalAmount, Note: "Bypass attempt", OperationId: Guid.NewGuid().ToString())));
+                    Assert.Equal(UseCaseFailure.Conflict, bypassEx.Failure);
+
+                    // H2: Invalid PayPalOrderId format (contains underscore or too short) rejected before calling gateway
+                    var badIdEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        ppPortal.CapturePayPalOrderAsync(custEmp.Id, ppAccountId, new("BAD_ID_WITH_UNDERSCORE", billView.InvoiceId)));
+                    Assert.Equal(UseCaseFailure.InvalidInput, badIdEx.Failure);
+                    Assert.Equal(1, stubGateway.CaptureCalls);
+
+                    // H1: Cross-customer IDOR replay & wrong InvoiceId replay both rejected with 409 Conflict
+                    var wrongInvoiceReplayEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        ppPortal.CapturePayPalOrderAsync(custEmp.Id, ppAccountId, new(createdPp.PayPalOrderId, billView.InvoiceId + 999)));
+                    Assert.Equal(UseCaseFailure.Conflict, wrongInvoiceReplayEx.Failure);
+                    Assert.Equal(1, stubGateway.CaptureCalls);
+
+                    var otherCust = await ops.CreateCustomerAsync(new("PP Other Buyer", "0900777889", "89 PP St", "101", CustomerType: "Individual", CreatePortalLogin: true));
+                    var otherCustEmp = await ppDb.Employees.AsNoTracking().SingleAsync(e => e.CustomerId == otherCust.Id);
+                    var otherOrd = await ops.CreateAndConfirmOrderAsync(new(otherCust.Id, plan.Id, false, 1, router.Id), retailEmp.Id);
+                    await wf.SubmitInitialPaymentAsync(otherOrd.Code, new(500m, $"pp2-s1-{Guid.NewGuid():N}", "Cash", "PP-DEP-2", "Deposit"), retailEmp.Id);
+                    await wf.ConfirmInitialPaymentAsync(otherOrd.Code, null, billEmp.Id);
+                    await wf.SubmitSurveyReportAsync(otherOrd.Code, new(50m, true, true, null, router.Id, 0m, 0m, "OK"), techEmp.Id);
+                    await wf.ReviewSurveyReportAsync(otherOrd.Code, new("Approved", 0m, 0m, "OK"), leadEmp.Id);
+                    await wf.ConfirmFinalPaymentAsync(otherOrd.Code, null, billEmp.Id);
+                    await wf.SubmitInstallationReportAsync(otherOrd.Code, new(router.Id, "SN-PP-02", 1, "P2", true, 100, "", "PP Other Buyer", true, "OK"), techEmp.Id);
+                    await wf.ReviewInstallationReportAsync(otherOrd.Code, new("Approved", "OK"), leadEmp.Id);
+                    var otherAccountId = (await ppDb.Connections.AsNoTracking().SingleAsync(c => c.OrderId == OrderNumber.Parse(otherOrd.Code)!.Value.Serial)).AccountId;
+                    var otherBill = await billing.CreateAsync(otherAccountId, null, billEmp.Id);
+
+                    var idorReplayEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        ppPortal.CapturePayPalOrderAsync(otherCustEmp.Id, otherAccountId, new(createdPp.PayPalOrderId, otherBill.InvoiceId)));
+                    Assert.Equal(UseCaseFailure.Conflict, idorReplayEx.Failure);
+                    Assert.Equal(1, stubGateway.CaptureCalls);
+
+                    // H1: Replay of a reversed PayPal payment is rejected with 409 Conflict
+                    var settledPaymentId = capResult.Billing.Payments!.Single().Id;
+                    await billing.ReversePaymentAsync(settledPaymentId, new ReversePaymentInput("Chargeback test"), billEmp.Id);
+                    var reversedReplayEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        ppPortal.CapturePayPalOrderAsync(custEmp.Id, ppAccountId, new(createdPp.PayPalOrderId, billView.InvoiceId)));
+                    Assert.Equal(UseCaseFailure.Conflict, reversedReplayEx.Failure);
+                    Assert.Equal(1, stubGateway.CaptureCalls);
+
+                    // H4: Blank PAYPAL_BASE_URL / PAYPAL_FRONTEND_BASE_URL falls back cleanly without UriFormatException
+                    var blankEnvConfig = new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["PAYPAL_CLIENT_ID"] = "",
+                            ["PAYPAL_CLIENT_SECRET"] = "",
+                            ["PAYPAL_BASE_URL"] = "   ",
+                            ["PAYPAL_FRONTEND_BASE_URL"] = ""
+                        })
+                        .Build();
+                    using (var blankGateway = new PayPalSandboxGateway(blankEnvConfig, NullLogger<PayPalSandboxGateway>.Instance))
+                    {
+                        Assert.False(blankGateway.IsConfigured);
+                        Assert.Equal("http://localhost:5173", blankGateway.DefaultFrontendBaseUrl);
+                    }
+
+                    // M1: UpdateSelfProfileAsync rejects DisplayName > 100 chars (matches DB nvarchar(100))
+                    var staffSvc = new StaffService(s, passwords);
+                    var longDisplayNameEx = await Assert.ThrowsAsync<UseCaseException>(() =>
+                        staffSvc.UpdateSelfProfileAsync(retailEmp.Id, new UpdateStaffProfileInput(new string('A', 101))));
+                    Assert.Equal(UseCaseFailure.InvalidInput, longDisplayNameEx.Failure);
+
+                    // L1: WorkflowOrders includes Feedback so GetWorkflowAsync reports HasFeedback = true after submission
+                    var beforeFbWorkflow = await wf.GetWorkflowAsync(ord.Code);
+                    Assert.False(beforeFbWorkflow.Order.HasFeedback);
+                    await ppPortal.RecordFeedbackAsync(custEmp.Id, ord.Code, new FeedbackInput(5, "Great fiber installation"));
+                    var afterFbWorkflow = await wf.GetWorkflowAsync(ord.Code);
+                    Assert.True(afterFbWorkflow.Order.HasFeedback);
+                }
             }
             finally
             {
@@ -1139,6 +1277,28 @@ internal static class HardeningRegressionChecks
                     catch { /* best-effort temp cleanup */ }
                 }
             }
+        }
+    }
+
+    private sealed class StubPayPalGateway(bool configured) : IPayPalGateway
+    {
+        public bool IsConfigured => configured;
+        public string DefaultFrontendBaseUrl => "http://localhost:5173";
+        public string? LastCustomId { get; private set; }
+        public int CaptureCalls { get; private set; }
+
+        public Task<PayPalCreatedOrder> CreateOrderAsync(PayPalCreateOrderRequest request, CancellationToken cancellationToken = default)
+        {
+            LastCustomId = request.CustomId;
+            return Task.FromResult(new PayPalCreatedOrder("5O190127TN364715T", "https://www.sandbox.paypal.com/checkoutnow?token=5O190127TN364715T"));
+        }
+
+        public Task<PayPalCapturedOrder> CaptureOrderAsync(string paypalOrderId, string expectedCustomId, decimal expectedAmount, CancellationToken cancellationToken = default)
+        {
+            CaptureCalls++;
+            if (!string.Equals(expectedCustomId, LastCustomId, StringComparison.Ordinal))
+                throw new UseCaseException(UseCaseFailure.Conflict, "PayPal order does not belong to this account or current invoice.");
+            return Task.FromResult(new PayPalCapturedOrder(paypalOrderId, "CAP-SANDBOX-001", "sb-buyer@personal.example.com", expectedAmount, "USD"));
         }
     }
 

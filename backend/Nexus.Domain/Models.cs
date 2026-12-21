@@ -92,8 +92,6 @@ public sealed class ServicePlan
     public int ValidityMonths { get; set; } = 1; // 1, 3, 6, or 12
     public int? HoursAllowance { get; set; }
     public int? SpeedKbps { get; set; }
-    // Null means no advance policy has been configured; zero is an explicit no-advance policy.
-    public decimal? AdvancePerConnection { get; set; }
 }
 
 public sealed class Product
@@ -141,8 +139,7 @@ public sealed class ServiceRequest
         Confirmed = true;
         var order = new ServiceOrder
         {
-            Request = this, Deposit = SecurityDeposit.Create(Type, ConnectionCount),
-            Advance = AdvanceAccount.Create(Plan?.AdvancePerConnection, ConnectionCount)
+            Request = this, Deposit = SecurityDeposit.Create(Type, ConnectionCount)
         };
         order.History.Add(new OrderEvent
         {
@@ -189,7 +186,6 @@ public sealed class ServiceOrder
 
     public Connection? Connection { get; set; }
     public SecurityDeposit? Deposit { get; set; }
-    public AdvanceAccount? Advance { get; set; }
     public List<OrderEvent> History { get; set; } = [];
     public List<ServiceFeedback> Feedback { get; set; } = [];
     public List<OrderStagePayment> StagePayments { get; set; } = [];
@@ -311,7 +307,6 @@ public sealed class ServiceOrder
             report.ReviewNote = reviewNote.Trim();
             Status = OrderStatus.NotFeasible;
             if (Deposit is not null) Deposit.Version++;
-            if (Advance is not null) Advance.Version++;
             History.Add(new OrderEvent
             {
                 Status = Status,
@@ -435,13 +430,12 @@ public sealed class ServiceOrder
         if (Status != OrderStatus.InstallationSubmitted)
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Only orders in InstallationSubmitted can be activated by Tech Lead.");
 
-        if (Deposit is null || Deposit.NeedsReconciliation || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
+        if (Deposit is null || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Full security deposit must be confirmed by Billing before activation.");
         if (AdditionalChargePaid < AdditionalChargeTotal)
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Approved post-survey charges must be confirmed by Billing before activation.");
 
         Deposit.Version++;
-        if (Advance is not null) Advance.Version++;
 
         report.Decision = "Approved";
         report.ReviewedById = actorId;
@@ -494,10 +488,9 @@ public sealed class ServiceOrder
         if (Status != OrderStatus.Feasible)
             throw new DomainRuleException(DomainRuleFailure.InvalidState, "Use Tech Lead installation approval to activate orders in the 8-step workflow.");
 
-        if (Deposit is null || Deposit.NeedsReconciliation || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
-            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Collect the full security deposit or reconcile legacy evidence before activation.");
+        if (Deposit is null || Deposit.CollectedAmount < Deposit.RequiredAmount || Deposit.RefundedAmount > 0)
+            throw new DomainRuleException(DomainRuleFailure.InvalidState, "Collect the full security deposit before activation.");
         Deposit.Version++;
-        if (Advance is not null) Advance.Version++;
 
         Connection = new Connection
         {
@@ -524,7 +517,6 @@ public sealed class ServiceOrder
         if (Status == OrderStatus.Cancelled) return;
         Status = OrderStatus.Cancelled;
         if (Deposit is not null) Deposit.Version++;
-        if (Advance is not null) Advance.Version++;
         History.Add(new OrderEvent { Status = Status, ActorId = actorId, Note = TextGuard.Truncate($"Retail cancelled order: {reason.Trim()}", 500) });
     }
 
@@ -728,7 +720,7 @@ public sealed class Invoice
     public decimal TotalAmount { get; set; }
     public decimal PaidAmount { get; set; }
     public decimal DueAmount { get; set; }
-    public string Status { get; set; } = "Unpaid"; // Unpaid, PartiallyPaid, Paid, RolledOver
+    public string Status { get; set; } = "Unpaid"; // Unpaid, Paid, RolledOver
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public int? CreatedById { get; set; }
     public Employee? CreatedBy { get; set; }
@@ -749,11 +741,11 @@ public sealed class PaymentTransaction
     public Employee PaidBy { get; set; } = null!;
     public int? RetailShopId { get; set; }
     public RetailShop? RetailShop { get; set; }
-    public string Channel { get; set; } = "CityOffice"; // CityOffice | RetailOutlet | CustomerPortal | Advance | LegacyBilling
-    public string Method { get; set; } = "Cash"; // Cash | BankTransfer | Cheque | Card | Online | Advance | Legacy
+    public string Channel { get; set; } = "CityOffice"; // CityOffice | RetailOutlet | CustomerPortal
+    public string Method { get; set; } = "Cash"; // Cash | BankTransfer | Cheque | Card | Online | PayPal
     public string? Reference { get; set; }
     public string? Note { get; set; }
-    // Null for historical payments and advance allocations, which have their own operation ledger.
+    // Idempotency key preventing duplicate payment receipts on client retry.
     public string? OperationId { get; set; }
     public string? RequestFingerprint { get; set; }
     public DateTime? ReversedAt { get; set; }
@@ -840,6 +832,23 @@ public sealed class PlanChangeRequest
     public Employee? RequestedBy { get; set; }
     public string Status { get; set; } = "Pending"; // 'Pending', 'Approved', 'Rejected'
     public string? Note { get; set; }
+    public int? ReviewedById { get; set; }
+    public Employee? ReviewedBy { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+}
+
+public sealed class ConnectionLifecycleRequest
+{
+    public int Id { get; set; }
+    public long ConnectionId { get; set; }
+    public Connection Connection { get; set; } = null!;
+    public required string Action { get; set; } // 'Suspend', 'Reactivate', 'Terminate'
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public int? RequestedById { get; set; }
+    public Employee? RequestedBy { get; set; }
+    public string Status { get; set; } = "Pending"; // 'Pending', 'Approved', 'Rejected'
+    public string? Reason { get; set; }
+    public string? ReviewNote { get; set; }
     public int? ReviewedById { get; set; }
     public Employee? ReviewedBy { get; set; }
     public DateTime? ReviewedAt { get; set; }

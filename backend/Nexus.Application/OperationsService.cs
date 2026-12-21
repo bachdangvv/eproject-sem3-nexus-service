@@ -14,7 +14,8 @@ public sealed record RequestView(int Id, int CustomerId, string CustomerName, in
     int? RequestedProductId = null, string? RequestedProductName = null);
 public sealed record OrderView(string Code, int RequestId, string Status, RequestView Request, DateTime CreatedAt,
     string? AccountId, DateTime? ActivatedAt, int? AssignedProductId = null, DepositView? Deposit = null,
-    decimal AdditionalChargeTotal = 0m, decimal AdditionalChargePaid = 0m, bool HasPendingStage2Payment = false)
+    decimal AdditionalChargeTotal = 0m, decimal AdditionalChargePaid = 0m, bool HasPendingStage2Payment = false,
+    bool HasFeedback = false)
 {
     public string CustomerName => Request.CustomerName;
     public string Type => Request.Type;
@@ -104,6 +105,27 @@ public sealed record PlanChangeRequestView(
     string? ReviewedByName,
     DateTime? ReviewedAt,
     int? RequestedById = null);
+
+public sealed record ConnectionLifecycleRequestView(
+    int Id,
+    long ConnectionId,
+    string? AccountId,
+    string CustomerName,
+    string CustomerPhone,
+    string ServiceType,
+    string PlanName,
+    string CurrentConnectionStatus,
+    string Action,
+    string? Reason,
+    string Status,
+    DateTime RequestedAt,
+    int? RequestedById,
+    string? RequestedByName,
+    string? RequestedByRole,
+    int? ReviewedById,
+    string? ReviewedByName,
+    DateTime? ReviewedAt,
+    string? ReviewNote);
 
 public sealed record CustomerQueryView(
     int Id,
@@ -922,9 +944,10 @@ public sealed class OperationsService(
             Status = order.Status,
             ActorId = actorId,
             At = DateTime.UtcNow,
-            Note = TextGuard.Truncate($"Technical suspended connection: {conn.SuspendReason}", 500)
+            Note = TextGuard.Truncate($"Tech Lead suspended connection: {conn.SuspendReason}", 500)
         });
 
+        await ResolvePendingLifecycleRequestOnDirectActionAsync(conn.Id, "Suspend", actorId);
         await operations.SaveChangesAsync();
         await NotifyAsync(
             new NotificationDraft(
@@ -940,6 +963,13 @@ public sealed class OperationsService(
                 "Connection Suspended",
                 $"Account {conn.AccountId} ({order.Request.Customer.Name}) was suspended.",
                 "/retail/lifecycle",
+                order.Code),
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "Connection Suspended",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was suspended.",
+                "/technical/lifecycle",
                 order.Code));
         return ToLifecycleView(order);
     }
@@ -966,17 +996,33 @@ public sealed class OperationsService(
             Status = order.Status,
             ActorId = actorId,
             At = DateTime.UtcNow,
-            Note = "Technical reactivated connection."
+            Note = "Tech Lead reactivated connection."
         });
 
+        await ResolvePendingLifecycleRequestOnDirectActionAsync(conn.Id, "Reactivate", actorId);
         await operations.SaveChangesAsync();
-        await NotifyAsync(new NotificationDraft(
-            Roles.Customer,
-            order.Request.CustomerId,
-            "Connection Reactivated",
-            $"Account {conn.AccountId} has been restored to Active.",
-            "/customer/billing",
-            order.Code));
+        await NotifyAsync(
+            new NotificationDraft(
+                Roles.Customer,
+                order.Request.CustomerId,
+                "Connection Reactivated",
+                $"Account {conn.AccountId} has been restored to Active.",
+                "/customer/billing",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Connection Reactivated",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was restored to Active.",
+                "/retail/lifecycle",
+                order.Code),
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "Connection Reactivated",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was restored to Active.",
+                "/technical/lifecycle",
+                order.Code));
         return ToLifecycleView(order);
     }
 
@@ -992,15 +1038,14 @@ public sealed class OperationsService(
         conn.Status = "PermanentlyInactive";
         conn.TerminatedAt = DateTime.UtcNow;
 
-        // Technical closes service only. Billing refunds verified ledger cash, independently of debt/damage bills.
+        // Tech Lead closes service only. Billing refunds verified ledger cash, independently of debt/damage bills.
         if (order.Deposit is not null) order.Deposit.Version++;
-        if (order.Advance is not null) order.Advance.Version++;
         DepositService.ApplyRefundSummary(order);
 
         var note = input?.Note?.Trim();
         var auditNote = TextGuard.Truncate(string.IsNullOrWhiteSpace(note)
-            ? "Technical terminated connection. Billing must refund the verified deposit balance; debts remain separate."
-            : $"Technical terminated connection ({note}). Billing must refund the verified deposit balance; debts remain separate.", 500);
+            ? "Tech Lead terminated connection. Billing must refund the verified deposit balance; debts remain separate."
+            : $"Tech Lead terminated connection ({note}). Billing must refund the verified deposit balance; debts remain separate.", 500);
 
         order.History.Add(new OrderEvent
         {
@@ -1011,6 +1056,7 @@ public sealed class OperationsService(
             Note = auditNote
         });
 
+        await ResolvePendingLifecycleRequestOnDirectActionAsync(conn.Id, "Terminate", actorId);
         await operations.SaveChangesAsync();
         await NotifyAsync(
             new NotificationDraft(
@@ -1024,10 +1070,43 @@ public sealed class OperationsService(
                 Roles.Billing,
                 null,
                 "Connection Terminated — Review Refund",
-                $"Account {conn.AccountId} (Order {order.Code}) was terminated. Review deposit/advance refund.",
+                $"Account {conn.AccountId} (Order {order.Code}) was terminated. Review deposit refund.",
                 "/billing/deposits",
+                order.Code),
+            new NotificationDraft(
+                Roles.Retail,
+                null,
+                "Connection Terminated",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was permanently terminated.",
+                "/retail/lifecycle",
+                order.Code),
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "Connection Terminated",
+                $"Account {conn.AccountId} ({order.Request.Customer.Name}) was permanently terminated.",
+                "/technical/lifecycle",
                 order.Code));
         return ToLifecycleView(order);
+    }
+
+    private async Task ResolvePendingLifecycleRequestOnDirectActionAsync(long connectionId, string directAction, int actorId)
+    {
+        var pending = await operations.FindPendingLifecycleRequestByConnectionIdAsync(connectionId);
+        if (pending is null) return;
+
+        pending.ReviewedById = actorId;
+        pending.ReviewedAt = DateTime.UtcNow;
+        if (string.Equals(pending.Action, directAction, StringComparison.OrdinalIgnoreCase))
+        {
+            pending.Status = "Approved";
+            pending.ReviewNote = "Completed directly by Tech Lead.";
+        }
+        else
+        {
+            pending.Status = "Rejected";
+            pending.ReviewNote = $"Superseded by direct {directAction} action.";
+        }
     }
 
     // --- Group 3.2: 5-Criteria Advanced Search ---
@@ -1353,12 +1432,19 @@ public sealed class OperationsService(
         };
 
         operations.Add(request);
-        await operations.SaveChangesAsync();
+        operations.MarkConnectionStatusModified(conn);
+        try
+        {
+            await operations.SaveChangesAsync();
+        }
+        catch (StoreWriteException)
+        {
+            throw new UseCaseException(UseCaseFailure.Conflict, "Connection status or pending plan change changed concurrently. Refresh and try again.");
+        }
 
         var planChangeBody = $"Account {conn.AccountId} requested change from {order.Request.PlanName} to {targetPlan.Name}.";
         await NotifyAsync(
             new NotificationDraft(Roles.Admin, null, "New Plan Change Request", planChangeBody, "/admin/plan-changes", order.Code),
-            new NotificationDraft(Roles.Technical, null, "New Plan Change Request", planChangeBody, "/technical/plan-changes", order.Code),
             new NotificationDraft(Roles.TechLead, null, "New Plan Change Request", planChangeBody, "/tech-lead/plan-changes", order.Code));
 
         return ToPlanChangeView(request, order);
@@ -1424,7 +1510,15 @@ public sealed class OperationsService(
             Note = TextGuard.Truncate($"Staff approved plan change to {targetPlan.Name} (${targetPlan.Price:F2}).", 500)
         });
 
-        await operations.SaveChangesAsync();
+        operations.MarkConnectionStatusModified(order.Connection);
+        try
+        {
+            await operations.SaveChangesAsync();
+        }
+        catch (StoreWriteException)
+        {
+            throw new UseCaseException(UseCaseFailure.Conflict, "Connection or plan change request changed concurrently. Refresh and try again.");
+        }
 
         await NotifyAsync(
             new NotificationDraft(
@@ -1440,6 +1534,13 @@ public sealed class OperationsService(
                 "Plan Change Approved",
                 $"Account {order.Connection.AccountId} switched to {targetPlan.Name}.",
                 "/retail/plan-changes",
+                order.Code),
+            new NotificationDraft(
+                Roles.Technical,
+                null,
+                "Plan Change Approved",
+                $"Account {order.Connection.AccountId} switched to {targetPlan.Name}.",
+                "/technical/plan-changes",
                 order.Code));
 
         var actor = await operations.FindEmployeeByIdAsync(actorId);
@@ -1498,6 +1599,13 @@ public sealed class OperationsService(
                     "Plan Change Rejected",
                     $"Plan change request for Account {order.Connection?.AccountId} was rejected.",
                     "/retail/plan-changes",
+                    order.Code),
+                new NotificationDraft(
+                    Roles.Technical,
+                    null,
+                    "Plan Change Rejected",
+                    $"Plan change request for Account {order.Connection?.AccountId} was rejected.",
+                    "/technical/plan-changes",
                     order.Code));
         }
 
@@ -1531,6 +1639,276 @@ public sealed class OperationsService(
             reviewedByName ?? r.ReviewedBy?.DisplayName ?? r.ReviewedBy?.Username,
             r.ReviewedAt.HasValue ? AsUtc(r.ReviewedAt.Value) : null,
             r.RequestedById
+        );
+    }
+
+    // --- Group 4.2b: Connection Lifecycle Change Requests ---
+    private static string NormalizeLifecycleAction(string? raw)
+    {
+        return raw?.Trim().ToUpperInvariant() switch
+        {
+            "SUSPEND" => "Suspend",
+            "REACTIVATE" => "Reactivate",
+            "TERMINATE" => "Terminate",
+            _ => throw new UseCaseException(UseCaseFailure.InvalidInput, "Action must be Suspend, Reactivate, or Terminate.")
+        };
+    }
+
+    private static void EnsureConnectionAllowsLifecycleAction(Connection conn, string action)
+    {
+        switch (action)
+        {
+            case "Suspend":
+                if (conn.Status == "TemporarilyInactive")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Connection is already suspended.");
+                if (conn.Status == "PermanentlyInactive")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Terminated connection cannot be suspended.");
+                if (conn.Status != "Active")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Only active connections can be suspended.");
+                break;
+            case "Reactivate":
+                if (conn.Status == "Active")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Connection is already active.");
+                if (conn.Status == "PermanentlyInactive")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Terminated connection cannot be reactivated.");
+                if (conn.Status != "TemporarilyInactive")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Only suspended connections can be reactivated.");
+                break;
+            case "Terminate":
+                if (conn.Status == "PermanentlyInactive")
+                    throw new UseCaseException(UseCaseFailure.Conflict, "Connection is already terminated.");
+                break;
+        }
+    }
+
+    public async Task<ConnectionLifecycleRequestView> SubmitLifecycleRequestAsync(LifecycleRequestInput input, int actorId)
+    {
+        var action = NormalizeLifecycleAction(input.Action);
+        var reason = input.Reason?.Trim();
+        if (action == "Suspend" && string.IsNullOrWhiteSpace(reason))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Enter a valid suspension reason.");
+        if (reason is not null && reason.Length > 500)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Reason must not exceed 500 characters.");
+
+        var order = await operations.FindOrderWithConnectionByIdAsync(input.ConnectionId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Connection does not exist.");
+
+        var conn = order.Connection!;
+        EnsureConnectionAllowsLifecycleAction(conn, action);
+
+        if (await operations.HasPendingLifecycleRequestAsync(conn.Id))
+            throw new UseCaseException(UseCaseFailure.Conflict, "A pending lifecycle request already exists for this connection.");
+
+        var request = new ConnectionLifecycleRequest
+        {
+            ConnectionId = conn.Id,
+            Connection = conn,
+            Action = action,
+            RequestedById = actorId,
+            RequestedAt = DateTime.UtcNow,
+            Status = "Pending",
+            Reason = string.IsNullOrWhiteSpace(reason) ? null : reason
+        };
+
+        operations.Add(request);
+        operations.MarkConnectionStatusModified(conn);
+        try
+        {
+            await operations.SaveChangesAsync();
+        }
+        catch (StoreWriteException)
+        {
+            throw new UseCaseException(UseCaseFailure.Conflict, "Connection status changed or a pending lifecycle request already exists. Refresh and try again.");
+        }
+
+        var actor = await operations.FindEmployeeByIdAsync(actorId);
+        var actorName = actor?.DisplayName ?? actor?.Username ?? "Staff";
+        var body = $"Account {conn.AccountId} ({order.Request.Customer.Name}): {action} requested by {actorName}.";
+        await NotifyAsync(
+            new NotificationDraft(Roles.TechLead, null, $"Lifecycle Request: {action}", body, "/tech-lead/lifecycle", order.Code),
+            new NotificationDraft(Roles.Admin, null, $"Lifecycle Request: {action}", body, "/admin/lifecycle-requests", order.Code));
+
+        return ToLifecycleRequestView(request, order, actor, null);
+    }
+
+    public async Task<IReadOnlyList<ConnectionLifecycleRequestView>> LifecycleRequestsAsync(string? status, string? action, long? connectionId)
+    {
+        var list = await operations.ListLifecycleRequestsAsync(status, action, connectionId);
+        if (list.Count == 0)
+            return [];
+
+        var connectionIds = list.Select(r => r.ConnectionId).Distinct().ToArray();
+        var orders = await operations.ListOrdersByConnectionIdsAsync(connectionIds);
+        var ordersByConnectionId = orders
+            .Where(o => o.Connection != null)
+            .ToDictionary(o => o.Connection!.Id);
+
+        return list.Select(r => ToLifecycleRequestView(r, ordersByConnectionId.GetValueOrDefault(r.ConnectionId))).ToArray();
+    }
+
+    public async Task<ConnectionLifecycleRequestView> ApproveLifecycleRequestAsync(int id, ReviewLifecycleRequestInput? input, int actorId)
+    {
+        var request = await operations.FindLifecycleRequestAsync(id)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Lifecycle request not found.");
+
+        if (request.Status != "Pending")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Request has already been reviewed.");
+
+        var order = await operations.FindOrderWithConnectionByIdAsync(request.ConnectionId)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Associated connection order not found.");
+
+        var conn = order.Connection!;
+        EnsureConnectionAllowsLifecycleAction(conn, request.Action);
+
+        var reviewNote = input?.Note?.Trim();
+        if (reviewNote is not null && reviewNote.Length > 500)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Review note must not exceed 500 characters.");
+
+        request.Status = "Approved";
+        request.ReviewedById = actorId;
+        request.ReviewedAt = DateTime.UtcNow;
+        request.ReviewNote = string.IsNullOrWhiteSpace(reviewNote) ? null : reviewNote;
+
+        var drafts = new List<NotificationDraft>();
+        switch (request.Action)
+        {
+            case "Suspend":
+                conn.Status = "TemporarilyInactive";
+                conn.SuspendReason = string.IsNullOrWhiteSpace(request.Reason) ? "Suspended" : request.Reason;
+                conn.SuspendedAt = DateTime.UtcNow;
+                order.History.Add(new OrderEvent
+                {
+                    OrderId = order.Id,
+                    Status = order.Status,
+                    ActorId = actorId,
+                    At = DateTime.UtcNow,
+                    Note = TextGuard.Truncate($"Approved suspend request #{request.Id}: {conn.SuspendReason}", 500)
+                });
+                drafts.Add(new NotificationDraft(Roles.Customer, order.Request.CustomerId, "Connection Suspended", $"Account {conn.AccountId} was temporarily suspended: {conn.SuspendReason}", "/customer/billing", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Retail, null, "Suspend Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was suspended.", "/retail/lifecycle", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Technical, null, "Suspend Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was suspended.", "/technical/lifecycle", order.Code));
+                break;
+
+            case "Reactivate":
+                conn.Status = "Active";
+                conn.SuspendReason = null;
+                order.History.Add(new OrderEvent
+                {
+                    OrderId = order.Id,
+                    Status = order.Status,
+                    ActorId = actorId,
+                    At = DateTime.UtcNow,
+                    Note = TextGuard.Truncate($"Approved reactivation request #{request.Id}.", 500)
+                });
+                drafts.Add(new NotificationDraft(Roles.Customer, order.Request.CustomerId, "Connection Reactivated", $"Account {conn.AccountId} has been restored to Active.", "/customer/billing", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Retail, null, "Reactivation Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was restored to Active.", "/retail/lifecycle", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Technical, null, "Reactivation Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was restored to Active.", "/technical/lifecycle", order.Code));
+                break;
+
+            case "Terminate":
+                conn.Status = "PermanentlyInactive";
+                conn.TerminatedAt = DateTime.UtcNow;
+                if (order.Deposit is not null) order.Deposit.Version++;
+                DepositService.ApplyRefundSummary(order);
+                var reasonSuffix = string.IsNullOrWhiteSpace(request.Reason) ? "" : $" ({request.Reason})";
+                order.History.Add(new OrderEvent
+                {
+                    OrderId = order.Id,
+                    Status = order.Status,
+                    ActorId = actorId,
+                    At = DateTime.UtcNow,
+                    Note = TextGuard.Truncate($"Approved termination request #{request.Id}{reasonSuffix}. Billing must refund the verified deposit balance; debts remain separate.", 500)
+                });
+                drafts.Add(new NotificationDraft(Roles.Customer, order.Request.CustomerId, "Connection Terminated", $"Account {conn.AccountId} has been permanently terminated.", "/customer/billing", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Billing, null, "Connection Terminated — Review Refund", $"Account {conn.AccountId} (Order {order.Code}) was terminated. Review deposit refund.", "/billing/deposits", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Retail, null, "Termination Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was permanently terminated.", "/retail/lifecycle", order.Code));
+                drafts.Add(new NotificationDraft(Roles.Technical, null, "Termination Request Approved", $"Account {conn.AccountId} ({order.Request.Customer.Name}) was permanently terminated.", "/technical/lifecycle", order.Code));
+                break;
+        }
+
+        await operations.SaveChangesAsync();
+        await NotifyAsync([.. drafts]);
+
+        var reviewer = await operations.FindEmployeeByIdAsync(actorId);
+        return ToLifecycleRequestView(request, order, request.RequestedBy, reviewer);
+    }
+
+    public async Task<ConnectionLifecycleRequestView> RejectLifecycleRequestAsync(int id, ReviewLifecycleRequestInput? input, int actorId)
+    {
+        var request = await operations.FindLifecycleRequestAsync(id)
+            ?? throw new UseCaseException(UseCaseFailure.NotFound, "Lifecycle request not found.");
+
+        if (request.Status != "Pending")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Request has already been reviewed.");
+
+        var reviewNote = input?.Note?.Trim();
+        if (reviewNote is not null && reviewNote.Length > 500)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Review note must not exceed 500 characters.");
+
+        request.Status = "Rejected";
+        request.ReviewedById = actorId;
+        request.ReviewedAt = DateTime.UtcNow;
+        request.ReviewNote = string.IsNullOrWhiteSpace(reviewNote) ? null : reviewNote;
+
+        var order = await operations.FindOrderWithConnectionByIdAsync(request.ConnectionId);
+        if (order is not null)
+        {
+            var eventNote = string.IsNullOrWhiteSpace(request.ReviewNote)
+                ? $"Rejected {request.Action.ToLowerInvariant()} request #{request.Id}."
+                : $"Rejected {request.Action.ToLowerInvariant()} request #{request.Id}: {request.ReviewNote}";
+            order.History.Add(new OrderEvent
+            {
+                OrderId = order.Id,
+                Status = order.Status,
+                ActorId = actorId,
+                At = DateTime.UtcNow,
+                Note = TextGuard.Truncate(eventNote, 500)
+            });
+        }
+
+        await operations.SaveChangesAsync();
+
+        if (order is not null)
+        {
+            var reasonText = string.IsNullOrWhiteSpace(request.ReviewNote) ? "Request rejected." : request.ReviewNote;
+            await NotifyAsync(
+                new NotificationDraft(Roles.Retail, null, $"{request.Action} Request Rejected", $"Account {order.Connection?.AccountId}: {reasonText}", "/retail/lifecycle", order.Code),
+                new NotificationDraft(Roles.Technical, null, $"{request.Action} Request Rejected", $"Account {order.Connection?.AccountId}: {reasonText}", "/technical/lifecycle", order.Code));
+        }
+
+        var reviewer = await operations.FindEmployeeByIdAsync(actorId);
+        return ToLifecycleRequestView(request, order, request.RequestedBy, reviewer);
+    }
+
+    internal static ConnectionLifecycleRequestView ToLifecycleRequestView(
+        ConnectionLifecycleRequest r,
+        ServiceOrder? order,
+        Employee? requestedBy = null,
+        Employee? reviewedBy = null)
+    {
+        var req = order?.Request;
+        var reqActor = requestedBy ?? r.RequestedBy;
+        var revActor = reviewedBy ?? r.ReviewedBy;
+        return new ConnectionLifecycleRequestView(
+            r.Id,
+            r.ConnectionId,
+            r.Connection?.AccountId ?? order?.Connection?.AccountId,
+            req?.Customer?.Name ?? "",
+            req?.Customer?.Phone ?? "",
+            req?.Type ?? r.Connection?.Type ?? "",
+            req?.PlanName ?? "",
+            r.Connection?.Status ?? order?.Connection?.Status ?? "Active",
+            r.Action,
+            r.Reason,
+            r.Status,
+            AsUtc(r.RequestedAt),
+            r.RequestedById,
+            reqActor?.DisplayName ?? reqActor?.Username,
+            reqActor?.Role,
+            r.ReviewedById,
+            revActor?.DisplayName ?? revActor?.Username,
+            r.ReviewedAt.HasValue ? AsUtc(r.ReviewedAt.Value) : null,
+            r.ReviewNote
         );
     }
 
@@ -1736,7 +2114,8 @@ public sealed class OperationsService(
             order.Connection?.AccountId, order.Connection is null ? null : AsUtc(order.Connection.ActivatedAt),
             order.Connection?.AssignedProductId, order.Deposit is null ? null : DepositService.ToView(order),
             order.AdditionalChargeTotal, order.AdditionalChargePaid,
-            order.StagePayments.Any(p => p.Stage == "InstallationAdjustment" && p.Status == "PendingBilling"));
+            order.StagePayments.Any(p => p.Stage == "InstallationAdjustment" && p.Status == "PendingBilling"),
+            order.Feedback.Count > 0);
 
     internal static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

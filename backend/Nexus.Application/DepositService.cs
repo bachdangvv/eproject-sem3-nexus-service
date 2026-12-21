@@ -9,7 +9,7 @@ public sealed record DepositTransactionView(long Id, string OperationId, string 
 public sealed record DepositView(string OrderId, string? AccountId, string CustomerName, string OrderStatus,
     string? ConnectionStatus, decimal GrossAmount, int DiscountPercent, decimal RequiredAmount,
     decimal CollectedAmount, decimal RefundedAmount, decimal Balance, decimal RemainingToCollect,
-    decimal RefundableAmount, bool NeedsReconciliation, string Origin, string Status,
+    decimal RefundableAmount, string Origin, string Status,
     IReadOnlyList<DepositTransactionView> Transactions);
 
 public interface IDepositStore
@@ -45,8 +45,6 @@ public sealed class DepositService(
             return ToView(await FindOrderAsync(code, false));
         }
         var deposit = order.Deposit!;
-        if (deposit.NeedsReconciliation)
-            throw new UseCaseException(UseCaseFailure.Conflict, "Reconcile legacy deposit evidence before posting money.");
         if (refund)
         {
             if (!IsClosed(order))
@@ -87,48 +85,6 @@ public sealed class DepositService(
         return ToView(await FindOrderAsync(code, false));
     }
 
-    // Legacy reconciliation records evidence without creating a second cash receipt for an old invoice.
-    public async Task<DepositView> ReconcileAsync(string code, ReconcileDepositInput input, int actorId)
-    {
-        ValidateMoney(input.CollectedAmount);
-        ValidateMoney(input.RefundedAmount);
-        if (string.IsNullOrWhiteSpace(input.Reference) || string.IsNullOrWhiteSpace(input.Note))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Evidence reference and reconciliation reason are required.");
-        var order = await FindOrderAsync(code);
-        var existing = await store.FindDepositTransactionAsync(input.OperationId);
-        if (existing is not null)
-        {
-            EnsureSameReconciliation(existing, order.Id, input, actorId);
-            return ToView(await FindOrderAsync(code, false));
-        }
-        var deposit = order.Deposit!;
-        if (!deposit.NeedsReconciliation || deposit.Origin != "Legacy")
-            throw new UseCaseException(UseCaseFailure.Conflict, "Only unresolved legacy deposits can be reconciled.");
-        if (input.CollectedAmount < deposit.CollectedAmount ||
-            input.RefundedAmount < deposit.RefundedAmount || input.RefundedAmount > input.CollectedAmount ||
-            (input.RefundedAmount > 0 && !IsClosed(order)))
-            throw new UseCaseException(UseCaseFailure.InvalidInput, "Evidence cannot reduce verified totals, refund more than was received or refund an open service.");
-        deposit.CollectedAmount = input.CollectedAmount;
-        deposit.RefundedAmount = input.RefundedAmount;
-        deposit.NeedsReconciliation = false;
-        deposit.Version++;
-        deposit.Transactions.Add(new DepositTransaction
-        {
-            OperationId = input.OperationId, Kind = "Reconciliation", Amount = 0, Method = "LegacyEvidence",
-            Reference = input.Reference.Trim(), Note = input.Note.Trim(), ActorId = actorId,
-            CollectedAfter = deposit.CollectedAmount, RefundedAfter = deposit.RefundedAmount
-        });
-        ApplyRefundSummary(order);
-        try { await store.SaveDepositAsync(order); }
-        catch (StoreWriteException)
-        {
-            var retry = await store.FindDepositTransactionAsync(input.OperationId);
-            if (retry is null) throw new UseCaseException(UseCaseFailure.Conflict, "Deposit changed concurrently. Refresh and retry with the same operation ID.");
-            EnsureSameReconciliation(retry, order.Id, input, actorId);
-        }
-        return ToView(await FindOrderAsync(code, false));
-    }
-
     private async Task<bool> SaveOrReplayAsync(ServiceOrder order, DepositMoneyInput input, int actorId, string kind)
     {
         try
@@ -153,14 +109,6 @@ public sealed class DepositService(
             throw new UseCaseException(UseCaseFailure.Conflict, "Operation ID has already been used for a different transaction.");
     }
 
-    private static void EnsureSameReconciliation(DepositTransaction transaction, long orderId, ReconcileDepositInput input, int actorId)
-    {
-        if (transaction.OrderId != orderId || transaction.ActorId != actorId || transaction.Kind != "Reconciliation" ||
-            transaction.CollectedAfter != input.CollectedAmount || transaction.RefundedAfter != input.RefundedAmount ||
-            transaction.Reference != input.Reference.Trim() || transaction.Note != input.Note.Trim())
-            throw new UseCaseException(UseCaseFailure.Conflict, "Operation ID has already been used for a different reconciliation.");
-    }
-
     private static void ValidateMoney(decimal amount)
     {
         if (amount < 0 || decimal.Round(amount, 2) != amount)
@@ -180,9 +128,9 @@ public sealed class DepositService(
 
     public static (string Status, decimal Amount, DateTime? At) RefundSummary(ServiceOrder order)
     {
-        if (order.Deposit is not { } d || d.NeedsReconciliation) return ("NeedsReconciliation", 0, null);
+        if (order.Deposit is not { } d) return ("None", 0, null);
         var balance = d.CollectedAmount - d.RefundedAmount;
-        var last = d.Transactions.Where(t => t.Kind == "Refund" || t.Kind == "Reconciliation" && t.RefundedAfter > 0)
+        var last = d.Transactions.Where(t => t.Kind == "Refund")
             .OrderByDescending(t => t.At).FirstOrDefault();
         if (!IsClosed(order)) return ("None", 0, null);
         return (balance > 0 ? "Pending" : d.RefundedAmount > 0 ? "Refunded" : "None",
@@ -195,10 +143,10 @@ public sealed class DepositService(
         if (order.Connection is not { } connection || order.Deposit is not { } deposit) return;
         var closed = IsClosed(order);
         var balance = deposit.CollectedAmount - deposit.RefundedAmount;
-        connection.RefundStatus = deposit.NeedsReconciliation ? "NeedsReconciliation" : !closed ? "None" :
+        connection.RefundStatus = !closed ? "None" :
             balance > 0 ? "Pending" : deposit.RefundedAmount > 0 ? "Refunded" : "None";
-        connection.RefundAmount = deposit.NeedsReconciliation || !closed ? 0 : balance > 0 ? balance : deposit.RefundedAmount;
-        var last = deposit.Transactions.Where(t => t.Kind == "Refund" || t.Kind == "Reconciliation" && t.RefundedAfter > 0)
+        connection.RefundAmount = !closed ? 0 : balance > 0 ? balance : deposit.RefundedAmount;
+        var last = deposit.Transactions.Where(t => t.Kind == "Refund")
             .OrderByDescending(t => t.At).FirstOrDefault();
         connection.RefundedAt = last?.At;
         connection.RefundedById = last?.ActorId;
@@ -210,15 +158,14 @@ public sealed class DepositService(
         var d = order.Deposit!;
         var balance = d.CollectedAmount - d.RefundedAmount;
         var closed = IsClosed(order);
-        var status = d.NeedsReconciliation ? "NeedsReconciliation" :
-            closed ? balance > 0 ? "RefundPending" : d.RefundedAmount > 0 ? "Refunded" : "Closed" :
+        var status = closed ? balance > 0 ? "RefundPending" : d.RefundedAmount > 0 ? "Refunded" : "Closed" :
             d.RequiredAmount == 0 ? "Waived" : d.CollectedAmount >= d.RequiredAmount ? "Collected" :
             d.CollectedAmount > 0 ? "PartiallyCollected" : "Uncollected";
         return new DepositView(order.Code, order.Connection?.AccountId, order.Request.Customer.Name,
             order.Status.ToString(), order.Connection?.Status, d.GrossAmount, d.DiscountPercent,
             d.RequiredAmount, d.CollectedAmount, d.RefundedAmount, balance,
-            closed || d.NeedsReconciliation ? 0 : Math.Max(0, d.RequiredAmount - d.CollectedAmount),
-            closed && !d.NeedsReconciliation ? balance : 0, d.NeedsReconciliation, d.Origin, status,
+            closed ? 0 : Math.Max(0, d.RequiredAmount - d.CollectedAmount),
+            closed ? balance : 0, d.Origin, status,
             d.Transactions.OrderBy(t => t.Id).Select(t => new DepositTransactionView(t.Id, t.OperationId, t.Kind, t.Amount,
                 t.Method, t.Reference, t.Note, DateTime.SpecifyKind(t.At, DateTimeKind.Utc), t.Actor?.Username,
                 t.RetailShopId, t.SourceInvoiceId, t.CollectedAfter, t.RefundedAfter)).ToArray());

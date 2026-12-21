@@ -33,13 +33,13 @@ public static class InfrastructureRegistration
         services.AddScoped<IInventoryStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<ICustomerPortalStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IDepositStore>(provider => provider.GetRequiredService<EfNexusStore>());
-        services.AddScoped<IAdvanceStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IOrderWorkflowStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<INotificationStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddScoped<IPushTokenStore>(provider => provider.GetRequiredService<EfNexusStore>());
         services.AddSingleton<INotificationStream, NotificationStreamHub>();
         services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
         services.AddScoped<IPasswordService, IdentityPasswordService>();
+        services.AddSingleton<IPayPalGateway, PayPalSandboxGateway>();
         if (demo)
         {
             services.AddSingleton<IPushNotificationPublisher>(NullPushNotificationPublisher.Instance);
@@ -63,8 +63,6 @@ public static class InfrastructureRegistration
         {
             NexusDb.SeedDemo(db, true);
         }
-        db.InitializeLegacyDeposits();
-        db.InitializeLegacyAdvances();
         var legacyEmployees = db.Employees.Where(e => e.SecurityStamp == "").ToList();
         if (legacyEmployees.Count > 0)
         {

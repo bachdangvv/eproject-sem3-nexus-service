@@ -291,8 +291,9 @@ public sealed class BillingService(
 
         var order = await FindConnectedOrderAsync(accountId);
         var connectionId = order.Connection!.Id;
+        var isCustomerPortal = string.Equals(channel, "CustomerPortal", StringComparison.Ordinal);
         var method = string.IsNullOrWhiteSpace(input.Method)
-            ? (channel == "CustomerPortal" ? "Online" : "Cash")
+            ? (isCustomerPortal ? "PayPal" : "Cash")
             : input.Method.Trim();
         var reference = string.IsNullOrWhiteSpace(input.Reference) ? null : input.Reference.Trim();
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
@@ -322,8 +323,18 @@ public sealed class BillingService(
             conflict = "This invoice is already paid. Check payment history before recording another receipt.";
         else if (invoice.Status == "RolledOver")
             conflict = "Cannot record payment against a rolled-over invoice.";
+        else if (input.Amount is { } reqAmt && reqAmt < invoice.DueAmount)
+        {
+            var completed = await bills.FindPaymentByOperationIdAsync(operationId);
+            if (completed is not null)
+            {
+                EnsurePaymentReplay(completed, fingerprint);
+                return await FindAsync(accountId);
+            }
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Invoices must be paid in full. Partial payments are not supported.");
+        }
         else if (payAmount <= 0m || payAmount > invoice.DueAmount)
-            conflict = "Payment must be within the invoice's remaining debt. Refresh the invoice before recording the receipt.";
+            conflict = "Payment must match the invoice's full remaining balance. Refresh the invoice before recording the receipt.";
         if (conflict is not null)
         {
             // The original request may have committed after the first operation lookup.
@@ -357,17 +368,10 @@ public sealed class BillingService(
         bills.Add(payment);
 
         invoice.PaidAmount += payAmount;
-        invoice.DueAmount = Math.Max(0m, invoice.TotalAmount - invoice.PaidAmount);
-        if (invoice.DueAmount <= 0)
-        {
-            invoice.PaidAt = paidTimestamp;
-            invoice.PaidById = actorId;
-            invoice.Status = "Paid";
-        }
-        else
-        {
-            invoice.Status = "PartiallyPaid";
-        }
+        invoice.DueAmount = 0m;
+        invoice.PaidAt = paidTimestamp;
+        invoice.PaidById = actorId;
+        invoice.Status = "Paid";
 
         try { await bills.SaveChangesAsync(); }
         catch (StoreWriteException)
@@ -384,12 +388,13 @@ public sealed class BillingService(
         var updatedAll = await bills.ListInvoicesAsync(connectionId);
         if (notifications is not null)
         {
-            if (string.Equals(channel, "CustomerPortal", StringComparison.Ordinal))
+            if (isCustomerPortal)
             {
+                var refSuffix = string.IsNullOrWhiteSpace(reference) ? "" : $" ({reference})";
                 await notifications.NotifyRoleAsync(
                     Roles.Billing,
-                    "Online Payment Received",
-                    $"{order.Request.Customer.Name} paid ${payAmount:0.00} online for Account {order.Connection.AccountId}.",
+                    "PayPal Payment Received",
+                    $"{order.Request.Customer.Name} paid ${payAmount:0.00} via PayPal{refSuffix} for Account {order.Connection.AccountId}.",
                     "/billing/accounts",
                     order.Code);
             }
@@ -415,8 +420,6 @@ public sealed class BillingService(
             ?? throw new UseCaseException(UseCaseFailure.NotFound, "Payment transaction not found.");
         if (payment.ReversedAt is not null)
             throw new UseCaseException(UseCaseFailure.Conflict, "This payment has already been reversed.");
-        if (payment.Channel is "Advance" or "LegacyBilling")
-            throw new UseCaseException(UseCaseFailure.Conflict, $"Payments from channel '{payment.Channel}' cannot be reversed directly here.");
 
         var invoice = payment.Invoice;
         if (invoice.Status == "RolledOver")
@@ -433,7 +436,7 @@ public sealed class BillingService(
 
         invoice.PaidAmount = Math.Max(0m, Math.Round(invoice.PaidAmount - payment.Amount, 2));
         invoice.DueAmount = Math.Max(0m, Math.Round(invoice.TotalAmount - invoice.PaidAmount, 2));
-        invoice.Status = invoice.DueAmount <= 0m ? "Paid" : invoice.PaidAmount > 0m ? "PartiallyPaid" : "Unpaid";
+        invoice.Status = invoice.DueAmount <= 0m ? "Paid" : "Unpaid";
         if (invoice.DueAmount > 0m)
         {
             invoice.PaidAt = null;

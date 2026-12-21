@@ -110,6 +110,13 @@ public interface IOperationsStore
     Task<bool> HasPendingPlanChangeAsync(long connectionId);
     void Add(PlanChangeRequest request);
 
+    // Group 4.2b: Connection Lifecycle Change Requests
+    Task<IReadOnlyList<ConnectionLifecycleRequest>> ListLifecycleRequestsAsync(string? status, string? action, long? connectionId);
+    Task<ConnectionLifecycleRequest?> FindLifecycleRequestAsync(int id);
+    Task<ConnectionLifecycleRequest?> FindPendingLifecycleRequestByConnectionIdAsync(long connectionId);
+    Task<bool> HasPendingLifecycleRequestAsync(long connectionId);
+    void Add(ConnectionLifecycleRequest request);
+
     // Group 4.3: Customer Queries & FAQ Catalog
     Task<IReadOnlyList<CustomerQuery>> ListQueriesAsync(string? status, string? category, int? customerId);
     Task<CustomerQuery?> FindQueryAsync(int id);
@@ -121,6 +128,7 @@ public interface IOperationsStore
     void Remove(ServiceRequest request);
     void Add(ServiceOrder order);
     void Add(ServiceFeedback feedback);
+    void MarkConnectionStatusModified(Connection connection);
     Task<T> ExecuteInStockTransactionAsync<T>(int? productId, Func<Task<T>> action);
     Task SaveChangesAsync();
 }

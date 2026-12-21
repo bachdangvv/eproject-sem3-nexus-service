@@ -105,7 +105,6 @@ public partial class Program
         builder.Services.AddScoped<InventoryService>();
         builder.Services.AddScoped<CustomerPortalService>();
         builder.Services.AddScoped<DepositService>();
-        builder.Services.AddScoped<AdvanceService>();
         builder.Services.AddScoped<OrderWorkflowService>();
         builder.Services.AddScoped<NotificationService>();
         builder.Services.AddRateLimiter(options =>
@@ -209,7 +208,6 @@ public partial class Program
         api.MapPublic();
         api.MapCustomer();
         api.MapDeposits();
-        api.MapAdvances();
         api.MapOrderWorkflow();
         api.MapNotifications();
         api.MapPushTokens();

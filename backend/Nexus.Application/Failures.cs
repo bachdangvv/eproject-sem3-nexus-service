@@ -1,7 +1,7 @@
 namespace Nexus.Application;
 
 /// <summary>Application-layer error categories mapped to HTTP status codes.</summary>
-public enum UseCaseFailure { InvalidInput, NotFound, Conflict, Unauthorized, Forbidden }
+public enum UseCaseFailure { InvalidInput, NotFound, Conflict, Unauthorized, Forbidden, ServiceUnavailable }
 
 /// <summary>Exception raised when an application use case fails validation, lookup, or state checks.</summary>
 public sealed class UseCaseException(UseCaseFailure failure, string? message = null) : Exception(message)

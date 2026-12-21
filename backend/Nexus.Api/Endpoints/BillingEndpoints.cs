@@ -32,12 +32,6 @@ public static class BillingEndpoints
             if (!ok) return error!;
             return Results.Ok(await service.PayAsync(accountId, input, EndpointHelpers.ActorId(user), "CityOffice"));
         });
-        billing.MapPost("/{accountId}/refund", async (string accountId, HttpContext http, BillingService service, ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        {
-            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<RefundDepositInput>(http, cancellationToken);
-            if (!ok) return error!;
-            return Results.Problem("Refund through /api/deposits/{orderId}/refunds with amount, operationId, method, reference and note.", statusCode: 409);
-        });
 
         // Payment Reversal (Admin or Billing)
         api.MapPost("/billing/payments/{paymentId:long}/reverse", async (long paymentId, ReversePaymentInput input, BillingService service, ClaimsPrincipal user) =>

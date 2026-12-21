@@ -5,8 +5,23 @@ namespace Nexus.Application;
 /// <summary>Projected user account DTO omitting credential hashes.</summary>
 public sealed record EmployeeView(int Id, string Username, string DisplayName, string Role, bool Active, int? RetailShopId, int? CustomerId = null);
 
+/// <summary>Self-service staff account profile returned by GET/PUT /api/me.</summary>
+public sealed record StaffProfileView(
+    int Id,
+    string Username,
+    string DisplayName,
+    string Role,
+    bool Active,
+    int? RetailShopId,
+    string? RetailShopCode,
+    string? RetailShopName,
+    string? RetailShopCityCode);
+
 /// <summary>Internal authentication/session-refresh outcome carrying the current security stamp without exposing it in JSON DTOs.</summary>
 public sealed record AuthenticatedEmployee(EmployeeView Employee, string SecurityStamp);
+
+/// <summary>Internal staff self-profile update outcome carrying both the projected profile view and refreshed session payload.</summary>
+public sealed record UpdatedStaffProfile(StaffProfileView Profile, AuthenticatedEmployee Session);
 
 /// <summary>Application service managing login authentication, staff creation, updates, and soft deactivation.</summary>
 public sealed class StaffService(IStaffStore store, IPasswordService passwords)
@@ -169,6 +184,81 @@ public sealed class StaffService(IStaffStore store, IPasswordService passwords)
         await store.SaveChangesAsync();
         return ToView(user);
     }
+
+    /// <summary>Returns the signed-in staff user's profile and assigned retail shop metadata.</summary>
+    public async Task<StaffProfileView> ProfileAsync(int actorId)
+    {
+        var user = await store.FindEmployeeByIdAsync(actorId)
+            ?? throw new UseCaseException(UseCaseFailure.Unauthorized);
+        if (!user.Active || !Roles.Staff.Contains(user.Role))
+            throw new UseCaseException(UseCaseFailure.Forbidden, "Staff account is inactive.");
+
+        RetailShop? shop = user.RetailShopId.HasValue
+            ? await store.FindRetailShopAsync(user.RetailShopId.Value)
+            : null;
+        return ToProfileView(user, shop);
+    }
+
+    /// <summary>Updates the signed-in staff user's display name.</summary>
+    public async Task<UpdatedStaffProfile> UpdateSelfProfileAsync(int actorId, UpdateStaffProfileInput input)
+    {
+        var user = await store.FindTrackedEmployeeByIdAsync(actorId)
+            ?? throw new UseCaseException(UseCaseFailure.Unauthorized);
+        if (!user.Active || !Roles.Staff.Contains(user.Role))
+            throw new UseCaseException(UseCaseFailure.Forbidden, "Staff account is inactive.");
+
+        var displayName = input.DisplayName?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(displayName))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Display name is required.");
+        if (displayName.Length > 100)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Display name must be 100 characters or fewer.");
+
+        user.DisplayName = displayName;
+        await store.SaveChangesAsync();
+
+        RetailShop? shop = user.RetailShopId.HasValue
+            ? await store.FindRetailShopAsync(user.RetailShopId.Value)
+            : null;
+        return new UpdatedStaffProfile(ToProfileView(user, shop), new AuthenticatedEmployee(ToView(user), user.SecurityStamp));
+    }
+
+    /// <summary>Verifies the signed-in staff user's current password, saves a new password, and rotates SecurityStamp.</summary>
+    public async Task<AuthenticatedEmployee> ChangeSelfPasswordAsync(int actorId, ChangeCustomerPasswordInput input)
+    {
+        var user = await store.FindTrackedEmployeeByIdAsync(actorId)
+            ?? throw new UseCaseException(UseCaseFailure.Unauthorized);
+        if (!user.Active || !Roles.Staff.Contains(user.Role))
+            throw new UseCaseException(UseCaseFailure.Forbidden, "Staff account is inactive.");
+
+        if (string.IsNullOrEmpty(input.CurrentPassword))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Current password is required.");
+
+        if (string.IsNullOrWhiteSpace(input.NewPassword) || input.NewPassword.Length is < 12 or > 128)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "New password must be between 12 and 128 characters and cannot be blank.");
+
+        if (!passwords.Verify(user, input.CurrentPassword))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Current password is incorrect.");
+
+        if (string.Equals(input.CurrentPassword, input.NewPassword, StringComparison.Ordinal))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "New password must be different from your current password.");
+
+        user.PasswordHash = passwords.Hash(user, input.NewPassword);
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        await store.SaveChangesAsync();
+        return new AuthenticatedEmployee(ToView(user), user.SecurityStamp);
+    }
+
+    private static StaffProfileView ToProfileView(Employee user, RetailShop? shop) =>
+        new(
+            user.Id,
+            user.Username,
+            user.DisplayName,
+            user.Role,
+            user.Active,
+            user.RetailShopId,
+            shop?.Code,
+            shop?.Name,
+            shop?.CityCode);
 
     private async Task ValidateRetailShopAsync(int retailShopId, bool checkActive)
     {

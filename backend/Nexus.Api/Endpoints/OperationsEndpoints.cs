@@ -22,7 +22,8 @@ public static class OperationsEndpoints
         var techLead = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.TechLead));
         var staffAll = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.TechLead, Roles.Admin));
         var staffRetailAdmin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Admin));
-        var staffAdminTech = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.Technical, Roles.TechLead));
+        var staffPlanChangeSubmit = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Retail, Roles.Technical, Roles.Admin));
+        var staffAdminOrTechLead = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin, Roles.TechLead));
         var staffDocDownload = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Staff));
 
         customers.MapGet("", async (string? q, int? page, int? pageSize, HttpResponse response, OperationsService service) =>
@@ -109,11 +110,11 @@ public static class OperationsEndpoints
         staffAll.MapGet("/connections/{accountId}", (string accountId, OperationsService service) =>
             service.ConnectionDetailAsync(accountId));
 
-        technical.MapPost("/technical/connections/{accountId}/suspend", (string accountId, SuspendConnectionInput input, OperationsService service, ClaimsPrincipal actor) =>
+        techLead.MapPost("/technical/connections/{accountId}/suspend", (string accountId, SuspendConnectionInput input, OperationsService service, ClaimsPrincipal actor) =>
             service.SuspendConnectionAsync(accountId, input, ActorId(actor)));
-        technical.MapPost("/technical/connections/{accountId}/reactivate", (string accountId, OperationsService service, ClaimsPrincipal actor) =>
+        techLead.MapPost("/technical/connections/{accountId}/reactivate", (string accountId, OperationsService service, ClaimsPrincipal actor) =>
             service.ReactivateConnectionAsync(accountId, ActorId(actor)));
-        technical.MapPost("/technical/connections/{accountId}/terminate", async (string accountId, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        techLead.MapPost("/technical/connections/{accountId}/terminate", async (string accountId, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
         {
             var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<TerminateConnectionInput>(httpContext, cancellationToken);
             if (!ok) return error!;
@@ -239,15 +240,33 @@ public static class OperationsEndpoints
         // --- Group 4.2: Plan Change Requests ---
         staffAll.MapGet("/plan-changes", (string? status, long? connectionId, OperationsService service) =>
             service.PlanChangesAsync(status, connectionId));
-        staffRetailAdmin.MapPost("/plan-changes", async (PlanChangeRequestInput input, OperationsService service, ClaimsPrincipal actor) =>
+        staffPlanChangeSubmit.MapPost("/plan-changes", async (PlanChangeRequestInput input, OperationsService service, ClaimsPrincipal actor) =>
             Results.Json(await service.SubmitPlanChangeAsync(input, ActorId(actor)), statusCode: 201));
-        staffAdminTech.MapPost("/plan-changes/{id:int}/approve", (int id, OperationsService service, ClaimsPrincipal actor) =>
+        staffAdminOrTechLead.MapPost("/plan-changes/{id:int}/approve", (int id, OperationsService service, ClaimsPrincipal actor) =>
             service.ApprovePlanChangeAsync(id, ActorId(actor)));
-        staffAdminTech.MapPost("/plan-changes/{id:int}/reject", async (int id, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        staffAdminOrTechLead.MapPost("/plan-changes/{id:int}/reject", async (int id, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
         {
             var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<RejectPlanChangeInput>(httpContext, cancellationToken);
             if (!ok) return error!;
             return Results.Ok(await service.RejectPlanChangeAsync(id, input, ActorId(actor)));
+        });
+
+        // --- Group 4.2b: Connection Lifecycle Change Requests (Suspend / Reactivate / Terminate) ---
+        staffAll.MapGet("/lifecycle-requests", (string? status, string? action, long? connectionId, OperationsService service) =>
+            service.LifecycleRequestsAsync(status, action, connectionId));
+        staffPlanChangeSubmit.MapPost("/lifecycle-requests", async (LifecycleRequestInput input, OperationsService service, ClaimsPrincipal actor) =>
+            Results.Json(await service.SubmitLifecycleRequestAsync(input, ActorId(actor)), statusCode: 201));
+        staffAdminOrTechLead.MapPost("/lifecycle-requests/{id:int}/approve", async (int id, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        {
+            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<ReviewLifecycleRequestInput>(httpContext, cancellationToken);
+            if (!ok) return error!;
+            return Results.Ok(await service.ApproveLifecycleRequestAsync(id, input, ActorId(actor)));
+        });
+        staffAdminOrTechLead.MapPost("/lifecycle-requests/{id:int}/reject", async (int id, HttpContext httpContext, OperationsService service, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        {
+            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<ReviewLifecycleRequestInput>(httpContext, cancellationToken);
+            if (!ok) return error!;
+            return Results.Ok(await service.RejectLifecycleRequestAsync(id, input, ActorId(actor)));
         });
 
         // --- Group 4.3: Customer Queries & Dynamic FAQ Catalog ---

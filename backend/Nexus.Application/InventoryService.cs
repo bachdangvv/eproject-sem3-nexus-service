@@ -389,8 +389,12 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
 
         var alreadyPaid = po.Payments.Sum(p => p.Amount);
         var remaining = po.TotalAmount - alreadyPaid;
+        if (remaining <= 0m)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Purchase order is already paid in full.");
         if (input.Amount > remaining)
             throw new UseCaseException(UseCaseFailure.InvalidInput, $"Payment amount exceeds remaining balance (${remaining:F2}).");
+        if (input.Amount < remaining)
+            throw new UseCaseException(UseCaseFailure.InvalidInput, $"Purchase orders must be paid in full (${remaining:F2}). Partial vendor payments are not supported.");
 
         var payment = new VendorPayment
         {
@@ -867,7 +871,7 @@ public sealed class InventoryService(IInventoryStore store, ICatalogStore catalo
     private static PurchaseOrderView ToPurchaseOrderView(PurchaseOrder po)
     {
         var paid = po.Payments?.Sum(p => p.Amount) ?? 0m;
-        var paymentStatus = paid <= 0 ? "Unpaid" : paid >= po.TotalAmount ? "Paid" : "PartiallyPaid";
+        var paymentStatus = paid >= po.TotalAmount ? "Paid" : "Unpaid";
         return new PurchaseOrderView(
             po.Id,
             po.OrderNumber,

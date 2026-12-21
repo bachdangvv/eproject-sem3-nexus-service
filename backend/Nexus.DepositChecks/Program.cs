@@ -1,7 +1,4 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Nexus.Application;
 using Nexus.Domain;
 using Nexus.Infrastructure.Persistence;
@@ -9,7 +6,7 @@ using Xunit;
 
 namespace Nexus.DepositChecks;
 
-/// <summary>VSTest/xUnit test suite running legacy migrations, deposit/advance/billing concurrency, TechLead workflow, and security/audit regressions.</summary>
+/// <summary>VSTest/xUnit test suite running deposit ledger, billing concurrency, TechLead workflow, and security/audit regressions.</summary>
 public sealed class BackendVerificationTests
 {
     private static (string DirectoryPath, Func<NexusDb> CreateContext, int ActorId, int CustomerId) CreateMigratedFixture()
@@ -41,144 +38,70 @@ public sealed class BackendVerificationTests
     }
 
     [Fact]
-    public async Task LegacyBillingAndDepositMigrations_PreserveAllBalances()
+    public async Task DepositLedgerAndBillingSafety_PreserveAllBalances()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"nexus-legacy-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"nexus-deposit-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
-            await BillingSafetyChecks.CheckLegacyAsync(sqlServer: false, directory);
-
-            var path = Path.Combine(directory, "legacy.db");
+            var path = Path.Combine(directory, "deposit.db");
             NexusDb CreateContext() => new DemoDb(
                 new DbContextOptionsBuilder<DemoDb>().UseSqlite($"Data Source={path};Foreign Keys=True").Options);
 
             using var db = CreateContext();
-            db.GetService<IMigrator>().Migrate("20261121083859_AddEmployeeCustomerLink");
+            db.Database.Migrate();
             var actor = new Employee { Username = "deposit.check", DisplayName = "Deposit Check", Role = Roles.Billing, PasswordHash = "fixture" };
             var city = new City { Code = "101", Name = "Check City" };
-            var customer = new Customer { Name = "Legacy Check", SearchName = "LEGACY CHECK", Phone = "0900000091", Address = "Fixture", CityCode = "101", City = city, Status = "ACTIVE" };
-            var plan = new ServicePlan { Name = "BB Check", Type = "B", Description = "Legacy billing fixture", Price = 225 };
-            db.AddRange(city, customer);
+            var customer = new Customer { Name = "Deposit Check", SearchName = "DEPOSIT CHECK", Phone = "0900000091", Address = "Fixture", CityCode = "101", City = city, Status = "ACTIVE" };
+            var plan = new ServicePlan { Name = "BB Check", Type = "B", Description = "Deposit check fixture", Price = 225 };
+            db.AddRange(actor, city, customer, plan);
             db.SaveChanges();
-            db.Database.ExecuteSqlInterpolated($"INSERT INTO Employees (Username, DisplayName, Role, PasswordHash, Active) VALUES ({actor.Username}, {actor.DisplayName}, {actor.Role}, {actor.PasswordHash}, {true})");
-            actor.Id = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM Employees WHERE Username = {actor.Username}").Single();
-            db.Database.ExecuteSqlInterpolated($"INSERT INTO Plans (Name, Type, Description, Price, Active, LocalCallRate, StdCallRate, MobileMsgRate, ValidityMonths) VALUES ({plan.Name}, {plan.Type}, {plan.Description}, {plan.Price}, {true}, {0m}, {0m}, {0m}, {1})");
-            plan.Id = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM Plans WHERE Name = {plan.Name}").Single();
-            db.Attach(plan);
 
-            ServiceOrder Order()
+            // 1. Collect deposit with idempotency replay, reject mismatched operationId, and refund after permanent termination.
+            var request = new ServiceRequest
             {
-                var request = new ServiceRequest
-                {
-                    Customer = customer, Plan = plan, PlanName = plan.Name, Type = "B", CityCode = "101", Address = $"Fixture {Guid.NewGuid():N}",
-                    SnapshotPrice = 225, ConnectionCount = 1, CreatedById = actor.Id
-                };
-                var order = request.Confirm(actor.Id);
-                order.Assess(true, true, null, "Old feasibility", actor.Id);
-                order.Deposit!.CollectedAmount = 500;
-                order.Activate(actor.Id);
-                order.Deposit = null;
-                order.Advance = null;
-                db.Database.ExecuteSqlInterpolated($"INSERT INTO Requests (CustomerId, PlanId, PlanName, Type, CityCode, Address, HasNexusLandline, CreatedAt, CreatedById, Confirmed, ConnectionCount, SnapshotPrice) VALUES ({customer.Id}, {plan.Id}, {plan.Name}, {"B"}, {"101"}, {request.Address}, {false}, {request.CreatedAt}, {actor.Id}, {true}, {1}, {225m})");
-                request.Id = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM Requests WHERE Address = {request.Address}").Single();
-                order.RequestId = request.Id;
-                db.Database.ExecuteSqlInterpolated($"INSERT INTO Orders (RequestId, Status, CreatedAt) VALUES ({request.Id}, {3}, {order.CreatedAt})");
-                order.Id = db.Database.SqlQuery<long>($"SELECT Id AS Value FROM Orders WHERE RequestId = {request.Id}").Single();
-                order.Connection!.OrderId = order.Id;
-                db.Database.ExecuteSqlInterpolated($"INSERT INTO Connections (OrderId, Type, CityCode, ActivatedAt, Status) VALUES ({order.Id}, {"B"}, {"101"}, {order.Connection.ActivatedAt}, {"Active"})");
-                order.Connection.Id = db.Database.SqlQuery<long>($"SELECT Id AS Value FROM Connections WHERE OrderId = {order.Id}").Single();
-                return order;
-            }
-
-            Invoice Bill(ServiceOrder order, string suffix, string status, decimal paid)
-            {
-                var invoice = new Invoice
-                {
-                    ConnectionId = order.Connection!.Id, InvoiceNumber = $"LEGACY-{suffix}", RentalAmount = 225,
-                    Subtotal = 225, TaxAmount = 27.54m, DepositAmount = 500, TotalAmount = 752.54m,
-                    PaidAmount = paid, DueAmount = status == "RolledOver" ? 0 : 752.54m - paid, Status = status,
-                    PaidAt = status == "Paid" ? DateTime.UtcNow.AddDays(-2) : null,
-                    PaidById = status == "Paid" ? actor.Id : null
-                };
-                db.Database.ExecuteSqlInterpolated($"INSERT INTO Invoices (ConnectionId, InvoiceNumber, BillingPeriodStart, BillingPeriodEnd, RentalAmount, LocalMinutes, StdMinutes, MobileMinutes, CallUsageAmount, EquipmentFee, Subtotal, DiscountAmount, DiscountPercent, TaxRate, TaxAmount, DepositAmount, PreviousDueBalance, TotalAmount, PaidAmount, DueAmount, Status, CreatedAt, PaidAt, PaidById) VALUES ({invoice.ConnectionId}, {invoice.InvoiceNumber}, {invoice.BillingPeriodStart}, {invoice.BillingPeriodEnd}, {225m}, {0m}, {0m}, {0m}, {0m}, {0m}, {225m}, {0m}, {0}, {invoice.TaxRate}, {27.54m}, {500m}, {0m}, {752.54m}, {paid}, {invoice.DueAmount}, {status}, {invoice.CreatedAt}, {invoice.PaidAt}, {invoice.PaidById})");
-                invoice.Id = db.Database.SqlQuery<long>($"SELECT Id AS Value FROM Invoices WHERE InvoiceNumber = {invoice.InvoiceNumber}").Single();
-                if (paid > 0)
-                    db.Database.ExecuteSqlInterpolated($"INSERT INTO Payments (InvoiceId, Amount, PaidById, Channel, PaidAt) VALUES ({invoice.Id}, {paid}, {actor.Id}, {"CityOffice"}, {DateTime.UtcNow.AddDays(-2)})");
-                return invoice;
-            }
-
-            var paidOrder = Order(); Bill(paidOrder, "PAID", "Paid", 752.54m);
-            var partialOrder = Order(); Bill(partialOrder, "PARTIAL", "PartiallyPaid", 300);
-            var unknownOrder = Order();
-            db.Database.ExecuteSqlInterpolated($"UPDATE Connections SET RefundAmount = {500m}, RefundStatus = {"Pending"} WHERE Id = {unknownOrder.Connection!.Id}");
-            var refundedOrder = Order(); Bill(refundedOrder, "REFUNDED", "Paid", 752.54m);
-            db.Database.ExecuteSqlInterpolated($"UPDATE Connections SET Status = {"PermanentlyInactive"}, RefundStatus = {"Refunded"}, RefundAmount = {500m}, RefundedAt = {DateTime.UtcNow.AddDays(-1)}, RefundedById = {actor.Id} WHERE Id = {refundedOrder.Connection!.Id}");
-            var rolledOrder = Order(); Bill(rolledOrder, "ROLLED", "RolledOver", 300);
-            var multipleOrder = Order(); Bill(multipleOrder, "MULTIPLE-1", "Paid", 752.54m); Bill(multipleOrder, "MULTIPLE-2", "Paid", 752.54m);
+                Customer = customer, Plan = plan, PlanName = plan.Name, Type = "B", CityCode = "101", Address = "Deposit lifecycle fixture",
+                SnapshotPrice = 225, ConnectionCount = 1, CreatedById = actor.Id
+            };
+            var lifecycleOrder = request.Confirm(actor.Id);
+            lifecycleOrder.Assess(true, true, null, "Feasible for deposit check", actor.Id);
+            db.Add(lifecycleOrder);
             db.SaveChanges();
-            var snapshots = db.Invoices.AsNoTracking()
-                .Select(i => new
-                {
-                    i.Id, i.RentalAmount, i.Subtotal, i.TaxAmount, i.DepositAmount, i.DiscountAmount,
-                    i.DiscountPercent, i.TotalAmount, i.PaidAmount, i.DueAmount, i.Status, i.PaidAt
-                })
-                .AsEnumerable()
-                .ToDictionary(i => i.Id, i => JsonSerializer.Serialize(new
-                {
-                    i.RentalAmount, i.Subtotal, i.TaxAmount, i.DepositAmount, i.DiscountAmount,
-                    i.DiscountPercent, i.TotalAmount, i.PaidAmount, i.DueAmount, i.Status, i.PaidAt
-                }));
-            db.ChangeTracker.Clear();
-            db.Database.Migrate();
-            db.InitializeLegacyDeposits();
-            db.InitializeLegacyDeposits();
-            db.InitializeLegacyAdvances();
-            db.InitializeLegacyAdvances();
-            db.ChangeTracker.Clear();
+
             var store = new EfNexusStore(db);
             var deposits = new DepositService(store, store);
-
-            var paid = await deposits.FindAsync(paidOrder.Code);
-            Assert.True(paid.CollectedAmount == 500 && paid.Transactions.Count == 1 && !paid.NeedsReconciliation && paid.Transactions[0].SourceInvoiceId.HasValue);
-
-            foreach (var order in new[] { partialOrder, unknownOrder, rolledOrder, multipleOrder })
-            {
-                var view = await deposits.FindAsync(order.Code);
-                Assert.True(view.NeedsReconciliation && view.CollectedAmount == 0 && view.RefundableAmount == 0);
-            }
-
-            var returned = await deposits.FindAsync(refundedOrder.Code);
-            Assert.True(!returned.NeedsReconciliation && returned.CollectedAmount == 500 && returned.RefundedAmount == 500 && returned.Balance == 0 && returned.Transactions.Count == 2);
-
+            var collectInput = new DepositMoneyInput(500m, Guid.NewGuid().ToString(), "Cash", "DEP-CHECK-01", "Initial broadband security deposit");
+            var collected = await deposits.PostAsync(lifecycleOrder.Code, collectInput, actor.Id, false);
+            var replay = await deposits.PostAsync(lifecycleOrder.Code, collectInput, actor.Id, false);
+            Assert.True(collected.Status == "Collected" && collected.CollectedAmount == 500m && collected.Balance == 500m && replay.Transactions.Count == 1);
             await Assert.ThrowsAsync<UseCaseException>(() =>
-                deposits.PostAsync(unknownOrder.Code, new DepositMoneyInput(500, Guid.NewGuid().ToString(), "Cash", "NO-EVIDENCE", "Attempt without receipt"), actor.Id, true));
+                deposits.PostAsync(lifecycleOrder.Code, collectInput with { Amount = 250m }, actor.Id, false));
 
-            var reconcile = new ReconcileDepositInput(200, 0, Guid.NewGuid().ToString(), "ARCHIVE-RECEIPT-200", "Verified archived allocation");
-            var reconciled = await deposits.ReconcileAsync(partialOrder.Code, reconcile, actor.Id);
-            var retry = await deposits.ReconcileAsync(partialOrder.Code, reconcile, actor.Id);
-            Assert.True(reconciled.CollectedAmount == 200 && !reconciled.NeedsReconciliation && retry.Transactions.Count == 1 && retry.Transactions[0].Kind == "Reconciliation");
-            await Assert.ThrowsAsync<UseCaseException>(() => deposits.ReconcileAsync(partialOrder.Code, reconcile with { CollectedAmount = 300 }, actor.Id));
+            // Refund blocked before termination
+            await Assert.ThrowsAsync<UseCaseException>(() =>
+                deposits.PostAsync(lifecycleOrder.Code, new DepositMoneyInput(500m, Guid.NewGuid().ToString(), "Cheque", "REF-EARLY", "Early refund blocked"), actor.Id, true));
 
-            var closed = await store.FindDepositOrderAsync(OrderNumber.Parse(partialOrder.Code)!.Value);
-            closed!.Connection!.Status = "PermanentlyInactive";
-            closed.Deposit!.Version++;
+            var tracked = (await store.FindDepositOrderAsync(OrderNumber.Parse(lifecycleOrder.Code)!.Value))!;
+            tracked.Activate(actor.Id);
+            tracked.Connection!.Status = "PermanentlyInactive";
+            tracked.Deposit!.Version++;
             await store.SaveChangesAsync();
-            var refund = await deposits.PostAsync(partialOrder.Code, new DepositMoneyInput(200, Guid.NewGuid().ToString(), "BankTransfer", "REFUND-ARCHIVE-200", "Return verified held deposit"), actor.Id, true);
-            Assert.True(refund.RefundedAmount == 200 && refund.Balance == 0);
-            Assert.True(db.Invoices.AsNoTracking().AsEnumerable().All(i => snapshots[i.Id] == Snapshot(i)));
-            Assert.Equal(6, db.SecurityDeposits.Count());
-            Assert.Equal(3, db.DepositTransactions.Count(t => t.OperationId.StartsWith("legacy-")));
 
+            var refund = await deposits.PostAsync(lifecycleOrder.Code, new DepositMoneyInput(500m, Guid.NewGuid().ToString(), "BankTransfer", "REF-CHECK-01", "Return verified held deposit"), actor.Id, true);
+            Assert.True(refund.Status == "Refunded" && refund.RefundedAmount == 500m && refund.Balance == 0m && refund.Transactions.Count == 2);
+            await Assert.ThrowsAsync<UseCaseException>(() =>
+                deposits.PostAsync(lifecycleOrder.Code, new DepositMoneyInput(1m, Guid.NewGuid().ToString(), "BankTransfer", "REF-OVER", "Over-refund blocked"), actor.Id, true));
+
+            // 2. Concurrent cancellation must invalidate a stale deposit collection read.
             long raceId;
             using (var setup = CreateContext())
             {
-                var request = new ServiceRequest
+                var raceRequest = new ServiceRequest
                 {
                     Customer = setup.Customers.Single(), Plan = setup.Plans.Single(), PlanName = "BB Check", Type = "B",
                     CityCode = "101", Address = "Race fixture", SnapshotPrice = 225, CreatedById = actor.Id
                 };
-                var order = request.Confirm(actor.Id);
+                var order = raceRequest.Confirm(actor.Id);
                 order.Assess(true, true, null, "Race feasibility", actor.Id);
                 setup.Add(order); setup.SaveChanges(); raceId = order.Id;
             }
@@ -202,17 +125,6 @@ public sealed class BackendVerificationTests
             using (var verify = CreateContext())
                 Assert.Equal(0m, verify.SecurityDeposits.Single(d => d.OrderId == raceId).CollectedAmount);
 
-            var multiple = await deposits.ReconcileAsync(multipleOrder.Code,
-                new ReconcileDepositInput(1000, 0, Guid.NewGuid().ToString(), "TWO-OLD-RECEIPTS", "Two verified historical receipts"), actor.Id);
-            Assert.True(multiple.Balance == 1000 && multiple.RequiredAmount == 500 && !multiple.NeedsReconciliation);
-            var multipleClosed = (await store.FindDepositOrderAsync(OrderNumber.Parse(multipleOrder.Code)!.Value))!;
-            multipleClosed.Connection!.Status = "PermanentlyInactive"; multipleClosed.Deposit!.Version++;
-            await store.SaveChangesAsync();
-            var excessRefund = await deposits.PostAsync(multipleOrder.Code,
-                new DepositMoneyInput(1000, Guid.NewGuid().ToString(), "Cheque", "RETURN-TWO-RECEIPTS", "Return all held deposit"), actor.Id, true);
-            Assert.True(excessRefund.Balance == 0 && excessRefund.RefundedAmount == 1000);
-
-            await AdvanceChecks.RunAsync(CreateContext, actor.Id, customer.Id);
             await BillingSafetyChecks.RunAsync(CreateContext, actor.Id, customer.Id);
         }
         finally
@@ -282,10 +194,4 @@ public sealed class BackendVerificationTests
     {
         await SecurityStampHttpChecks.RunAsync();
     }
-
-    private static string Snapshot(Invoice invoice) => JsonSerializer.Serialize(new
-    {
-        invoice.RentalAmount, invoice.Subtotal, invoice.TaxAmount, invoice.DepositAmount, invoice.DiscountAmount,
-        invoice.DiscountPercent, invoice.TotalAmount, invoice.PaidAmount, invoice.DueAmount, invoice.Status, invoice.PaidAt
-    });
 }

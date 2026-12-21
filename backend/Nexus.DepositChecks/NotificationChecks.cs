@@ -201,6 +201,8 @@ internal static class NotificationChecks
             await portal.PayOnlineAsync(customerAEmployeeId, accountId, new(Note: "Online pay", OperationId: Guid.NewGuid().ToString()));
             Assert.True(billingSub.Reader.TryRead(out var paidEvt));
             Assert.Equal("/billing/accounts", paidEvt.Route);
+            Assert.Contains("PayPal", paidEvt.Body);
+            Assert.Contains("PP-", paidEvt.Body);
 
             var conn = (await ops.ConnectionsAsync(code: accountId)).Single();
             var pc = await portal.SubmitPlanChangeAsync(customerAEmployeeId, new(conn.Id, plan2Id, "Upgrade"));

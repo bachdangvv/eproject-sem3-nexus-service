@@ -17,9 +17,6 @@ public static class DepositEndpoints
         staff.MapPost("/{code}/refunds", (string code, DepositMoneyInput input, ClaimsPrincipal user, DepositService service) =>
             service.PostAsync(code, input, EndpointHelpers.ActorId(user), true))
             .RequireAuthorization(p => p.RequireRole(Roles.Billing));
-        staff.MapPost("/{code}/reconcile", (string code, ReconcileDepositInput input, ClaimsPrincipal user, DepositService service) =>
-            service.ReconcileAsync(code, input, EndpointHelpers.ActorId(user)))
-            .RequireAuthorization(p => p.RequireRole(Roles.Billing));
 
         // Resolve ownership from the authenticated actor. Customers cannot supply another customer's ID.
         api.MapGet("/customer/deposits", async (ClaimsPrincipal user, CustomerPortalService portal, DepositService service) =>

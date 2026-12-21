@@ -373,7 +373,6 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             .Include(o => o.Connection)!.ThenInclude(c => c!.Invoices)
             .Include(o => o.Connection)!.ThenInclude(c => c!.Incidents)
             .Include(o => o.History)
-            .Include(o => o.Advance)
             .Include(o => o.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor)
             .FirstOrDefaultAsync(o => o.Connection != null && o.Connection.Id == connId && o.Connection.Type == type && o.Connection.CityCode == city);
     }
@@ -387,7 +386,6 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             .Include(o => o.Connection)!.ThenInclude(c => c!.Invoices)
             .Include(o => o.Connection)!.ThenInclude(c => c!.Incidents)
             .Include(o => o.History)
-            .Include(o => o.Advance)
             .Include(o => o.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor)
             .FirstOrDefaultAsync(o => o.Connection != null && o.Connection.Id == connectionId);
     }
@@ -605,6 +603,61 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
 
     public void Add(PlanChangeRequest request) => db.PlanChangeRequests.Add(request);
 
+    // Group 4.2b: Connection Lifecycle Change Requests
+    public async Task<IReadOnlyList<ConnectionLifecycleRequest>> ListLifecycleRequestsAsync(string? status, string? action, long? connectionId)
+    {
+        var query = db.ConnectionLifecycleRequests.AsNoTracking()
+            .Include(r => r.Connection)
+            .Include(r => r.RequestedBy)
+            .Include(r => r.ReviewedBy)
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(status) && !status.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var statusNorm = status.Trim().ToUpperInvariant() switch
+            {
+                "PENDING" => "Pending",
+                "APPROVED" => "Approved",
+                "REJECTED" => "Rejected",
+                _ => status.Trim()
+            };
+            query = query.Where(r => r.Status == statusNorm);
+        }
+
+        if (!string.IsNullOrWhiteSpace(action) && !action.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var actionNorm = action.Trim().ToUpperInvariant() switch
+            {
+                "SUSPEND" => "Suspend",
+                "REACTIVATE" => "Reactivate",
+                "TERMINATE" => "Terminate",
+                _ => action.Trim()
+            };
+            query = query.Where(r => r.Action == actionNorm);
+        }
+
+        if (connectionId.HasValue)
+            query = query.Where(r => r.ConnectionId == connectionId.Value);
+
+        return await query.OrderByDescending(r => r.Id).Take(100).ToListAsync();
+    }
+
+    public Task<ConnectionLifecycleRequest?> FindLifecycleRequestAsync(int id) =>
+        db.ConnectionLifecycleRequests
+            .Include(r => r.Connection)
+            .Include(r => r.RequestedBy)
+            .Include(r => r.ReviewedBy)
+            .FirstOrDefaultAsync(r => r.Id == id);
+
+    public Task<ConnectionLifecycleRequest?> FindPendingLifecycleRequestByConnectionIdAsync(long connectionId) =>
+        db.ConnectionLifecycleRequests
+            .FirstOrDefaultAsync(r => r.ConnectionId == connectionId && r.Status == "Pending");
+
+    public Task<bool> HasPendingLifecycleRequestAsync(long connectionId) =>
+        db.ConnectionLifecycleRequests.AnyAsync(r => r.ConnectionId == connectionId && r.Status == "Pending");
+
+    public void Add(ConnectionLifecycleRequest request) => db.ConnectionLifecycleRequests.Add(request);
+
     // Group 4.3: Customer Queries & FAQ Catalog
     public async Task<IReadOnlyList<CustomerQuery>> ListQueriesAsync(string? status, string? category, int? customerId)
     {
@@ -679,11 +732,14 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
     public void Remove(ServiceRequest request) => db.Requests.Remove(request);
     public void Add(ServiceOrder order) => db.Orders.Add(order);
     public void Add(ServiceFeedback feedback) => db.Feedback.Add(feedback);
+    public void MarkConnectionStatusModified(Connection connection) => db.Entry(connection).Property(c => c.Status).IsModified = true;
     public void Add(Invoice invoice) => db.Invoices.Add(invoice);
     public void Add(PaymentTransaction payment) => db.Payments.Add(payment);
 
     public Task<PaymentTransaction?> FindPaymentByOperationIdAsync(string operationId) =>
-        db.Payments.AsNoTracking().SingleOrDefaultAsync(p => p.OperationId == operationId);
+        db.Payments.AsNoTracking()
+            .Include(p => p.Invoice)
+            .SingleOrDefaultAsync(p => p.OperationId == operationId);
 
     public Task<PaymentTransaction?> FindPaymentWithInvoiceAsync(long paymentId) =>
         db.Payments
@@ -773,7 +829,6 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             {
                 "NOTBILLED" or "NOT_BILLED" => "NotBilled",
                 "UNPAID" => "Unpaid",
-                "PARTIALLYPAID" or "PARTIALLY_PAID" => "PartiallyPaid",
                 "PAID" => "Paid",
                 "ROLLEDOVER" or "ROLLED_OVER" => "RolledOver",
                 _ => status.Trim()
@@ -1227,7 +1282,7 @@ public sealed partial class EfNexusStore(NexusDb db) : ICatalogStore, IOperation
             .Include(order => order.Request).ThenInclude(request => request.Plan)
             .Include(order => order.Request).ThenInclude(request => request.RequestedProduct)
             .Include(order => order.Connection)
-            .Include(order => order.Advance)
+            .Include(order => order.Feedback)
             .Include(order => order.StagePayments)
             .Include(order => order.Deposit)!.ThenInclude(d => d!.Transactions).ThenInclude(t => t.Actor);
 }

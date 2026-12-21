@@ -20,6 +20,36 @@ public static class StaffEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
+        var me = api.MapGroup("/me").RequireAuthorization(policy => policy.RequireRole(Roles.Staff));
+        me.MapGet("", (StaffService service, ClaimsPrincipal user) =>
+            service.ProfileAsync(EndpointHelpers.ActorId(user)));
+        me.MapPut("", async (
+            UpdateStaffProfileInput input,
+            StaffService service,
+            HttpContext httpContext,
+            ClaimsPrincipal user) =>
+        {
+            var result = await service.UpdateSelfProfileAsync(EndpointHelpers.ActorId(user), input);
+            await AuthSession.SignInUserAsync(httpContext, result.Session.Employee, result.Session.SecurityStamp);
+            return Results.Ok(result.Profile);
+        });
+        me.MapPost("/password", async (
+            ChangeCustomerPasswordInput input,
+            StaffService service,
+            HttpContext httpContext,
+            INotificationStream stream,
+            IPushTokenStore pushTokenStore,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken) =>
+        {
+            var actorId = EndpointHelpers.ActorId(user);
+            var session = await service.ChangeSelfPasswordAsync(actorId, input);
+            stream.DisconnectActor(actorId);
+            await pushTokenStore.RemoveAllTokensForEmployeeAsync(actorId, cancellationToken);
+            await AuthSession.SignInUserAsync(httpContext, session.Employee, session.SecurityStamp);
+            return Results.NoContent();
+        }).RequireRateLimiting("password-change");
+
         var users = api.MapGroup("/employees").RequireAuthorization(policy => policy.RequireRole(Roles.Admin));
         users.MapGet("", (StaffService service) => service.EmployeesAsync());
         users.MapPost("", async (EmployeeInput input, StaffService service) =>

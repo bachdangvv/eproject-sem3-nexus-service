@@ -26,11 +26,10 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
     public DbSet<EquipmentIncident> EquipmentIncidents => Set<EquipmentIncident>();
     public DbSet<CustomerDocument> CustomerDocuments => Set<CustomerDocument>();
     public DbSet<PlanChangeRequest> PlanChangeRequests => Set<PlanChangeRequest>();
+    public DbSet<ConnectionLifecycleRequest> ConnectionLifecycleRequests => Set<ConnectionLifecycleRequest>();
     public DbSet<CustomerQuery> CustomerQueries => Set<CustomerQuery>();
     public DbSet<SecurityDeposit> SecurityDeposits => Set<SecurityDeposit>();
     public DbSet<DepositTransaction> DepositTransactions => Set<DepositTransaction>();
-    public DbSet<AdvanceAccount> AdvanceAccounts => Set<AdvanceAccount>();
-    public DbSet<AdvanceTransaction> AdvanceTransactions => Set<AdvanceTransaction>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<EquipmentAssignment> EquipmentAssignments => Set<EquipmentAssignment>();
 
@@ -38,7 +37,6 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
     {
         ConfigureProperties(model);
         ConfigureDeposits(model);
-        ConfigureAdvances(model);
         ConfigureOrderWorkflow(model);
         ConfigureNotifications(model);
         ConfigurePushTokens(model);
@@ -228,6 +226,18 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
             pcr.HasOne(p => p.ReviewedBy).WithMany().HasForeignKey(p => p.ReviewedById).OnDelete(DeleteBehavior.Restrict);
         });
 
+        model.Entity<ConnectionLifecycleRequest>(lcr =>
+        {
+            lcr.HasKey(r => r.Id);
+            lcr.HasIndex(r => r.ConnectionId)
+                .HasDatabaseName("IX_ConnectionLifecycleRequests_ConnectionId_Pending")
+                .IsUnique()
+                .HasFilter("Status = 'Pending'");
+            lcr.HasOne(r => r.Connection).WithMany().HasForeignKey(r => r.ConnectionId).OnDelete(DeleteBehavior.Restrict);
+            lcr.HasOne(r => r.RequestedBy).WithMany().HasForeignKey(r => r.RequestedById).OnDelete(DeleteBehavior.Restrict);
+            lcr.HasOne(r => r.ReviewedBy).WithMany().HasForeignKey(r => r.ReviewedById).OnDelete(DeleteBehavior.Restrict);
+        });
+
         model.Entity<CustomerQuery>(cq =>
         {
             cq.HasKey(q => q.Id);
@@ -396,18 +406,7 @@ public abstract partial class NexusDb(DbContextOptions options) : DbContext(opti
             Reference = "VCB-99823101",
             Note = "Settled in full via Vietcombank corporate transfer"
         };
-        var vp2 = new VendorPayment
-        {
-            PaymentNumber = "VP-000002",
-            PurchaseOrder = po2,
-            Vendor = vendor2,
-            Amount = 220.00m,
-            PaidAt = DateTime.UtcNow.AddDays(-1),
-            Method = "BankTransfer",
-            Reference = "BIDV-7712390",
-            Note = "50% advance payment for modem batch"
-        };
-        db.VendorPayments.AddRange(vp1, vp2);
+        db.VendorPayments.Add(vp1);
         db.SaveChanges();
 
         var retailEmp = empMap[Roles.Retail];

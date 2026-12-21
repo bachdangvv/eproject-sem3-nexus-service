@@ -2,8 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Nexus.Application;
 using Nexus.Domain;
@@ -25,14 +23,14 @@ internal static class SecurityStampHttpChecks
 
         try
         {
-            // Seed a legacy Employee row with empty SecurityStamp before the EmployeeSecurityStamp migration runs
+            // Seed a legacy Employee row with empty SecurityStamp on the clean InitialSchema to verify startup backfill
             var opts = new DbContextOptionsBuilder<DemoDb>().UseSqlite($"Data Source={dbPath};Foreign Keys=True").Options;
             int legacyEmpId;
             using (var preDb = new DemoDb(opts))
             {
-                await preDb.GetService<IMigrator>().MigrateAsync("20261217102358_CustomerPortalPasswordTracking");
+                await preDb.Database.MigrateAsync();
                 await preDb.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO Employees (Username, DisplayName, Role, PasswordHash, Active, PasswordChangedByUser) VALUES ({"legacy.staff"}, {"Legacy Staff"}, {Roles.Billing}, {"fixture-hash"}, {true}, {false})");
+                    $"INSERT INTO Employees (Username, DisplayName, Role, PasswordHash, Active, PasswordChangedByUser, SecurityStamp) VALUES ({"legacy.staff"}, {"Legacy Staff"}, {Roles.Billing}, {"fixture-hash"}, {true}, {false}, {""})");
                 legacyEmpId = await preDb.Database.SqlQuery<int>($"SELECT Id AS Value FROM Employees WHERE Username = {"legacy.staff"}").SingleAsync();
             }
 
@@ -310,6 +308,114 @@ internal static class SecurityStampHttpChecks
                 Assert.Equal(HttpStatusCode.OK, profileKeepTypeResp.StatusCode);
                 var updatedProfile = await profileKeepTypeResp.Content.ReadFromJsonAsync<CustomerProfileView>(JsonOptions);
                 Assert.Equal("Individual", updatedProfile!.CustomerType);
+
+                // 8. Removed Advance endpoints return 404; PayPal full-balance checkout enforces full balance (400 on partial), sets Method=PayPal & Reference=PP-..., and replays idempotently
+                var billingStaff = await SignInAsync(baseUri, "billing.demo", "Nexus-Demo-2026!");
+                Assert.Equal(HttpStatusCode.NotFound, (await billingStaff.Http.GetAsync("/api/advances")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await rateClient.Http.GetAsync("/api/customer/advances")).StatusCode);
+
+                var demoCustomer = await SignInAsync(baseUri, "customer.demo", "Nexus-Demo-2026!");
+                Assert.Equal(HttpStatusCode.NotFound, (await demoCustomer.Http.GetAsync("/api/customer/advances")).StatusCode);
+
+                // Issue an invoice on the seeded active demo connection (B101000000000001)
+                string demoAccountId;
+                using (var scope = app.Services.CreateScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<NexusDb>();
+                    var activeConn = await db.Connections.AsNoTracking().FirstAsync(c => c.Status == "Active");
+                    demoAccountId = activeConn.AccountId;
+                }
+
+                var issueInvResp = await PostJsonAsync(billingStaff, $"/api/billing/accounts/{demoAccountId}", new
+                {
+                    localMinutes = 0m,
+                    stdMinutes = 0m,
+                    mobileMinutes = 0m,
+                    equipmentFee = 0m
+                });
+                Assert.Equal(HttpStatusCode.OK, issueInvResp.StatusCode);
+                var issuedBill = await issueInvResp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+                Assert.NotNull(issuedBill);
+                Assert.True(issuedBill!.DueAmount > 10m);
+
+                // Partial Customer PayPal payment is rejected with 400 Bad Request
+                var partialPayResp = await PostJsonAsync(demoCustomer, $"/api/customer/billing/{demoAccountId}/payments", new
+                {
+                    invoiceId = issuedBill.InvoiceId,
+                    amount = 10.00m,
+                    note = "Partial attempt",
+                    operationId = $"paypal-partial-{Guid.NewGuid():N}"[..36]
+                });
+                Assert.Equal(HttpStatusCode.BadRequest, partialPayResp.StatusCode);
+
+                // Full balance PayPal checkout succeeds (omitting amount settles full due), records Method="PayPal" + deterministic PP-... reference, and replays idempotently
+                var fullOpId = $"paypal-full-{Guid.NewGuid():N}"[..36];
+                var fullPayResp = await PostJsonAsync(demoCustomer, $"/api/customer/billing/{demoAccountId}/payments", new
+                {
+                    invoiceId = issuedBill.InvoiceId,
+                    note = "PayPal Sandbox full balance",
+                    operationId = fullOpId
+                });
+                Assert.Equal(HttpStatusCode.Created, fullPayResp.StatusCode);
+                var paidBill = await fullPayResp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+                Assert.NotNull(paidBill);
+                Assert.Equal("Paid", paidBill!.Status);
+                Assert.Equal(0m, paidBill.DueAmount);
+                var paypalTx = Assert.Single(paidBill.Payments!);
+                Assert.Equal("CustomerPortal", paypalTx.Channel);
+                Assert.Equal("PayPal", paypalTx.Method);
+                Assert.StartsWith("PP-", paypalTx.Reference);
+                Assert.Equal(11, paypalTx.Reference!.Length);
+
+                // Retrying the exact same operationId replays cleanly without duplicate transaction
+                var replayPayResp = await PostJsonAsync(demoCustomer, $"/api/customer/billing/{demoAccountId}/payments", new
+                {
+                    invoiceId = issuedBill.InvoiceId,
+                    note = "PayPal Sandbox full balance",
+                    operationId = fullOpId
+                });
+                Assert.Equal(HttpStatusCode.Created, replayPayResp.StatusCode);
+                var replayBill = await replayPayResp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+                Assert.Single(replayBill!.Payments!);
+                Assert.Equal(paypalTx.Reference, replayBill.Payments![0].Reference);
+
+                // Explicit client reference is preserved and matched on retry on a second billing cycle
+                var nextPeriodStart = issuedBill.BillingPeriodEnd!.Value;
+                var inv2Resp = await PostJsonAsync(billingStaff, $"/api/billing/accounts/{demoAccountId}", new
+                {
+                    periodStart = nextPeriodStart,
+                    periodEnd = nextPeriodStart.AddMonths(1)
+                });
+                Assert.Equal(HttpStatusCode.OK, inv2Resp.StatusCode);
+                var bill2 = await inv2Resp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+
+                var explicitOpId = $"paypal-ref-{Guid.NewGuid():N}"[..36];
+                var explicitPayResp = await PostJsonAsync(demoCustomer, $"/api/customer/billing/{demoAccountId}/payments", new
+                {
+                    invoiceId = bill2!.InvoiceId,
+                    amount = bill2.DueAmount,
+                    note = "Client-provided PayPal ref",
+                    operationId = explicitOpId,
+                    reference = "PP-ABCD1234"
+                });
+                Assert.Equal(HttpStatusCode.Created, explicitPayResp.StatusCode);
+                var paidBill2 = await explicitPayResp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+                Assert.Equal("Paid", paidBill2!.Status);
+                Assert.Equal("PP-ABCD1234", paidBill2.Payments![0].Reference);
+                Assert.Equal("PayPal", paidBill2.Payments![0].Method);
+
+                // Retrying explicit-amount full payment AFTER invoice is Paid still replays cleanly (not rejected with 400 because due is now 0!)
+                var replayExplicitResp = await PostJsonAsync(demoCustomer, $"/api/customer/billing/{demoAccountId}/payments", new
+                {
+                    invoiceId = bill2.InvoiceId,
+                    amount = bill2.DueAmount,
+                    note = "Client-provided PayPal ref",
+                    operationId = explicitOpId,
+                    reference = "PP-ABCD1234"
+                });
+                Assert.Equal(HttpStatusCode.Created, replayExplicitResp.StatusCode);
+                var replayBill2 = await replayExplicitResp.Content.ReadFromJsonAsync<BillingView>(JsonOptions);
+                Assert.Equal(2, replayBill2!.Payments!.Count);
             }
             finally
             {

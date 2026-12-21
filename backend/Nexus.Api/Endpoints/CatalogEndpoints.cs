@@ -7,7 +7,7 @@ namespace Nexus.Api.Endpoints;
 /// <summary>Minimal API endpoints for cities, service plans, and equipment product catalog.</summary>
 public static class CatalogEndpoints
 {
-    /// <summary>Maps authenticated catalog reads and Admin/Technical write routes.</summary>
+    /// <summary>Maps authenticated catalog reads and Admin write routes.</summary>
     public static void MapCatalog(this RouteGroupBuilder api)
     {
         var admin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole(Roles.Admin));
@@ -31,9 +31,9 @@ public static class CatalogEndpoints
         });
 
         technicalOrAdmin.MapGet("/products", (CatalogService service) => service.ProductsAsync());
-        technicalOrAdmin.MapPost("/products", async (ProductInput input, CatalogService service) =>
+        admin.MapPost("/products", async (ProductInput input, CatalogService service) =>
             Results.Json(await service.CreateProductAsync(input), statusCode: 201));
-        technicalOrAdmin.MapPut("/products/{id:int}", (int id, ProductInput input, CatalogService service, ClaimsPrincipal user) =>
+        admin.MapPut("/products/{id:int}", (int id, ProductInput input, CatalogService service, ClaimsPrincipal user) =>
             service.UpdateProductAsync(id, input, EndpointHelpers.ActorId(user)));
         admin.MapDelete("/products/{id:int}", async (int id, CatalogService service) =>
         {

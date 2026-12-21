@@ -15,8 +15,7 @@ public sealed record PlanView(
     decimal MobileMsgRate = 0m,
     int ValidityMonths = 1,
     int? HoursAllowance = null,
-    int? SpeedKbps = null,
-    decimal? AdvancePerConnection = null);
+    int? SpeedKbps = null);
 public sealed record ProductView(int Id, string Name, string Description, bool Active, int QuantityInStock, decimal ReplacementPrice);
 
 /// <summary>Application service managing cities, service plans, and equipment product catalog entries.</summary>
@@ -64,7 +63,6 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
         ValidatePrice(input.StdCallRate);
         ValidatePrice(input.MobileMsgRate);
         ValidateValidityMonths(input.ValidityMonths);
-        if (input.AdvancePerConnection is { } advance) ValidatePrice(advance);
         var plan = new ServicePlan
         {
             Name = input.Name.Trim(),
@@ -77,8 +75,7 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
             MobileMsgRate = input.MobileMsgRate,
             ValidityMonths = input.ValidityMonths,
             HoursAllowance = input.HoursAllowance,
-            SpeedKbps = input.SpeedKbps,
-            AdvancePerConnection = input.AdvancePerConnection
+            SpeedKbps = input.SpeedKbps
         };
         store.Add(plan);
         await store.SaveChangesAsync();
@@ -92,7 +89,6 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
         ValidatePrice(input.StdCallRate);
         ValidatePrice(input.MobileMsgRate);
         ValidateValidityMonths(input.ValidityMonths);
-        if (input.AdvancePerConnection is { } advance) ValidatePrice(advance);
         var plan = await FindPlanAsync(id);
         plan.Name = input.Name.Trim();
         plan.Type = input.Type;
@@ -105,7 +101,6 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
         plan.ValidityMonths = input.ValidityMonths;
         plan.HoursAllowance = input.HoursAllowance;
         plan.SpeedKbps = input.SpeedKbps;
-        plan.AdvancePerConnection = input.AdvancePerConnection;
         await store.SaveChangesAsync();
         return ToView(plan);
     }
@@ -239,7 +234,7 @@ public sealed class CatalogService(ICatalogStore store, IInventoryStore? invento
     private static PlanView ToView(ServicePlan plan) =>
         new(plan.Id, plan.Name, plan.Type, plan.Description, plan.Price, plan.Active,
             plan.LocalCallRate, plan.StdCallRate, plan.MobileMsgRate,
-            plan.ValidityMonths, plan.HoursAllowance, plan.SpeedKbps, plan.AdvancePerConnection);
+            plan.ValidityMonths, plan.HoursAllowance, plan.SpeedKbps);
 
     private static ProductView ToView(Product product) =>
         new(product.Id, product.Name, product.Description, product.Active, product.QuantityInStock, product.ReplacementPrice);

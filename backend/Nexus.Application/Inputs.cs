@@ -52,8 +52,7 @@ public sealed record PlanInput(
     [property: Range(typeof(decimal), "0", "9999999999.99")] decimal MobileMsgRate = 0m,
     [property: Range(1, 12)] int ValidityMonths = 1,
     [property: Range(1, 100000)] int? HoursAllowance = null,
-    [property: Range(1, 10000000)] int? SpeedKbps = null,
-    [property: Range(typeof(decimal), "0", "999999.99")] decimal? AdvancePerConnection = null);
+    [property: Range(1, 10000000)] int? SpeedKbps = null);
 
 public sealed record ProductInput(
     [property: Required, StringLength(100)] string Name,
@@ -137,14 +136,11 @@ public sealed record RecordPaymentInput(
     [property: StringLength(250)] string? Note = null,
     [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string? OperationId = null,
     [property: Range(1, long.MaxValue)] long? InvoiceId = null,
-    [property: RegularExpression("^(Cash|BankTransfer|Cheque|Card|Online)$")] string? Method = null,
+    [property: RegularExpression("^(Cash|BankTransfer|Cheque|Card|Online|PayPal)$")] string? Method = null,
     [property: StringLength(100)] string? Reference = null);
 
 public sealed record ReversePaymentInput(
     [property: Required, StringLength(250)] string Reason);
-
-public sealed record RefundDepositInput(
-    [property: StringLength(500)] string? Note = null);
 
 public sealed record DepositMoneyInput(
     [property: Range(typeof(decimal), "0.01", "9999999999.99")] decimal Amount,
@@ -153,21 +149,7 @@ public sealed record DepositMoneyInput(
     [property: Required, StringLength(100)] string Reference,
     [property: Required, StringLength(500)] string Note);
 
-public sealed record ReconcileDepositInput(
-    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal CollectedAmount,
-    [property: Range(typeof(decimal), "0", "9999999999.99")] decimal RefundedAmount,
-    [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string OperationId,
-    [property: Required, StringLength(100)] string Reference,
-    [property: Required, StringLength(500)] string Note);
-
 public sealed record CancelOrderInput([property: Required, StringLength(450)] string Reason);
-
-public sealed record AllocateAdvanceInput(
-    [property: Range(1, long.MaxValue)] long InvoiceId,
-    [property: Range(typeof(decimal), "0.01", "9999999999.99")] decimal Amount,
-    [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string OperationId,
-    [property: Required, StringLength(100)] string Reference,
-    [property: Required, StringLength(500)] string Note);
 
 public sealed record AssessmentInput(
     [property: Required] bool? DistanceOk,
@@ -201,6 +183,14 @@ public sealed record PlanChangeRequestInput(
 public sealed record RejectPlanChangeInput(
     [property: StringLength(500)] string? Note = null);
 
+public sealed record LifecycleRequestInput(
+    [property: Range(1, long.MaxValue)] long ConnectionId,
+    [property: Required, StringLength(20)] string Action,
+    [property: StringLength(500)] string? Reason = null);
+
+public sealed record ReviewLifecycleRequestInput(
+    [property: StringLength(500)] string? Note = null);
+
 public sealed record CustomerQueryInput(
     [property: Range(1, int.MaxValue)] int CustomerId,
     [property: Required, StringLength(200)] string Subject,
@@ -214,6 +204,9 @@ public sealed record AnswerQueryInput(
 public sealed record ChangeCustomerPasswordInput(
     [property: Required, StringLength(128)] string CurrentPassword,
     [property: Required, StringLength(128, MinimumLength = 12)] string NewPassword);
+
+public sealed record UpdateStaffProfileInput(
+    [property: Required, StringLength(100)] string DisplayName);
 
 public sealed record CustomerProfileInput(
     [property: Required, StringLength(120)] string Name,
@@ -229,7 +222,8 @@ public sealed record CustomerPaymentInput(
     [property: Range(1, long.MaxValue)] long? InvoiceId = null,
     [property: Range(typeof(decimal), "0.01", "9999999999.99")] decimal? Amount = null,
     [property: StringLength(250)] string? Note = null,
-    [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string? OperationId = null);
+    [property: Required, RegularExpression("^[a-zA-Z0-9-]{16,64}$")] string? OperationId = null,
+    [property: StringLength(100)] string? Reference = null);
 
 public sealed record CustomerSelfQueryInput(
     [property: Required, StringLength(200)] string Subject,

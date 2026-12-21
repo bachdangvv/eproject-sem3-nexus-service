@@ -86,6 +86,33 @@ public static class CustomerEndpoints
             return Results.Json(await service.PayOnlineAsync(EndpointHelpers.ActorId(user), accountId, input), statusCode: 201);
         });
 
+        customer.MapPost("/billing/{accountId}/paypal/orders", async (
+            string accountId,
+            HttpContext httpContext,
+            CustomerPortalService service,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken) =>
+        {
+            _ = EndpointHelpers.CustomerId(user);
+            var (ok, input, error) = await EndpointHelpers.TryReadOptionalJsonAsync<CreatePayPalOrderInput>(httpContext, cancellationToken);
+            if (!ok) return error!;
+            var origin = httpContext.Request.Headers.Origin.FirstOrDefault();
+            return Results.Json(
+                await service.CreatePayPalOrderAsync(EndpointHelpers.ActorId(user), accountId, input, origin, cancellationToken),
+                statusCode: 201);
+        });
+
+        customer.MapPost("/billing/{accountId}/paypal/capture", async (
+            string accountId,
+            CapturePayPalOrderInput input,
+            CustomerPortalService service,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken) =>
+        {
+            _ = EndpointHelpers.CustomerId(user);
+            return Results.Ok(await service.CapturePayPalOrderAsync(EndpointHelpers.ActorId(user), accountId, input, cancellationToken));
+        });
+
         customer.MapGet("/plan-changes", (CustomerPortalService service, ClaimsPrincipal user) =>
         {
             _ = EndpointHelpers.CustomerId(user);

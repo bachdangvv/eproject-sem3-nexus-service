@@ -19,6 +19,7 @@ public sealed class ApiExceptionHandler : IExceptionHandler
             UseCaseException { Failure: UseCaseFailure.Conflict } => StatusCodes.Status409Conflict,
             UseCaseException { Failure: UseCaseFailure.Unauthorized } => StatusCodes.Status401Unauthorized,
             UseCaseException { Failure: UseCaseFailure.Forbidden } => StatusCodes.Status403Forbidden,
+            UseCaseException { Failure: UseCaseFailure.ServiceUnavailable } => StatusCodes.Status503ServiceUnavailable,
             StoreWriteException => StatusCodes.Status409Conflict,
             _ => 0
         };

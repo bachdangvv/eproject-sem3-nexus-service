@@ -147,6 +147,14 @@ public abstract partial class NexusDb
             entity.Property(req => req.Note).HasMaxLength(500);
         });
 
+        model.Entity<ConnectionLifecycleRequest>(entity =>
+        {
+            entity.Property(req => req.Action).HasMaxLength(20);
+            entity.Property(req => req.Status).HasMaxLength(20).IsConcurrencyToken();
+            entity.Property(req => req.Reason).HasMaxLength(500);
+            entity.Property(req => req.ReviewNote).HasMaxLength(500);
+        });
+
         model.Entity<CustomerQuery>(entity =>
         {
             entity.Property(query => query.Subject).HasMaxLength(200);

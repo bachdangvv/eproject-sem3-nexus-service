@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using Nexus.Domain;
 
 namespace Nexus.Application;
@@ -24,8 +27,14 @@ public sealed class CustomerPortalService(
     IOperationsStore operations,
     BillingService billing,
     OperationsService operationsService,
-    IPasswordService passwords)
+    IPasswordService passwords,
+    IBillingStore? billingStore = null,
+    IPayPalGateway? payPalGateway = null)
 {
+    private static readonly Regex PayPalOrderIdPattern = new("^[A-Za-z0-9-]{9,57}$", RegexOptions.Compiled);
+
+    private IBillingStore Bills => billingStore ?? (operations as IBillingStore)
+        ?? throw new InvalidOperationException("IBillingStore is required for PayPal checkout operations.");
     /// <summary>Changes the authenticated customer's portal password after verifying current credentials and rotating the security stamp.</summary>
     public async Task<AuthenticatedEmployee> ChangePasswordAsync(int actorId, ChangeCustomerPasswordInput input)
     {
@@ -178,16 +187,218 @@ public sealed class CustomerPortalService(
 
     public async Task<BillingView> PayOnlineAsync(int actorId, string accountId, CustomerPaymentInput? input)
     {
+        if (payPalGateway is { IsConfigured: true })
+            throw new UseCaseException(
+                UseCaseFailure.Conflict,
+                "Direct online settlement is disabled while PayPal checkout is configured. Complete payment through PayPal.");
+
         var (employee, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false);
         var order = await operations.FindOrderByAccountIdAsync(accountId);
         if (order is null || order.Request.CustomerId != customer.Id || order.Connection is null)
             throw new UseCaseException(UseCaseFailure.NotFound);
 
+        var reference = !string.IsNullOrWhiteSpace(input?.Reference)
+            ? input.Reference.Trim()
+            : DerivePayPalReference(input?.OperationId);
+
         return await billing.PayAsync(
             accountId,
-            new RecordPaymentInput(input?.Amount, input?.Note, input?.OperationId, input?.InvoiceId),
+            new RecordPaymentInput(input?.Amount, input?.Note, input?.OperationId, input?.InvoiceId, "PayPal", reference),
             employee.Id,
             "CustomerPortal");
+    }
+
+    public async Task<PayPalOrderView> CreatePayPalOrderAsync(
+        int actorId,
+        string accountId,
+        CreatePayPalOrderInput? input,
+        string? requestOrigin,
+        CancellationToken cancellationToken = default)
+    {
+        var (_, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false);
+        var order = await operations.FindOrderByAccountIdAsync(accountId);
+        if (order is null || order.Request.CustomerId != customer.Id || order.Connection is null)
+            throw new UseCaseException(UseCaseFailure.NotFound);
+
+        if (payPalGateway is not { IsConfigured: true })
+            throw new UseCaseException(
+                UseCaseFailure.ServiceUnavailable,
+                "Online PayPal checkout is temporarily unavailable. Please contact Billing or retry later.");
+
+        var connectionId = order.Connection.Id;
+        if (input?.InvoiceId is { } requestedInvoiceId &&
+            !(await Bills.ListInvoicesAsync(connectionId)).Any(i => i.Id == requestedInvoiceId))
+            throw new UseCaseException(UseCaseFailure.NotFound, "Invoice not found.");
+
+        var invoice = await Bills.ReadLatestInvoiceAsync(connectionId)
+            ?? throw new UseCaseException(UseCaseFailure.Conflict, "No active invoice is available for payment.");
+
+        if (input?.InvoiceId is { } invId && invoice.Id != invId)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Only the current active invoice can be paid.");
+        if (invoice.Status == "Paid" || invoice.DueAmount <= 0m)
+            throw new UseCaseException(UseCaseFailure.Conflict, "This invoice is already paid.");
+        if (invoice.Status == "RolledOver")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot pay a rolled-over invoice.");
+
+        var frontendOrigin = ResolveFrontendOrigin(requestOrigin, payPalGateway.DefaultFrontendBaseUrl);
+        var encodedAccount = Uri.EscapeDataString(order.Connection.AccountId);
+        var returnUrl = $"{frontendOrigin}/customer/billing?paypalAccount={encodedAccount}&paypalInvoice={invoice.Id}";
+        var cancelUrl = $"{frontendOrigin}/customer/billing?paypalCancelled=1&paypalAccount={encodedAccount}";
+        var customId = $"{order.Connection.AccountId}|{invoice.Id}";
+
+        var created = await payPalGateway.CreateOrderAsync(
+            new PayPalCreateOrderRequest(
+                order.Connection.AccountId,
+                invoice.Id,
+                invoice.InvoiceNumber,
+                invoice.DueAmount,
+                "USD",
+                customId,
+                returnUrl,
+                cancelUrl),
+            cancellationToken);
+
+        return new PayPalOrderView(
+            created.PayPalOrderId,
+            created.ApproveUrl,
+            order.Connection.AccountId,
+            invoice.Id,
+            invoice.InvoiceNumber,
+            invoice.DueAmount,
+            "USD");
+    }
+
+    public async Task<PayPalCaptureView> CapturePayPalOrderAsync(
+        int actorId,
+        string accountId,
+        CapturePayPalOrderInput input,
+        CancellationToken cancellationToken = default)
+    {
+        var (employee, customer) = await RequireCustomerActorAsync(actorId, allowSuspendedForRead: false);
+        var order = await operations.FindOrderByAccountIdAsync(accountId);
+        if (order is null || order.Request.CustomerId != customer.Id || order.Connection is null)
+            throw new UseCaseException(UseCaseFailure.NotFound);
+
+        if (payPalGateway is not { IsConfigured: true })
+            throw new UseCaseException(
+                UseCaseFailure.ServiceUnavailable,
+                "Online PayPal checkout is temporarily unavailable. Please contact Billing or retry later.");
+
+        var paypalOrderId = input.PayPalOrderId?.Trim() ?? "";
+        if (!PayPalOrderIdPattern.IsMatch(paypalOrderId))
+            throw new UseCaseException(UseCaseFailure.InvalidInput, "Invalid PayPal order ID format.");
+
+        var operationId = $"paypal-{paypalOrderId}";
+
+        // Scoped idempotent replay: verify ownership, connection/invoice binding, and non-reversed status.
+        var existingPayment = await Bills.FindPaymentByOperationIdAsync(operationId);
+        if (existingPayment is not null)
+        {
+            if (existingPayment.PaidById != employee.Id ||
+                existingPayment.Invoice is null ||
+                existingPayment.Invoice.ConnectionId != order.Connection.Id ||
+                (input.InvoiceId is { } replayInvId && existingPayment.InvoiceId != replayInvId))
+            {
+                throw new UseCaseException(
+                    UseCaseFailure.Conflict,
+                    "This PayPal order was already recorded for a different invoice or account.");
+            }
+            if (existingPayment.ReversedAt is not null)
+            {
+                throw new UseCaseException(
+                    UseCaseFailure.Conflict,
+                    "The previous PayPal payment for this order was reversed. Start a new PayPal checkout.");
+            }
+
+            var existingBilling = await billing.FindAsync(order.Connection.AccountId);
+            return new PayPalCaptureView(
+                paypalOrderId,
+                existingPayment.Reference ?? paypalOrderId,
+                null,
+                existingPayment.Amount,
+                "USD",
+                existingBilling);
+        }
+
+        var connectionId = order.Connection.Id;
+        var invoice = await Bills.ReadLatestInvoiceAsync(connectionId)
+            ?? throw new UseCaseException(UseCaseFailure.Conflict, "No active invoice is available for payment.");
+
+        if (input.InvoiceId is { } requestedInvoiceId && invoice.Id != requestedInvoiceId)
+            throw new UseCaseException(UseCaseFailure.Conflict, "Only the current active invoice can be paid.");
+        if (invoice.Status == "Paid" || invoice.DueAmount <= 0m)
+            throw new UseCaseException(UseCaseFailure.Conflict, "This invoice is already paid.");
+        if (invoice.Status == "RolledOver")
+            throw new UseCaseException(UseCaseFailure.Conflict, "Cannot pay a rolled-over invoice.");
+
+        var expectedCustomId = $"{order.Connection.AccountId}|{invoice.Id}";
+        var captured = await payPalGateway.CaptureOrderAsync(
+            paypalOrderId,
+            expectedCustomId,
+            invoice.DueAmount,
+            cancellationToken);
+
+        var note = string.IsNullOrWhiteSpace(captured.PayerEmail)
+            ? $"PayPal Sandbox order {paypalOrderId}"
+            : $"PayPal Sandbox ({captured.PayerEmail}) · order {paypalOrderId}";
+        if (note.Length > 250) note = note[..250];
+
+        BillingView updatedBilling;
+        try
+        {
+            updatedBilling = await billing.PayAsync(
+                order.Connection.AccountId,
+                new RecordPaymentInput(
+                    captured.Amount,
+                    note,
+                    operationId,
+                    invoice.Id,
+                    "PayPal",
+                    captured.CaptureId),
+                employee.Id,
+                "CustomerPortal");
+        }
+        catch (Exception ex)
+        {
+            payPalGateway.ReportSettlementFailure(
+                paypalOrderId,
+                captured.CaptureId,
+                order.Connection.AccountId,
+                invoice.Id,
+                captured.Amount,
+                ex);
+            throw;
+        }
+
+        return new PayPalCaptureView(
+            paypalOrderId,
+            captured.CaptureId,
+            captured.PayerEmail,
+            captured.Amount,
+            captured.Currency,
+            updatedBilling);
+    }
+
+    private static string ResolveFrontendOrigin(string? requestOrigin, string fallbackBaseUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(requestOrigin) &&
+            Uri.TryCreate(requestOrigin.Trim(), UriKind.Absolute, out var uri) &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        }
+        return fallbackBaseUrl.TrimEnd('/');
+    }
+
+    private static string? DerivePayPalReference(string? operationId)
+    {
+        if (string.IsNullOrWhiteSpace(operationId))
+            return null;
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(operationId.Trim())));
+        return $"PP-{hash[..8]}";
     }
 
     public async Task<IReadOnlyList<PlanChangeRequestView>> PlanChangesAsync(int actorId)
